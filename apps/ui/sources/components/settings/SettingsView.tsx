@@ -7,6 +7,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import Constants from 'expo-constants';
 import { Typography } from "@/constants/Typography";
 import { Item } from '@/components/ui/lists/Item';
+import { useAppLockSnapshot } from '@/auth/appLock/appLockRuntime';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { ItemList } from '@/components/ui/lists/ItemList';
 import { useConnectTerminal } from '@/hooks/session/useConnectTerminal';
@@ -51,6 +52,7 @@ const DEFER_BELOW_FOLD_SETTINGS_STAGE_DELAY_MS = 16;
 export const SettingsView = React.memo(function SettingsView() {
     const { theme } = useUnistyles();
     const router = useRouter();
+    const appLockStatus = useAppLockSnapshot().status;
     const { width, height } = useWindowDimensions();
     const appVersion = Constants.expoConfig?.version || '1.0.0';
     const auth = useAuth();
@@ -228,6 +230,13 @@ export const SettingsView = React.memo(function SettingsView() {
                 icon={<Icon name="user-circle" size={29} color={theme.colors.accent.blue} />}
                 onPress={() => router.push('/settings/account')}
             />
+            <Item
+                testID="settings-app-lock"
+                title={t('appLock.settingsTitle')}
+                subtitle={appLockStatus === 'disabled' ? t('appLock.settingsSubtitleOff') : t('appLock.settingsSubtitleOn')}
+                icon={<Icon name="lock" size={29} color={theme.colors.accent.indigo} />}
+                onPress={() => router.push('/settings/app-lock')}
+            />
             {useProfiles && (
                 <Item
                     title={t('settings.secrets')}
@@ -251,9 +260,11 @@ export const SettingsView = React.memo(function SettingsView() {
             />
         </ItemGroup>
     ), [
+        appLockStatus,
         pushRoute,
         router,
         theme.colors.accent.blue,
+        theme.colors.accent.indigo,
         theme.colors.accent.orange,
         theme.colors.accent.purple,
         usageReportingEnabled,
