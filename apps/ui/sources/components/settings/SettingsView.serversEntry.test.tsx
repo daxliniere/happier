@@ -310,6 +310,8 @@ describe('SettingsView', () => {
         expect(subtitleText).toContain('Phone | android | 0.2.19-fork.22 (rc2)');
         expect(subtitleText).toContain('web | 0.2.19-fork.25 (rc3)');
         expect(subtitleText).not.toContain('Expired device');
+        // Last seen is shown to the minute, not to the millisecond.
+        expect(lines.find((line) => line.text.includes('LAPTOP-ZBP'))?.text).toMatch(/ \| \d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/);
         expect(lines.filter((line) => line.isLocalDevice).map((line) => line.text)).toEqual([expect.stringContaining('LAPTOP-ZBP | desktop')]);
         await act(async () => { await screen.pressRowByTitle('common.version'); });
         expect(shared.copySpy).toHaveBeenCalledWith(subtitleText);
