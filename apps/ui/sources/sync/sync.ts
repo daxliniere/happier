@@ -370,7 +370,7 @@ import { readStoredSessionRawRecord } from '@/sync/runtime/readStoredSessionCont
 import { resolvePreferredServerIdForSessionId } from '@/sync/runtime/orchestration/serverScopedRpc/resolvePreferredServerIdForSessionId';
 import { resolveServerIdForSessionIdFromLocalCache } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerIdForSessionIdFromLocalCache';
 import { emitSessionMetadataUpdateWithServerScope } from '@/sync/runtime/orchestration/serverScopedRpc/emitSessionMetadataUpdateWithServerScope';
-import { fetchSessionByIdWithServerScope } from '@/sync/runtime/orchestration/serverScopedRpc/fetchSessionByIdWithServerScope';
+import { fetchSessionByIdWithServerScope, throwForFailedSessionHydration } from '@/sync/runtime/orchestration/serverScopedRpc/fetchSessionByIdWithServerScope';
 import type {
     EnsureSessionVisibleForRouteResult,
     SessionRouteHydrationMissingCause,
@@ -740,6 +740,11 @@ function mapSessionByIdTerminalCodeToMissingCause(code: string): SessionRouteHyd
         return code;
     }
     return null;
+}
+
+function throwForFailedSessionRouteHydration(result: EnsureSessionVisibleForRouteResult): void {
+    if (result.kind === 'available') return;
+    throwForFailedSessionHydration({ ok: false, session: null, errorCode: result.cause });
 }
 
 function mapSessionByIdRetryableCodeToCause(code: string): SessionRouteHydrationRetryCause {
@@ -1850,6 +1855,7 @@ class Sync {
     }
 
     private clearActiveAccountSettingsScope(): void {
+        actionOperationStore.activateScope(null);
         this.flushSessionMaterializedMaxSeqForCurrentScopeNow();
         this.pendingSettings = {};
         this.pendingSettingsScope = null;
@@ -1885,6 +1891,7 @@ class Sync {
         migratePendingTerminalConnectScopes(scope, legacyScopes);
         migratePendingNotificationActionScopes(scope, legacyScopes);
         migratePendingNotificationNavScopes(scope, legacyScopes);
+        actionOperationStore.activateScope(scope);
         storage.getState().activateSettingsScope(scope, legacyScopes);
         storage.getState().activateProfileScope(scope, legacyScopes);
         storage.getState().activatePetsScope(scope, legacyScopes);
@@ -2328,10 +2335,6 @@ class Sync {
                 });
             }
             if (hasDeferredSessionStateHydration(this.deferredSessionStateHydrationState, sessionId)) {
-                this.deferredSessionStateHydrationState = clearDeferredSessionStateHydration(
-                    this.deferredSessionStateHydrationState,
-                    sessionId,
-                );
                 fireAndForget(this.ensureSessionVisibleForMessageRoute(sessionId, { forceRefresh: true }), {
                     tag: 'Sync.onSessionVisible.deferredSessionStateHydration',
                 });
@@ -2455,6 +2458,16 @@ class Sync {
                 return await existing;
             }
 
+            // Consume only the invalidation this exact read can satisfy. A hidden update
+            // arriving while it is in flight must remain pending for the next reveal.
+            const hadDeferredSessionState = hasDeferredSessionStateHydration(
+                this.deferredSessionStateHydrationState,
+                normalized,
+            );
+            this.deferredSessionStateHydrationState = clearDeferredSessionStateHydration(
+                this.deferredSessionStateHydrationState,
+                normalized,
+            );
             const inFlight = (async () => {
                 try {
                     if (DEBUG_SESSION_HYDRATE) {
@@ -2562,6 +2575,9 @@ class Sync {
             });
 
             const result = await inFlight;
+            if (result.kind !== 'available' && hadDeferredSessionState && isRouteHydrationScopeCurrent()) {
+                this.markSessionStateHydrationDeferred(normalized);
+            }
             if (result.kind === 'available') {
                 // A message invalidation may have observed the session before this route
                 // hydration committed its owner. Replay that deferred attempt now that the
@@ -2606,16 +2622,19 @@ class Sync {
     ) {
         let session = storage.getState().sessions[sessionId] ?? null;
         if (!session) {
+            let hydration: EnsureSessionVisibleForRouteResult;
             try {
-                await this.ensureSessionVisibleForMessageRoute(sessionId, { forceRefresh: true });
-            } catch {
-                // Best effort only. Fall through to the missing-session error below if the hydrate did not land.
+                hydration = await this.ensureSessionVisibleForMessageRoute(sessionId, { forceRefresh: true });
+            } catch (error) {
+                storage.getState().clearSessionOptimisticThinking(sessionId);
+                throw error;
             }
             session = storage.getState().sessions[sessionId] ?? null;
-        }
-        if (!session) {
-            storage.getState().clearSessionOptimisticThinking(sessionId);
-            throw new Error(`Session ${sessionId} not found in storage`);
+            if (!session) {
+                storage.getState().clearSessionOptimisticThinking(sessionId);
+                throwForFailedSessionRouteHydration(hydration);
+                throw new Error(`Session ${sessionId} not found in storage`);
+            }
         }
 
         this.markSessionLiveTailIntent(sessionId);
@@ -3314,16 +3333,13 @@ class Sync {
         let state = storage.getState();
         let session = state.sessions[sessionId] ?? null;
         if (!session) {
-            try {
-                await this.ensureSessionVisibleForMessageRoute(sessionId, { forceRefresh: true });
-            } catch {
-                // Best effort only. Fall through to the low-level missing-session error if hydrate did not land.
-            }
+            const hydration = await this.ensureSessionVisibleForMessageRoute(sessionId, { forceRefresh: true });
             state = storage.getState();
             session = state.sessions[sessionId] ?? null;
-        }
-        if (!session) {
-            throw new Error(`Session ${sessionId} not available for pending-aware submit`);
+            if (!session) {
+                throwForFailedSessionRouteHydration(hydration);
+                throw new Error(`Session ${sessionId} not available for pending-aware submit`);
+            }
         }
 
         const port = this.createSessionSubmitPort();
@@ -3378,7 +3394,7 @@ class Sync {
             if (!this.credentials) {
                 throw new Error('Sync credentials not available');
             }
-            await fetchSessionByIdWithServerScope({
+            const hydrationResult = await fetchSessionByIdWithServerScope({
                 sessionId,
                 serverId: resolvedServerIdOverride ?? resolvePreferredServerIdForSessionId(sessionId),
                 activeCredentials: this.credentials,
@@ -3390,6 +3406,7 @@ class Sync {
                 getExistingSession: (targetSessionId) => storage.getState().sessions[targetSessionId] ?? null,
                 log,
             });
+            throwForFailedSessionHydration(hydrationResult);
         };
 
         const resolvePatchContext = () => {

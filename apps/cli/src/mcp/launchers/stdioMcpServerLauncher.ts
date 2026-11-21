@@ -48,6 +48,7 @@ export async function runStdioMcpServerLauncher(): Promise<void> {
     env: { ...process.env, ...config.env },
     stdio: ['pipe', 'pipe', 'pipe'],
     shell: false,
+    windowsHide: true,
   });
 
   const forwardSignal = (signal: NodeJS.Signals) => {

@@ -177,6 +177,39 @@ flowchart TD
 - Ensures auth and machine setup when needed (`authAndSetupMachineIfNeeded`).
 - Starts the daemon or runs an agent directly based on subcommand/context.
 
+### Profile default backend selection (development)
+
+The optional profile `defaultBackendTargetKey` selects a backend only when the
+invocation has no explicit Agent command or backend target. Profile lookup and
+target compatibility are owned by `packages/protocol/src/profiles`; CLI routing
+uses the existing session argument parser and settled account-settings context.
+Authentication and settings preparation precede custom-profile routing, and the
+selected handler consumes that same preparation. Configured ACP defaults use the
+existing catalog handler and retain their exact backend target for profile
+compatibility, secrets and permission defaults.
+
+The profile editor and runtime delegate compatibility to the protocol owner.
+Exact target keys win over released transport-placeholder keys and legacy Agent
+compatibility. Legacy keys are read compatibility, not a second policy. Missing
+compatibility remains permissive for custom profiles and restrictive for built-ins.
+Older profile readers ignore the new optional default, but an older editor can
+strip it during writeback; this addition does not provide lossless old-editor
+round trips. The successor line translates the preference into its native
+preferred-Agent model rather than adding another default field.
+
+### Profile restoration on resume (development)
+
+The daemon runtime snapshot restores the session's persisted `profileId` when a
+resume or respawn caller omits it. An explicit empty identity selects no profile.
+Before launching an existing session, the child-environment owner uses the same
+profile lookup, target compatibility, template expansion and saved-secret
+resolver as `--profile`. Explicit session environment values win; a selected
+saved-secret binding wins over ambient daemon credentials. Missing profiles,
+unavailable account settings, and unavailable bound secrets fail spawn validation
+instead of silently launching with native authentication. Sessions without a
+profile retain their existing behavior. This correction requires the updated
+CLI daemon; it does not change the resume RPC or session metadata format.
+
 ## Automated session targets and permissions (development)
 
 Action machine discovery reads the authenticated account inventory on the selected
@@ -1506,6 +1539,11 @@ The development parser distinguishes Claude's automatic usage-limit wait footer
 from the interactive usage-limit chooser. An empty composer still accepts a new
 prompt, as Claude permits during the wait. Clearing an owned leftover draft with
 Escape waits for the provider wait to end; it must not cancel automatic continuation.
+The interactive chooser is dismissed inside serialized prompt injection: a fresh
+capture must show it before one Escape is sent, and closure is verified before input
+is written. Exact connected-account application wakes Pending without pressing keys.
+The dialog-choice broker leaves this menu to injection rather than publishing a
+competing app choice.
 The Rewind message selector owns keyboard input even when its only focused row is
 `(current)`, so that row is never treated as a prompt draft. These keyboard semantics
 follow [Claude's interactive-mode contract](https://code.claude.com/docs/en/interactive-mode).
@@ -1767,6 +1805,39 @@ can supply ownership evidence when process inventory is incomplete, but cannot
 override recorded foreign-home or foreign-scope facts. The child-environment
 builder publishes the resolved home even when the daemon inherited no home override.
 
+### Connected-service quota refresh outcomes (development)
+
+An explicit quota refresh records a request, then the daemon quota coordinator
+publishes its outcome through the existing Provider Account Usage owner.
+Protocol's `isProviderAccountUsageRefreshRequestSettled` is the completion rule:
+either the provider observation time or a recorded failure time must reach the
+request time. The server's usage-record write policy clears the request marker;
+the UI consumes that lifecycle fact after opening the quota response.
+
+A failed or deferred read uses `error_last_known_good` with a diagnostic whose
+`observedAtMs` records the failure. Existing meters and their provider observation
+time remain unchanged, so a failed refresh cannot make stale evidence eligible
+for account selection. A first-read failure carries no meters and observation
+time zero. The quota projection exposes the diagnostic as evidence, including the
+retry time when known. The failure writer uses the same verified credential
+identity and source-link authorization as the successful observation writer.
+
+Force remains necessary for the fetcher's local cached-read cooldown. It never
+bypasses coordinator failure backoff or provider Retry-After. An explicit request
+inside that boundary records a deferred failure with the existing retry time,
+without sending another provider request. Ordinary and forced acquisition have
+different sharing keys because force changes the fetcher's result; equivalent
+waiters still share the existing fetch owner and cancellation behavior.
+Outcome-persistence failures reach the normal file log and retain the existing
+persistence scheduler's retry lifecycle.
+
+The UI has no refresh deadline. While retained polling observes a pending request,
+it keeps the refresh pending until a readable server result clears the marker, a
+read fails, or the consumer cancels it. The quota store has no authoritative daemon
+availability fact; if no daemon serves an accepted request, that request can
+remain pending. The [compatibility notes](compatibility.md#quota-refresh-outcomes-02-development)
+describe the released plain/sealed wire shapes and mixed-version limits.
+
 ### Usage-limit reset continuation (development)
 
 `createSessionUsageLimitRecoveryRuntime` owns ordinary usage-limit waits in a
@@ -1776,6 +1847,82 @@ inactive waits through its registered machine control after those handlers are
 available; each wake reads current session metadata. Account-owned recovery
 attempts retain their `RuntimeAuthRecoveryScheduler` owner rather than starting
 a second ordinary wait.
+
+After publishing its state, the daemon restores both schedulers' persisted retry
+deadlines through their shared timer owner. An initial runtime-auth attempt left
+working without a deadline by the previous process also becomes immediately due,
+preserving its durable attempt and continuation identity. A live in-band attempt
+in the current process keeps ownership. Hydration itself performs no recovery;
+each timer re-enters normal recovery and checks current session/source state,
+authorization and attempt budget.
+It also drains stranded runtime-auth reports in-process through the same
+authorization, report-ID deduplication and durable intake used by local HTTP
+reports. The session-side fast-path drain remains active.
+
+The failed request's profile, pool generation, credential revision and provider
+identity are captured at request issuance. That classification remains separate
+from the recovery intent's pending or adopted target through report replay,
+scheduled retries and restart hydration. A current binding cannot replace a
+captured failure tuple. Existing V1/V2 recovery intents remain readable; hydration
+does not invent missing historical provider evidence.
+
+An older failure whose pool has since moved to another member does not by itself
+prove that the interrupted turn resumed. A late report with a proven adopted
+successor obtains durable custody through the existing scheduler, including a
+provider-scoped transient failure interrupted by that switch. Intake returns a
+recovering status and arms the normal backoff; it never authors a continuation
+on this superseded source. A different failed-turn report can start a new
+attempt after terminal recovery; replaying the settled report cannot revive it.
+The failed member's attributed evidence is retained
+through the coordinator's existing member-state writer; provider-scoped capacity
+does not penalize an individual member. Scheduler retries observe the pool's
+current member without replaying account selection or spending switch budget.
+Fresh eligible quota evidence is necessary but does not prove that this runner
+adopted the account: when its authorized tuple differs, the existing generation
+consumer must settle the already-committed target before continuation. If that
+application redirects to newer committed truth, continuation and the recovery's
+provider-proof identity follow the recipient's actual settled target. Missing or
+stale current-member quota proof uses the existing recovery backoff and quota
+probe owner to recheck that member. Fresh exhaustion waits for that member's
+reset; a different failed member's classification reset cannot govern this wait.
+Equivalent concurrent quota reads share one provider fetch, bounded by the quota
+owner's fetch timeout. A waiter's cancellation leaves other waiters active, and
+provider failure backoff also governs observation probes. An unavailable-proof
+wait preserves a later provider retry boundary instead of probing before it.
+The shared fetch owner rechecks backoff before starting new provider work, so a
+poll waiting for a lease or credential cannot bypass a concurrent probe's failure.
+Sharing includes credential revision, provider-visible account context and the
+force flag. The post-reset refresh deliberately starts a new observation so it
+cannot reuse a quota read begun before the provider consumed the recovery credit.
+
+In development source, group probes report provider-backoff deferrals per member
+with their retry boundaries. These are completed admission decisions rather than
+an incomplete group observation: the selector excludes deferred members while
+using other members' evidence. A genuine incomplete probe, including deadline
+expiry, returns `quota_proof_unavailable` from the switch owner for every trigger.
+Interrupted turns retain durable recovery at the existing unknown-quota backoff
+or a later provider boundary. New spawns retain their existing retryable launch
+rejection for hard-limit uncertainty; predictive soft switching keeps the current
+selection. Consumers no longer catch a separate quota-probe exception.
+
+Initial intake and scheduler replay use the same durable recovery identity for
+Pending deduplication, even after the first continuation is consumed and the
+daemon is replaced. The selected target and durable interrupted recovery determine
+that identity; quota reset receipts and snapshots only establish eligibility.
+A later independent recovery can continue at the same account and generation.
+Recovery continuations also recheck the current failed-turn
+projection and live turn at message admission, so an old wait cannot steer newer
+consumed user work. An unresolved original turn projection is retryable, not proof
+of newer work: the durable recovery retains custody until the failure projection arrives
+and Pending admits the continuation, or terminal supersession/disabled policy
+retires it. Failure reporting does not wait for that projection. Recovery remains
+pending until provider outcome proof arrives.
+Application correlation only carries that guarded context into an early exact
+recipient acknowledgement; it does not decide admission or deduplication. A late
+superseded in-band report cannot author a continuation before durable recovery
+owns the interruption; both its first scheduled attempt and replay use normal
+admission. Missing or mismatched source tuples without a proven same-pool
+successor remain superseded and cannot acquire continuation authority.
 
 Provider adapters report quota evidence and optional probe/reset-credit support.
 A reported reset time can drive a continuation without a provider-specific quota
@@ -1787,6 +1934,38 @@ Admission hands continuation custody to Pending and its existing queued,
 delivering and activation-failure presentation; it does not prove quota recovery.
 Connected Account recovery additionally requires its existing outcome proof to
 observe successful execution under the selected credential.
+
+Claude's provider-owned transcript mapper reads reset seconds and allowance identity
+from `apiErrorParams.rate_limit_info`, with `quotaLimits` as a fallback. It converts
+the reset to milliseconds for the existing runtime report, pool exclusion and
+recovery wait. An explicit `usage_limit_reached` remains a usage failure even when
+the accompanying meter is below 100 percent. Standard account-switch continuation
+uses neutral text; a resume after the reset retains the limits-lifted text. Both
+paths use the existing prompt owner and preserve custom resume prompts.
+
+Claude's existing transcript router also reads `credential_org` attachments. A
+failure uses the latest organization observation at or before its timestamp.
+The daemon resolves it through pool-member credential identity. Unknown,
+ambiguous or contradictory evidence leaves the failure unattributed, logs the
+discrepancy, and uses the existing quota-recovery path without exhausting a guessed
+member. Fresh live observations update the session registry's recorded account;
+an organization alone proves neither a credential revision nor a pool generation.
+Only the existing generation reconciler applies a newer committed generation.
+Historical failure evidence never updates the session's current account.
+The existing session binding metadata carries optional `appliedProfileId` for
+this observed account. The session label consumes that fact while `profileId`
+retains its fallback meaning and the pool's active profile remains desired state.
+Auth-choice writes omit the observation; exact account application replaces it.
+
+Codex app-server 0.162.1 exposes no account or organization identity on its turn
+or error events. Its request-issued identity remains the failure evidence;
+current-account routing and quota observations do not attest an earlier turn.
+
+The member-state positive-evidence owner can clear a failure-derived quota
+blocker when a fresh, reliable observation shows remaining quota for the same
+provider allowance. The existing policy cooldown must elapse after the failure,
+and stale observations cannot clear it. This does not relax the selector's
+freshness requirement for predictive soft switches.
 
 After a primary Claude limit failure, the existing quota outbox and runtime-auth
 reporter deliver their observations independently; recovery reporting does not
@@ -1803,6 +1982,40 @@ reason and corresponding predictive or reactive policy. Claude applies a newer
 credential revision in the proven shared group home even when the selected
 member is unchanged; other continuity checks and restart restrictions remain in
 their existing owners.
+
+In development source, the canonical pool selector requires every alternative
+for a `soft_threshold` switch to have fresh, usable quota above the configured
+soft threshold. The quota intake precheck uses that same selector; a daemon
+restart cannot make stale or exhausted targets eligible. Failure-driven
+`usage_limit` and `same_provider_account_exhausted` selection retains its existing
+unknown-quota allowance, and pre-turn probes can establish fresh evidence.
+Selection also checks learned model exclusions against the requested and applied
+models of the group's live sessions. Generic turn success has no model identity
+and therefore cannot erase a model-specific rejection. This is learned evidence,
+not a plan-to-model entitlement catalogue.
+
+Automatic model-entitlement disable first records the failed member's existing
+runtime state, selects and commits a replacement, and then disables the former
+active member. The classifier's `plan` reason respects the pool's existing
+`switchOn.authExpired` setting. Without a usable replacement, runtime state
+excludes the failed member while its membership remains enabled, avoiding the server's priority-only
+active-member fallback. The switch completion owner writes default-on file
+records containing profile IDs, generation, reason and compact candidate evidence.
+Recipient application of an externally committed generation uses the same log
+owner and records an unknown source generation as `null`.
+
+Application follows the committed service, pool, profile and selection generation.
+It re-reads that profile's current credential instead of requiring the token
+revision captured at commit. Pool-capable servers resolve a real revision even
+for legacy credential rows. Missing read-back revisions trigger current-account
+resolution; a still-revisionless observation remains retryable rather than being
+acknowledged as available. Provider identity verification still applies,
+and mutation-time revision checks prevent an older token from replacing a newer one.
+Read-back failures emit a warning with `credential_revision_read_failed` and no
+credential contents. Every successful pool application delivers the existing
+revisioned available-truth notification before continuation, releasing the
+runner's availability fence and Pending usage-limit block. Frozen runners retain
+their released request/proof shapes; no nullable-proof negotiation is needed.
 
 Active Session RPC checks and CLI/MCP checks route account-owned attempts to
 that same scheduler; ordinary live waits use the shared session controller.
@@ -1826,9 +2039,23 @@ its fingerprint matches the current issue. Older opaque attempt fingerprints
 remain readable, but cannot establish that association; the UI shows the current
 issue's supported recovery actions without attaching historical wait state.
 
+### Connected-service option policy (development)
+
+Session-spawn and execution-run connected-service discovery share
+`buildConnectedServiceAccountGroupOptionsByServiceId` in `@happier-dev/agents`.
+Policy consumers supply authoritative V3 groups through the existing group API.
+Options report `autoSwitch: true` or `false` only from that policy; a failed or
+unsupported read retains projected choices with `autoSwitch: null` (unknown).
+V3 membership includes only enabled members in the option projection.
+
+The default-auth row uses the existing V3 query lifecycle for its pool-adoption
+suggestion and requires known true policy. New-session binding resolution and
+session auth switching do not consume this policy and need no extra group read.
+The strict account-profile group projection remains unchanged.
+
 ### Model-capacity recovery (development)
 
-`TemporaryThrottleRecoveryScheduler` owns scheduling after a terminal capacity failure.
+`TemporaryThrottleRecoveryScheduler` owns session scheduling after a terminal capacity failure.
 The Codex adapter reports that terminal failure to host recovery without an extra
 immediate retry; native Codex retry-in-progress notifications remain nonterminal.
 Consecutive capacity failures wait 5, 10, 20, 40, 80, 160, then 300 seconds before
@@ -1841,6 +2068,24 @@ turn resets the streak. A handed-off continuation has no second retry timer whil
 its outcome is pending; user cancellation remains authoritative. Authentication,
 quota, and non-capacity transport recovery retain their own classifications and
 policies.
+
+Execution runs recover inside the parent runner process, through their own controller.
+Bounded and long-lived runs consume the same recovery policy, capacity backoff and
+activity-aware retry rules: a failure before meaningful output can retry its prompt,
+while a turn that already produced text or tool activity receives the configured
+continuation. The existing automatic-continuation setting, custom prompt and Off
+choice apply. The run publishes a waiting message and typed recovery reason; Stop
+cancels its wait, and a bounded run retains its existing timeout.
+
+Account failures report through the existing daemon failure transport, addressed by
+the run's registered materialization key. The daemon calls the existing pool
+coordinator without entering session recovery scheduling, accounting or continuation.
+An exhausted pool's shared reset disposition controls the run's wait. Pool-generation
+pushes exclude run registrations so a child pool cannot fence or apply auth to its
+parent Session; ordinary credential refresh still reaches run materializations.
+A selected replacement member is used when the run is explicitly resumed from its
+persisted pool selection. Applying another account inside a running run is not yet
+implemented in this development path.
 
 In current development source, reconnect readiness uses a fresh authenticated
 feature observation and inherits that request owner's attempt deadline. A separate
@@ -1855,6 +2100,19 @@ The Claude session-hook forwarder reports failed HTTP delivery, transport error 
 and unreadable secret-file error codes on stderr. It keeps secrets, paths, hook
 payloads, and server response bodies out of those diagnostics. A listening hook port
 alone does not prove that a hook was authenticated or processed successfully.
+
+### Codex App Server permissions (development)
+
+`backends/codex/utils/permissionModePolicy.ts` owns approval and sandbox policy.
+Native profile selection and the legacy wire adapter derive from that same owner.
+Codex 0.166 accepts `permissions` as a profile-id string. Read-only and full-access
+requests use `:read-only` and `:danger-full-access`, respectively. Workspace policies
+use the existing legacy adapter because the native `:workspace` defaults do not
+preserve their explicit network and writable-root settings. Read-only requests keep
+approval policy `never` and network access restricted for sandboxed commands; the
+legacy `readOnly` turn policy also sets `networkAccess: false`. Native profile
+support and the managed-policy scalar approval fallback remain independent.
+These are development-source corrections, not a claim about released CLI availability.
 
 ### Control server (local IPC)
 
@@ -1995,6 +2253,27 @@ RPC is used to send commands over the Socket.IO connection:
 
 This mechanism allows the server and mobile clients to drive local actions without exposing a broad REST surface.
 
+Session MCP selection in development source is owned by
+`packages/protocol/src/mcpServers/sessionSelectionV1.ts`. Authoring through
+`--mcp-selection-json` uses its strict input schema; stored metadata retains the
+tolerant V1 reader. The daemon passes the normalized selection through
+`HAPPIER_SESSION_MCP_SELECTION_JSON` into `mcpSelectionV1`, and its spawn-request
+fingerprint includes the effective built-in tools policy.
+
+The optional `happierToolsEnabled: false` omits the built-in bridge through
+`createHappierMcpBridge`, including Claude's lazy bridge path. The shared runner
+resolver still resolves independently selected managed servers. Pi's extension
+and coding tool guidance consume the same protocol policy reader. An absent
+field preserves enabled built-in tools. This is session-start tool delivery;
+selection changes use the existing restart-required lifecycle. It does not add
+action authorization, filesystem restrictions, or a network sandbox.
+
+CLI stable/preview 0.2.17 at `a2c45c86804b24e60ac0b76146a3ef36dfcaa15b`
+strips unknown selection fields, so an older target daemon ignores this opt-out.
+The operation requires an updated initiating CLI and target daemon; no existing
+MCP capability advertises this individual field. Persisted old selections remain
+accepted without rewriting or migrating them.
+
 In the current development CLI, UI permission responses settle through
 `PermissionRequestCoordinator.completeRpcResponse`, including detached late responses
 and requests present only in Agent state. Provider waiters, cached late decisions,
@@ -2097,6 +2376,18 @@ normal file log, including when a best-effort caller absorbs the error. This
 record contains operation context only; it excludes request contents and server
 error payloads. It does not distinguish transport from local preparation failures
 and does not imply a replay guarantee.
+
+In development source, `AgentStateRequestStore` retains unacknowledged permission
+and dialog publications in the running process and retries them on the Session's
+existing online notification. Retries use the ordinary Agent-state CAS updater,
+preserving occurrence identity and completed-request coverage rather than replacing
+the snapshot with stale state. Admitted cancellation, disposal and Session replacement
+retire retained publications; push delivery follows successful publication. Failed
+attempts report `publish_request` in the normal file log with sanitized error
+context. This covers Claude's remote handler, local permission bridge and terminal
+dialog broker, and the shared cross-Agent permission handler. It adds no disk
+journal for publication or recovery after process exit; completion history retains
+the separate durable owner described above.
 
 ## Implementation references
 - CLI entry: `apps/cli/src/index.ts`

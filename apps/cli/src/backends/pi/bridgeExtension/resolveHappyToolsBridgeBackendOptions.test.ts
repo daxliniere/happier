@@ -22,6 +22,21 @@ afterEach(() => {
 });
 
 describe('resolveHappyToolsBridgeBackendOptions', () => {
+<<<<<<< HEAD
+=======
+  it('does not materialize the Happier tools extension after a session opt-out', async () => {
+    const agentDir = tempAgentDir();
+    expect(await resolveHappyToolsBridgeBackendOptions({
+      agentDir,
+      sessionId: 'restricted-session',
+      settings: null,
+      sessionMetadata: { mcpSelectionV1: { happierToolsEnabled: false } },
+      memoryRecallGuidanceEnabled: true,
+    })).toBeNull();
+    expect(existsSync(resolvePiBridgeExtensionPath(agentDir))).toBe(false);
+  });
+
+>>>>>>> upstream/main
   it('preserves an existing title without removing the explicit rename tool', async () => {
     const resolved = await resolveHappyToolsBridgeBackendOptions({
       agentDir: tempAgentDir(),

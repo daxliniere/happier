@@ -1,8 +1,12 @@
 {
   "name": "@happier-dev/cli",
+<<<<<<< HEAD
   "version": "0.2.17",
   "happierForkVersion": "0.2.19-fork.39",
   "happierForkRelease": "rc5",
+=======
+  "version": "0.2.20",
+>>>>>>> upstream/main
   "description": "Mobile and Web client for Claude Code and Codex",
   "author": "Leeroy Brun <leeroy.brun@gmail.com>",
   "license": "MIT",

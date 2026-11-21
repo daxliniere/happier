@@ -1250,7 +1250,49 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
     },
 
     bugReports: {
+        reportSession: "回報此工作階段的問題",
+        sessionPickerTitle: "相關工作階段",
+        sessionPickerSubtitle: "選擇此回報所涉及的工作階段。",
+        sessionPickerSearchPlaceholder: "搜尋工作階段",
+        sessionPickerNoResults: "沒有符合的工作階段",
+        noRelatedSession: "無相關工作階段",
         composer: {
+            scopeChanged: "選取的帳號已變更。請重新選擇工作階段，再附加診斷資訊。",
+            consent: {
+                title: "送出前",
+                understandTitle: "分享此回報與選取的診斷資訊",
+                understandSubtitle: "回報文字會公開。診斷附件會以非公開方式傳送給 Happier 維護者。工作階段記錄可能包含對話片段。",
+            },
+            issueDetails: {
+                subtitle: "只需標題和簡短描述即可開始。",
+                summaryLabel: "發生了什麼事？（必填）",
+                summaryPlaceholder: "請告訴我們出了什麼問題。",
+            },
+            addMoreDetails: "新增更多詳細資訊（選填）",
+            technicalInformation: "技術資訊",
+            relatedSession: "相關工作階段（選填）",
+            chooseSession: "選擇工作階段",
+            changeSession: "變更工作階段",
+            removeSession: "移除工作階段",
+            selectedSession: "已選擇工作階段",
+            logOptions: {
+                daemonTitle: "應用程式與 daemon 記錄",
+                daemonDetail: "應用程式活動，以及所選電腦與伺服器的連線記錄。",
+                sessionTitle: "Happier 工作階段記錄",
+                sessionDetail: "有助於我們調查此問題的工作階段活動。",
+                providerTitle: "供應商對話記錄",
+                providerDetail: "需要時附上供應商的工作階段對話記錄。",
+                technicalOnly: "僅包含技術資訊",
+                technicalOnlyDetail: "此回報不包含任何原始記錄。",
+            },
+            collection: {
+                collected: "已附加",
+                unavailable: "無法使用",
+                disabled: "未包含",
+                unsupported: "更新 CLI 以附加這些記錄",
+                skipped: "已略過",
+                error: "無法收集",
+            },
             diagnostics: {
                 pasteDoctorJson: {
                     title: 'CLI doctor JSON（選用）',
@@ -4518,6 +4560,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
     },
 
     errors: {
+        quotaRefreshFailed: "無法重新整理用量。請再試一次。",
+        quotaRefreshRetryAt: ({ time }: { time: string }) => `無法重新整理用量。請在 ${time} 後重試。`,
         machineRpcDecryptionFailed: "無法解密此機器的資料。請使用相符的帳戶金鑰登入後再試。",
         machineRpcContextUnavailable: "此機器的連線無法使用。請重新整理機器清單後再試。",
         networkError: '發生網路錯誤',
@@ -9317,6 +9361,13 @@ settingsSession: {
             message: ({ name }: { name: string }) => `確定要刪除「${name}」嗎？此操作無法復原。`,
             confirm: '刪除',
             cancel: '取消',
+        },
+        defaultBackend: {
+            title: '預設 AI 後端',
+            footer: '選取此設定檔且未選擇其他後端時，新工作階段將使用此後端啟動。',
+            noneTitle: '無預設值',
+            noneSubtitle: 'Happier 會如常選擇後端。',
+            selectedSubtitle: '使用此設定檔啟動工作階段時套用。',
         },
         aiBackend: {
             copilotSubtitleExperimental: 'GitHub Copilot CLI（實驗）',

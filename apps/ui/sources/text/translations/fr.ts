@@ -1384,7 +1384,39 @@ export const fr: TranslationStructure = {
     },
 
     bugReports: {
+        reportSession: "Signaler un problème avec cette session",
+        sessionPickerTitle: "Session liée",
+        sessionPickerSubtitle: "Choisis la session concernée par ce rapport.",
+        sessionPickerSearchPlaceholder: "Rechercher des sessions",
+        sessionPickerNoResults: "Aucune session correspondante",
+        noRelatedSession: "Aucune session liée",
         composer: {
+            scopeChanged: "Le compte sélectionné a changé. Choisis à nouveau la session avant de joindre les diagnostics.",
+            addMoreDetails: "Ajouter des détails (optionnel)",
+            technicalInformation: "Informations techniques",
+            relatedSession: "Session liée (optionnel)",
+            chooseSession: "Choisir une session",
+            changeSession: "Changer de session",
+            removeSession: "Retirer la session",
+            selectedSession: "Session sélectionnée",
+            logOptions: {
+                daemonTitle: "Logs de l’app et du daemon",
+                daemonDetail: "Activité de l’app et logs de connexion de l’ordinateur et du serveur sélectionnés.",
+                sessionTitle: "Logs de session Happier",
+                sessionDetail: "Activité de la session qui nous aide à examiner ce problème.",
+                providerTitle: "Transcription du provider",
+                providerDetail: "Transcription de la session du provider, si nécessaire.",
+                technicalOnly: "Informations techniques uniquement",
+                technicalOnlyDetail: "Exclure tous les logs bruts de ce rapport.",
+            },
+            collection: {
+                collected: "Joints",
+                unavailable: "Indisponibles",
+                disabled: "Non inclus",
+                unsupported: "Mets à jour la CLI pour joindre ces logs",
+                skipped: "Ignorés",
+                error: "Collecte impossible",
+            },
             alerts: {
                 previewUnavailableTitle: 'Aperçu indisponible',
                 previewUnavailableBody: 'Impossible de construire l’aperçu des diagnostics.',
@@ -1440,13 +1472,13 @@ export const fr: TranslationStructure = {
             },
             issueDetails: {
                 title: 'Décris le problème',
-                subtitle: 'Donne assez de détails pour qu’on puisse reproduire et diagnostiquer vite.',
+                subtitle: "Un titre et une courte description suffisent pour commencer.",
                 titleLabel: 'Titre (obligatoire)',
                 titlePlaceholder: 'Titre court du problème',
                 githubUsernameLabel: 'Nom d’utilisateur GitHub (optionnel)',
                 githubUsernamePlaceholder: 'Utilisé comme contact dans le corps de l’issue',
-                summaryLabel: 'Résumé concis (obligatoire)',
-                summaryPlaceholder: 'Résumé en un paragraphe',
+                summaryLabel: "Que s’est-il passé ? (obligatoire)",
+                summaryPlaceholder: "Raconte-nous ce qui n’a pas fonctionné.",
                 currentBehaviorLabel: 'Comportement actuel (optionnel)',
                 currentBehaviorPlaceholder: 'Que se passe-t-il réellement ?',
                 expectedBehaviorLabel: 'Comportement attendu (optionnel)',
@@ -1501,9 +1533,9 @@ export const fr: TranslationStructure = {
                 },
             },
             consent: {
-                title: 'Consentement',
-                understandTitle: 'Je comprends que les diagnostics peuvent inclure des métadonnées techniques',
-                understandSubtitle: 'N’inclus pas de mots de passe, de tokens d’accès ni de clés privées.',
+                title: "Avant l’envoi",
+                understandTitle: "Partager ce rapport et les diagnostics sélectionnés",
+                understandSubtitle: "Le texte du rapport est public. Les pièces jointes de diagnostic sont envoyées en privé aux mainteneurs de Happier. Les logs de session peuvent contenir des extraits de conversation.",
             },
             submit: {
                 requiredFieldsHint: 'Complète les champs obligatoires pour pouvoir envoyer.',
@@ -4627,6 +4659,8 @@ export const fr: TranslationStructure = {
     },
 
     errors: {
+        quotaRefreshFailed: "Impossible d’actualiser l’utilisation. Réessaie.",
+        quotaRefreshRetryAt: ({ time }: { time: string }) => `Impossible d’actualiser l’utilisation. Réessaie après ${time}.`,
         machineRpcDecryptionFailed: "Impossible de déchiffrer les données de cette machine. Connecte-toi avec la clé de compte correspondante et réessaie.",
         machineRpcContextUnavailable: "La connexion à cette machine est indisponible. Actualise tes machines et réessaie.",
         networkError: 'Erreur réseau',
@@ -10878,6 +10912,13 @@ settingsSession: {
                 plan: 'Planifier avant d’exécuter',
                 bypassPermissions: 'Ignorer toutes les permissions',
             },
+        },
+        defaultBackend: {
+            title: 'Backend d\'IA par défaut',
+            footer: 'Démarre les nouvelles sessions sur ce backend lorsque le profil est sélectionné et qu\'aucun autre backend n\'est choisi.',
+            noneTitle: 'Aucun backend par défaut',
+            noneSubtitle: 'Happier choisit le backend comme d\'habitude.',
+            selectedSubtitle: 'Utilisé lors du démarrage d\'une session avec ce profil.',
         },
         defaultPermissions: {
             title: 'Permissions par défaut',

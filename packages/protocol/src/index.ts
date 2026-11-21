@@ -564,6 +564,8 @@ export {
   ProviderAccountSubjectRefV1Schema,
   ProviderAccountUsageConfidenceV1Schema,
   ProviderAccountUsageDiagnosticV1Schema,
+  getProviderAccountUsageRefreshErrorAt,
+  isProviderAccountUsageRefreshRequestSettled,
   ProviderAccountUsageQuotaScopeV1Schema,
   ProviderAccountUsageRecordIdSchema,
   ProviderAccountUsageRecordKeyV1Schema,
@@ -1336,11 +1338,13 @@ export {
 } from './mcpServers/resolveEffectiveServersV1.js';
 export {
   areSessionMcpSelectionsEquivalent,
+  isSessionHappierToolsEnabled,
   parseSessionMcpSelectionV1Json,
   readSessionMcpSelectionRestartRequiredV1FromMetadata,
   readSessionMcpSelectionV1FromMetadata,
   SessionMcpSelectionRestartRequiredV1Schema,
   SessionMcpSelectionV1Schema,
+  SessionMcpSelectionV1InputSchema,
   type SessionMcpSelectionRestartRequiredV1,
   type SessionMcpSelectionV1,
 } from './mcpServers/sessionSelectionV1.js';
@@ -2004,6 +2008,8 @@ export {
   type NativeSessionAliasAssignmentV1,
   type NativeSessionAliasesV1,
 } from './sessionMetadata/nativeSessionAliasesV1.js';
+
+export { hasSessionTitleInMetadata } from './sessionMetadata/sessionTitle.js';
 
 export { hasSessionTitleInMetadata } from './sessionMetadata/sessionTitle.js';
 
@@ -3605,6 +3611,12 @@ export {
   BUG_REPORT_FALLBACK_MAX_LABEL_LENGTH,
   buildBugReportFallbackIssueUrl,
   buildBugReportExportBundle,
+  BugReportLogSelectionSchema,
+  BugReportSessionDiagnosticsSchema,
+  resolveBugReportLogSelection,
+  BUG_REPORT_LOG_SOURCE_KINDS,
+  type BugReportLogSelection,
+  type BugReportSessionDiagnostics,
   formatBugReportFallbackIssueBody,
   appendBugReportReporterToSummary,
   hasAcceptedBugReportArtifactKind,
@@ -3660,6 +3672,7 @@ export {
   EnvironmentVariableSchema,
   SavedSecretSchema,
   getBuiltInBackendProfile,
+  getProfileDefaultBackendTarget,
   getRequiredConfigEnvVarNames,
   getMissingRequiredConfigEnvVarNames,
   getProfileEnvironmentVariables,

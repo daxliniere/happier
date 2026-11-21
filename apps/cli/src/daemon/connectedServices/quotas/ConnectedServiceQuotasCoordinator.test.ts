@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildProviderAccountUsageRecordId,
+  projectProviderAccountUsageToConnectedServiceQuotaSnapshot,
   buildRecoveryCreditConsumeIdempotencyKey,
   accountSettingsParse,
   buildConnectedServiceCredentialRecord,
   ConnectedServiceQuotaSnapshotV1Schema,
+  ConnectedServiceIdSchema,
   ProviderAccountUsageSnapshotV1Schema,
   openAccountScopedBlobCiphertext,
   sealAccountScopedBlobCiphertext,
@@ -28,6 +30,7 @@ import { invalidateConnectedServiceAccountMode } from '@/cloud/connectedServices
 import { HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY } from '../connectedServiceChildEnvironment';
 import { ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore } from '../accountGroups/quotas/ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore';
 import { createProviderAccountUsageStore } from '../accountUsage/store';
+import { createProviderAccountUsagePersistenceScheduler } from '../accountUsage/persistence';
 import { computeConnectedServiceAccessTokenFingerprint } from '../refresh/credentialFreshness/tokenFingerprint';
 import { CLAUDE_SUBSCRIPTION_OAUTH_SCOPE } from '../descriptors/connectedAccountDescriptors';
 import { ConnectedServiceQuotasCoordinator } from './ConnectedServiceQuotasCoordinator';
@@ -36,6 +39,19 @@ import { ConnectedServiceQuotaFetchError, type ConnectedServiceQuotaFetcher } fr
 import { DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1 } from '../accountGroups/selection/selectConnectedServiceAuthGroupCandidate';
 import { ConnectedServiceRuntimeRegistry } from '../runtimeRegistry/registry';
 import { buildConnectedServiceAuthGroupCommittedGenerationFact } from '../sessionAuthSwitch/connectedServiceAuthSwitchOutcome';
+<<<<<<< HEAD
+=======
+import { agent as claudeAgent } from '@/backends/claude';
+import { createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator } from './createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator';
+import { createConnectedServiceSwitchDeferralQueue } from '../sessionAuthSwitch/connectedServiceSwitchDeferralQueue';
+import { evaluatePredictiveSoftSwitchPolicy } from '../accountGroups/switching/predictiveSoftSwitchPolicy';
+import { resolveClaudeConnectedServiceStableConfigDir } from '@/backends/claude/connectedServices/resolveClaudeConnectedServiceStableAuthDir';
+import { createConnectedServiceGroupMutationCurrentnessValidator } from '../credentials/createConnectedServiceGroupMutationCurrentnessValidator';
+import { buildProviderAccountUsageSnapshotFromConnectedServiceQuotaObservation } from '../accountUsage/fromConnectedServiceQuotaObservation';
+import { ConnectedServiceAuthGroupSwitchCoordinator, InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry,
+  type ConnectedServiceAuthGroupSwitchState } from '../accountGroups/switching/ConnectedServiceAuthGroupSwitchCoordinator';
+import { resolveRuntimeAuthRecoveryResultDisposition } from '../runtimeAuth/resolveRuntimeAuthRecoveryResultDisposition';
+>>>>>>> upstream/main
 
 type AccountExhaustionInput = Parameters<ConnectedServiceQuotasCoordinator['recordAccountExhaustionAndFanout']>[0];
 type RuntimeUsageLimitInput = Parameters<ConnectedServiceQuotasCoordinator['recordRuntimeUsageLimitExhaustionAndFanout']>[0];
@@ -302,6 +318,57 @@ function createDeferred<T>(): Readonly<{
   return { promise, resolve, reject };
 }
 
+function createObservationProbeFixture(fetch: ConnectedServiceQuotaFetcher['fetch'], consumeRecoveryCredit?: ConnectedServiceQuotaFetcher['consumeRecoveryCredit']) {
+  let now = 1_000_000;
+  let credentialRevision = 'csr_bbbbbbbbbbbbbbbbbbbbbb';
+  let record = buildConnectedServiceCredentialRecord({ now, serviceId: 'openai-codex', profileId: 'backup',
+    kind: 'oauth', expiresAt: now + 60_000,
+    oauth: { accessToken: 'synthetic-access', refreshToken: 'synthetic-refresh', idToken: null, scope: null,
+      tokenType: null, providerAccountId: 'synthetic-account', providerEmail: null } });
+  let requestedAt: number | undefined;
+  const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+  const api = {
+    getAccountEncryptionMode: async () => 'plain' as const,
+    getAccountEncryptionModeUncached: async () => 'plain' as const,
+    getConnectedServiceAuthGroup: async () => null,
+    getConnectedServiceQuotaSnapshotPlain: async () => requestedAt === undefined ? null : ({
+      content: { t: 'plain' as const, v: { v: 1, serviceId: 'openai-codex', profileId: 'backup', fetchedAt: now - 1,
+        staleAfterMs: 1, planLabel: null, accountLabel: null, meters: [] } },
+      metadata: { fetchedAt: now - 1, staleAfterMs: 1, status: 'ok' as const, refreshRequestedAt: requestedAt },
+    }),
+    getConnectedServiceCredentialPlain: async () => ({ revisionSemantics: 'revisioned' as const, credentialRevision,
+      content: { t: 'plain' as const, v: record } }),
+    getConnectedServiceQuotaSnapshotSealed: async () => null,
+    getConnectedServiceCredentialSealed: async () => null,
+    // The server permits reacquisition by the same daemon owner.
+    acquireConnectedServiceRefreshLease: async () => ({ acquired: true, leaseUntil: now + 30_000 }),
+  } satisfies QuotaApi;
+  const quotas = new ConnectedServiceQuotasCoordinator({ api,
+    credentials: { token: 'synthetic', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) } },
+    quotaFetchers: [{ serviceId: 'openai-codex', fetch, consumeRecoveryCredit }], now: () => now, randomBytes,
+    discoveryEnabled: false, runtimeQuotaSnapshots, fetchTimeoutMs: 100,
+    machineIdProvider: () => 'synthetic-machine', ownerIdProvider: () => 'synthetic-machine:same-daemon' });
+  const state: ConnectedServiceAuthGroupSwitchState = {
+    serviceId: 'openai-codex', groupId: 'team', activeProfileId: 'backup', generation: 2, runtimeStateRevision: 0,
+    credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb',
+    policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, strategy: 'priority', autoSwitch: true },
+    members: [{ profileId: 'backup', priority: 1, enabled: true, createdAtMs: 1 }], memberStatesByProfileId: new Map(),
+  };
+  const switching = new ConnectedServiceAuthGroupSwitchCoordinator({
+    leases: new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(), nowMs: () => now, quotaFreshnessMs: 60_000,
+    loadState: async () => state, probeQuotaSnapshotsForGroup: (input) => quotas.probeGroupQuotaSnapshots({
+      ...input, serviceId: ConnectedServiceIdSchema.parse(input.serviceId),
+    }),
+    commitSwitch: async () => { throw new Error('Unexpected selection'); },
+    applyGeneration: async () => { throw new Error('Unexpected application'); },
+  });
+  return { api, quotas, switching, requestRefresh: () => { requestedAt = now; }, observe: () => switching.observeCurrentGenerationForRecovery({
+    serviceId: 'openai-codex', groupId: 'team', observedProfileId: 'primary',
+  }), advance: (elapsedMs: number) => { now += elapsedMs; },
+  replaceRecord: (next: typeof record) => { record = next; }, readRecord: () => record,
+  replaceRevision: (next: string) => { credentialRevision = next; } };
+}
+
 describe('ConnectedServiceQuotasCoordinator', () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -309,6 +376,461 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     invalidateConnectedServiceAccountMode();
   });
 
+<<<<<<< HEAD
+=======
+  it.each(['usable_alternative', 'no_usable_alternative', 'no_usable_with_resets', 'all_deferred'] as const)(
+    'keeps classified recovery retryable with eleven members and provider backoff (%s)', async (scenario) => {
+      const now = 1_000_000;
+      const serviceId = 'claude-subscription';
+      const profileIds = ['leeroy_batiplus', 'ai3_bat', ...Array.from({ length: 9 }, (_, i) => `member-${i}`)];
+      const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
+      const deferred = scenario === 'all_deferred' ? profileIds : ['ai3_bat'];
+      const retryDelay = (profileId: string) => 120_000 + (scenario === 'all_deferred'
+        ? profileIds.length - 1 - profileIds.indexOf(profileId) : profileIds.indexOf(profileId)) * 1_000;
+      const fetches: string[] = [];
+      const records = profileIds.map((profileId) => buildConnectedServiceCredentialRecord({
+        now, serviceId, profileId, kind: 'oauth', expiresAt: now + 60_000,
+        oauth: { accessToken: `synthetic-${profileId}`, refreshToken: 'synthetic-refresh', idToken: null, scope: CLAUDE_SUBSCRIPTION_OAUTH_SCOPE,
+          tokenType: null, providerAccountId: profileId, providerEmail: null,
+          raw: { claudeAiOauth: { organizationUuid: 'synthetic-org' } } },
+      }));
+      const quotas = new ConnectedServiceQuotasCoordinator({
+        api: {
+          getAccountEncryptionMode: async () => 'plain',
+          getAccountEncryptionModeUncached: async () => 'plain',
+          getConnectedServiceAuthGroup: async () => null,
+          getConnectedServiceQuotaSnapshotPlain: async () => null,
+          getConnectedServiceCredentialPlain: async ({ profileId }) => ({
+            revisionSemantics: 'revisioned', credentialRevision: 'csr_bbbbbbbbbbbbbbbbbbbbbb',
+            content: { t: 'plain', v: records.find((record) => record.profileId === profileId)! },
+          }),
+          getConnectedServiceQuotaSnapshotSealed: async () => null,
+          getConnectedServiceCredentialSealed: async () => null,
+          acquireConnectedServiceRefreshLease: async () => ({ acquired: true, leaseUntil: now + 30_000 }),
+        },
+        credentials: { token: 'synthetic', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) } },
+        quotaFetchers: [{ serviceId, fetch: async ({ record }) => {
+          const profileId = record.profileId;
+          fetches.push(profileId);
+          if (deferred.includes(profileId)) throw new ConnectedServiceQuotaFetchError('synthetic provider backoff', {
+            status: 429, retryAfterMs: retryDelay(profileId),
+            quotaFetchErrorCode: 'provider_backoff',
+          });
+          return { ...buildQuotaSnapshotFixture({ serviceId, profileId, now,
+            remainingPct: scenario === 'usable_alternative' && profileId === 'member-0' ? 80 : 0 }),
+          providerOrganizationId: 'synthetic-org', activeAccountId: profileId };
+        } }],
+        now: () => now, randomBytes, discoveryEnabled: false, runtimeQuotaSnapshots,
+        machineIdProvider: () => 'synthetic-machine', ownerIdProvider: () => 'synthetic-owner',
+      });
+      // Establish real provider admission state before the classified failure probes the whole pool.
+      const initialProbe = await quotas.probeGroupQuotaSnapshots({ serviceId, groupId: 'claude', profileIds: deferred });
+      expect(initialProbe).toMatchObject({ status: 'complete', deferredProfiles: deferred.map((profileId) => ({
+        profileId, retryAtMs: now + retryDelay(profileId),
+      })) });
+      expect(fetches).toEqual(deferred);
+      let activeProfileId = profileIds[0];
+      let generation = 1;
+      const loadState = async (): Promise<ConnectedServiceAuthGroupSwitchState> => ({
+        serviceId, groupId: 'claude', activeProfileId, generation, runtimeStateRevision: 0,
+        policy: { ...DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1, strategy: 'priority', autoSwitch: true,
+          autoUseQuotaResetsWhenExhausted: scenario === 'no_usable_with_resets' },
+        members: profileIds.map((profileId, priority) => ({ profileId, priority, enabled: true, createdAtMs: 1 })),
+        memberStatesByProfileId: runtimeQuotaSnapshots.buildMemberStates({ serviceId, groupId: 'claude', capturedAtMs: now }),
+      });
+      const switching = new ConnectedServiceAuthGroupSwitchCoordinator({
+        leases: new InMemoryConnectedServiceAuthGroupSwitchLeaseRegistry(), nowMs: () => now, quotaFreshnessMs: 60_000,
+        loadState,
+        probeQuotaSnapshotsForGroup: (input) => quotas.probeGroupQuotaSnapshots({ ...input, serviceId }),
+        commitSwitch: async ({ toProfileId }) => {
+          activeProfileId = toProfileId;
+          generation += 1;
+          return loadState();
+        },
+        applyGeneration: async () => ({ mode: 'hot_apply' }),
+        consumeAvailableRecoveryCreditForProfile: async () => {
+          throw new Error('A deferred member prevents proving pool exhaustion for automatic quota-credit use');
+        },
+      });
+      const result = await switching.switchAfterClassifiedFailure({ serviceId, groupId: 'claude',
+        sessionId: 'interrupted', reason: 'usage_limit', observedProfileId: 'leeroy_batiplus',
+        resetsAtMs: now + 7 * 24 * 60 * 60_000,
+      });
+      expect(fetches.filter((profileId) => deferred.includes(profileId))).toHaveLength(deferred.length);
+      if (scenario === 'usable_alternative') {
+        expect(result).toMatchObject({ status: 'switched', activeProfileId: 'member-0', generation: 2 });
+      } else {
+        expect(generation).toBe(1);
+        expect(resolveRuntimeAuthRecoveryResultDisposition({ result, nowMs: now,
+          classificationProfileId: 'leeroy_batiplus', classificationResetsAtMs: now + 7 * 24 * 60 * 60_000,
+        })).toMatchObject({ kind: 'durable_wait', nextRetryAtMs: now + (scenario === 'all_deferred' ? 120_000 : 121_000) });
+      }
+    },
+  );
+
+  it.each(['current_eligible', 'current_excluded', 'observed_diverged'] as const)(
+    'keeps the incident pool generation when every enabled alternative is exhausted or unproven (%s)',
+    async (branch) => {
+      const now = 1_000_000;
+      const serviceId = 'openai-codex';
+      const enabled = ['codex3', 'lb_batiplus', 'leeroy', 'batiplus', 'ai3_bat', 'codex6'];
+      const disabled = ['codex4', 'we-are', 'codex5', 'ai1'];
+      const fixture = createSoftSwitchEligibilityFixture({
+        serviceId, now, activeProfileId: 'codex3', memberProfileIds: [...enabled, ...disabled], targetProfileIds: [],
+      });
+      const initial = await fixture.getConnectedServiceAuthGroup!({ serviceId, groupId: 'team' });
+      if (!initial) throw new Error('missing fixture group');
+      let current: ConnectedServiceAuthGroupV1 = {
+        ...initial,
+        members: initial.members.map((member) => ({
+          ...member,
+          enabled: !disabled.includes(member.profileId),
+          state: branch === 'current_excluded' && member.profileId === 'codex3'
+            ? { credentialHealthStatus: 'needs_reauth' }
+            : {},
+        })),
+      };
+      for (const profileId of [...enabled, ...disabled]) {
+        recordGroupMemberAccountUsageFixture(fixture.accountUsageStore, {
+          serviceId, groupId: 'team', profileId, groupGeneration: 1,
+          snapshot: buildProviderAccountUsageSnapshotFixture({
+            serviceId, groupId: 'team', profileId, now: profileId === 'lb_batiplus' ? now - 600_000 : now,
+            remainingPct: profileId === 'codex3' ? 10 : disabled.includes(profileId) ? 100 : 0,
+          }),
+        });
+      }
+      const commits: string[] = [];
+      // Only the server transport is replaced; both coordinators and the selector are real.
+      const api = {
+        getConnectedServiceAuthGroup: async () => current,
+        getConnectedServiceCredentialSealed: async () => null,
+        getConnectedServiceQuotaSnapshotSealed: async () => null,
+        updateConnectedServiceAuthGroupActiveProfile: async (input: { activeProfileId: string }) => {
+          commits.push(input.activeProfileId);
+          current = { ...current, activeProfileId: input.activeProfileId, generation: current.generation + 1 };
+          return current;
+        },
+      };
+      const diagnostics: unknown[] = [];
+      // Recreate daemon-local interval/lease state; restart must not make unproven targets usable.
+      for (let daemonStart = 0; daemonStart < 2; daemonStart += 1) {
+        const switching = createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator({
+          api, runtimeQuotaSnapshots: fixture.runtimeQuotaSnapshots, accountUsageStore: fixture.accountUsageStore,
+          quotaFreshnessMs: 300_000, nowMs: () => now,
+          resolveCurrentCredentialRevision: async () => 'csr_testcredentialrevision',
+          restartSession: async () => { throw new Error('soft switch must not restart'); },
+          applyConnectedServiceAuthGeneration: async () => ({ ok: true, action: 'hot_applied' }),
+        });
+        const quotas = new ConnectedServiceQuotasCoordinator({
+          api, credentials: { token: 'synthetic', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
+          quotaFetchers: [], now: () => now, randomBytes, discoveryEnabled: false,
+          accountUsageStore: fixture.accountUsageStore, authGroupSwitchCoordinator: switching,
+          recordDiagnostic: (event) => diagnostics.push(event),
+        });
+        const snapshot = buildProviderAccountUsageSnapshotFixture({ serviceId, groupId: 'team', profileId: 'codex3', now, remainingPct: 10 });
+        await quotas.handleAccountUsageChanged({
+          sessionId: 'incident-session', serviceId, profileId: 'codex3', groupId: 'team', groupGeneration: 1,
+          recordId: snapshot.recordId, snapshot, source: 'in_band',
+        });
+        await switching.switchBeforeTurn({
+          sessionId: 'incident-session', serviceId, groupId: 'team', reason: 'soft_threshold',
+          observedProfileId: branch === 'observed_diverged' ? 'lb_batiplus' : 'codex3',
+        });
+      }
+      expect({ activeProfileId: current.activeProfileId, generation: current.generation, commits }).toEqual({
+        activeProfileId: 'codex3', generation: 1, commits: [],
+      });
+      expect(diagnostics).toContainEqual(expect.objectContaining({
+        phase: 'soft_switch', reason: 'group_exhausted_no_eligible_target',
+      }));
+    },
+  );
+
+  it('shares a current-profile provider probe across concurrent real recovery observers', async () => {
+    const entered = createDeferred<void>();
+    const release = createDeferred<void>();
+    const fetch = vi.fn(async () => { entered.resolve(); await release.promise; return null; });
+    const fixture = createObservationProbeFixture(fetch);
+    const first = fixture.observe();
+    await entered.promise;
+    fixture.advance(1); // A later observer shares the ongoing observation's capture time.
+    const others = Array.from({ length: 7 }, () => fixture.observe());
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const concurrentFetches = fetch.mock.calls.length;
+    release.resolve();
+    const results = await Promise.all([first, ...others]);
+    expect(concurrentFetches).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(results.every((result) => result.status === 'quota_proof_unavailable')).toBe(true);
+  });
+
+  it('does not share result-changing forced work with an ordinary recovery probe', async () => {
+    const entered = createDeferred<void>(); const release = createDeferred<void>();
+    const fetch = vi.fn(async ({ force }: FetchArgs) => {
+      if (!force) { entered.resolve(); await release.promise; }
+      return null;
+    });
+    const fixture = createObservationProbeFixture(fetch);
+    const ordinary = fixture.observe();
+    await entered.promise;
+    fixture.requestRefresh();
+    fixture.quotas.registerSpawnTarget({ pid: 987, connectedServicesBindingsRaw: {
+      v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', profileId: 'backup' } },
+    } });
+    const forced = fixture.quotas.tickOnce();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const inputs = fetch.mock.calls.map(([args]) => args.force === true);
+    release.resolve();
+    await Promise.all([ordinary, forced]);
+    expect(inputs).toEqual([false, true]);
+  });
+
+  it('honors provider Retry-After when real recovery observers reprobe the current member', async () => {
+    const fetch = vi.fn(async () => { throw new ConnectedServiceQuotaFetchError('synthetic rate limit', {
+      status: 429, retryAfterMs: 300_000, quotaFetchErrorCode: 'provider_backoff' }); });
+    const fixture = createObservationProbeFixture(fetch);
+    const first = await fixture.observe();
+    fixture.advance(33_000);
+    const second = await fixture.observe();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect([first.status, second.status]).toEqual(['quota_proof_unavailable', 'quota_proof_unavailable']);
+    expect(first).toMatchObject({ retryAtMs: 1_300_000 });
+    expect(second).toMatchObject({ retryAtMs: 1_300_000 });
+    expect(resolveRuntimeAuthRecoveryResultDisposition({ result: second, nowMs: 1_033_000,
+      classificationResetsAtMs: 9_000_000, unknownNoEligibleMemberBackoffMs: 30_000,
+    })).toEqual({ kind: 'durable_wait', reason: 'quota_proof_unavailable', nextRetryAtMs: 1_300_000 });
+    fixture.advance(267_000);
+    await fixture.observe();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('rechecks provider admission when polling resumes after a concurrent recovery probe publishes Retry-After', async () => {
+    const leaseEntered = createDeferred<void>();
+    const releaseLease = createDeferred<void>();
+    const fetch = vi.fn(async () => {
+      throw new ConnectedServiceQuotaFetchError('synthetic rate limit', {
+        status: 429, retryAfterMs: 300_000, quotaFetchErrorCode: 'provider_backoff',
+      });
+    });
+    const fixture = createObservationProbeFixture(fetch);
+    vi.spyOn(fixture.api, 'acquireConnectedServiceRefreshLease').mockImplementationOnce(async () => {
+      leaseEntered.resolve();
+      await releaseLease.promise;
+      return { acquired: true, leaseUntil: 1_030_000 };
+    });
+    fixture.quotas.registerSpawnTarget({
+      pid: 123,
+      connectedServicesBindingsRaw: {
+        v: 1, bindingsByServiceId: { 'openai-codex': { source: 'connected', profileId: 'backup' } },
+      },
+    });
+    const polling = fixture.quotas.tickOnce();
+    await leaseEntered.promise;
+    try {
+      expect(await fixture.observe()).toMatchObject({ status: 'quota_proof_unavailable', retryAtMs: 1_300_000 });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      releaseLease.resolve();
+      await polling;
+    }
+    expect(fetch).toHaveBeenCalledTimes(1);
+    fixture.advance(300_000);
+    await fixture.quotas.tickOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps an observer probe alive when another waiter reaches its deadline', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(1_000_000);
+    const entered = createDeferred<void>(); const release = createDeferred<void>();
+    let providerSignal: AbortSignal | undefined;
+    const fetch = vi.fn(async ({ signal }: FetchArgs) => {
+      providerSignal = signal; entered.resolve(); await release.promise; return null;
+    });
+    const fixture = createObservationProbeFixture(fetch);
+    const short = fixture.quotas.probeGroupQuotaSnapshots({ serviceId: 'openai-codex', groupId: 'team',
+      profileIds: ['backup'], deadlineAtMs: Date.now() + 50 });
+    await entered.promise;
+    const observer = fixture.observe();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(await short).toMatchObject({ status: 'incomplete', reason: 'deadline_exceeded' });
+    expect(providerSignal?.aborted).toBe(false);
+    release.resolve();
+    expect(await observer).toMatchObject({ status: 'quota_proof_unavailable' });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases shared probe work at the existing fetch timeout even if the provider ignores abort', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(1_000_000);
+    const fetch = vi.fn(() => new Promise<null>(() => {}));
+    const fixture = createObservationProbeFixture(fetch);
+    const pending = Promise.all([fixture.observe(), fixture.observe()]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await Promise.race([pending, Promise.resolve('still_pending')])).toEqual([
+      expect.objectContaining({ status: 'quota_proof_unavailable' }), expect.objectContaining({ status: 'quota_proof_unavailable' }),
+    ]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const next = fixture.observe();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await next).toMatchObject({ status: 'quota_proof_unavailable' });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('lets a fresh observer replace a probe whose last waiter cancelled', async () => {
+    vi.useFakeTimers(); vi.setSystemTime(1_000_000);
+    let fetchCount = 0;
+    const releaseFresh = createDeferred<void>();
+    const fixture = createObservationProbeFixture(async () => {
+      fetchCount += 1;
+      if (fetchCount === 1) return await new Promise<null>(() => {});
+      await releaseFresh.promise;
+      return null;
+    });
+    const short = fixture.quotas.probeGroupQuotaSnapshots({ serviceId: 'openai-codex', groupId: 'team',
+      profileIds: ['backup'], deadlineAtMs: Date.now() + 50 });
+    await vi.advanceTimersByTimeAsync(50);
+    const fresh = fixture.observe();
+    await vi.advanceTimersByTimeAsync(0);
+    const fetchesBeforeOldTimeout = fetchCount;
+    await vi.advanceTimersByTimeAsync(50);
+    await short;
+    const third = fixture.observe();
+    await vi.advanceTimersByTimeAsync(0);
+    releaseFresh.resolve();
+    await Promise.all([fresh, third]);
+    expect(fetchesBeforeOldTimeout).toBe(2);
+    expect(fetchCount).toBe(2);
+  });
+
+  it.each(['account identity', 'credential revision'] as const)('does not share probes across changed %s', async (change) => {
+    const entered = createDeferred<void>(); const release = createDeferred<void>();
+    const fetch = vi.fn(async () => { entered.resolve(); await release.promise; return null; });
+    const fixture = createObservationProbeFixture(fetch);
+    const first = fixture.observe(); await entered.promise;
+    const record = fixture.readRecord();
+    if (record.kind !== 'oauth') throw new Error('Expected OAuth fixture');
+    if (change === 'account identity') {
+      fixture.replaceRecord({ ...record, oauth: { ...record.oauth, providerAccountId: 'different-account' } });
+    } else {
+      fixture.replaceRevision('csr_cccccccccccccccccccccc');
+    }
+    const second = fixture.observe();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release.resolve();
+    await Promise.all([first, second]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['pending observation', 'provider backoff'] as const)('fetches new quota after a reset despite %s', async (prior) => {
+    const entered = createDeferred<void>(); const release = createDeferred<void>();
+    const fetch = vi.fn(async () => {
+      if (fetch.mock.calls.length === 1) {
+        entered.resolve();
+        if (prior === 'provider backoff') {
+          throw new ConnectedServiceQuotaFetchError('synthetic rate limit', {
+            status: 429, retryAfterMs: 300_000, quotaFetchErrorCode: 'provider_backoff',
+          });
+        }
+        await release.promise;
+      }
+      return null;
+    });
+    const fixture = createObservationProbeFixture(fetch, async () => 'consumed');
+    const observer = fixture.observe(); await entered.promise;
+    if (prior === 'provider backoff') await observer;
+    const reset = await fixture.quotas.consumeRecoveryCreditForProfile({
+      serviceId: 'openai-codex', profileId: 'backup', idempotencyKey: 'synthetic-reset',
+    });
+    release.resolve(); await observer;
+    expect(reset).toMatchObject({ ok: true, receipt: { status: 'consumed' } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('applies a Claude soft-threshold switch through the shared generation owner during a live turn', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'happier-claude-mid-turn-quota-'));
+    const now = 1_000_000;
+    const serviceId = 'claude-subscription';
+    const fixture = createSoftSwitchEligibilityFixture({ serviceId, now });
+    const usageSnapshot = (profileId: string, remainingPct: number) => buildProviderAccountUsageSnapshotFromConnectedServiceQuotaObservation({
+      snapshot: { ...buildQuotaSnapshotFixture({ serviceId, profileId, now, remainingPct }),
+        providerId: 'claude', activeAccountId: `acct-${profileId}`, providerOrganizationId: 'org-test', confidence: 'exact' },
+      sourceProviderAccountId: `acct-${profileId}`, observedAtMs: now,
+    });
+    const activeSnapshot = usageSnapshot('active', 5);
+    for (const [profileId, snapshot] of [['active', activeSnapshot], ['backup', usageSnapshot('backup', 90)]] as const) {
+      recordGroupMemberAccountUsageFixture(fixture.accountUsageStore, {
+        serviceId, groupId: 'team', profileId, groupGeneration: 1, snapshot,
+      });
+    }
+    fixture.runtimeQuotaSnapshots.recordSnapshot({ serviceId, groupId: 'team', profileId: 'active',
+      snapshot: buildQuotaSnapshotFixture({ serviceId, profileId: 'active', now, remainingPct: 5 }) });
+    const initial = await fixture.getConnectedServiceAuthGroup!({ serviceId, groupId: 'team' });
+    if (!initial) throw new Error('missing fixture group');
+    let currentGroup = initial;
+    // Server transport boundary; selection, switching, materialization and proof stay real.
+    const api = {
+      getConnectedServiceAuthGroup: async () => currentGroup,
+      getAccountEncryptionMode: async () => 'plain' as const,
+      getConnectedServiceCredentialPlain: async () => ({ content: { t: 'plain' as const, v: record },
+        revisionSemantics: 'revisioned' as const, credentialRevision }),
+      getConnectedServiceCredentialSealed: async () => null,
+      updateConnectedServiceAuthGroupActiveProfile: async (input: { activeProfileId: string; expectedGeneration: number }) => {
+        currentGroup = { ...currentGroup, activeProfileId: input.activeProfileId, generation: input.expectedGeneration + 1 };
+        return currentGroup;
+      },
+    };
+    const descriptor = await claudeAgent.getConnectedServiceCredentialLifecycleDescriptor();
+    const queue = createConnectedServiceSwitchDeferralQueue({ timeoutMs: 60_000, disableDeferral: false });
+    queue.recordTurnLifecycleEvent({ sessionId: 'claude-live', event: 'task_started' });
+    const record = buildConnectedServiceCredentialRecord({ now, serviceId, profileId: 'backup', kind: 'token',
+      token: { token: 'sk-ant-oat01-synthetic-mid-turn', providerAccountId: null, providerEmail: null } });
+    const credentialRevision = 'csr_7123456789ABCDEFGHJKMNPQRS' as const;
+    const credentials = { token: 'synthetic', encryption: { type: 'legacy', secret: new Uint8Array(32) } } satisfies Credentials;
+    // The narrowed transport fixture supplies only the endpoints this real validator reads.
+    const validateCurrent = createConnectedServiceGroupMutationCurrentnessValidator({ api: api as unknown as ApiClient, credentials });
+    const proofs: unknown[] = [];
+    const switchCoordinator = createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator({
+      api, runtimeQuotaSnapshots: fixture.runtimeQuotaSnapshots, quotaFreshnessMs: 300_000, nowMs: () => now,
+      resolveCurrentCredentialRevision: async () => credentialRevision,
+      restartSession: async () => { throw new Error('mid-turn soft switch must hot apply'); },
+      applyConnectedServiceAuthGeneration: async (input) => {
+        const proof = await descriptor.applySharedGenerationApplication!({
+          activeServerDir: root, serviceId, groupId: input.groupId, profileId: input.activeProfileId!,
+          generation: input.generation, credentialRevision, record,
+          validateCurrentBeforeMutation: async () => await validateCurrent({ serviceId, groupId: input.groupId,
+            profileId: input.activeProfileId!, generation: input.generation, credentialRevision }),
+        });
+        proofs.push(proof);
+        return { ok: proof.status === 'verified', action: 'hot_applied' };
+      },
+    });
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api: { ...api, getConnectedServiceQuotaSnapshotSealed: async () => null, getConnectedServiceCredentialSealed: async () => null },
+      credentials,
+      quotaFetchers: [], now: () => now, randomBytes, discoveryEnabled: false, groupSwitchCheckMinIntervalMs: 0,
+      accountUsageStore: fixture.accountUsageStore, authGroupSwitchCoordinator: switchCoordinator,
+      softSwitchPolicyGuard: () => evaluatePredictiveSoftSwitchPolicy({
+        context: 'live_session', reason: 'soft_threshold', predictiveSoftSwitchMode: descriptor.predictiveSoftSwitch.mode,
+        turnState: queue.getTurnLifecycleState('claude-live'), runtimeAuthApply: descriptor.runtimeAuthApply,
+      }),
+    });
+    try {
+      await coordinator.handleAccountUsageChanged({ sessionId: 'claude-live', serviceId, profileId: 'active',
+        groupId: 'team', groupGeneration: 1, recordId: activeSnapshot.recordId, snapshot: activeSnapshot, source: 'in_band' });
+      expect(proofs).toContainEqual(expect.objectContaining({ status: 'verified', source: 'claude_shared_group_home_provenance' }));
+      expect(queue.isTurnInFlight('claude-live')).toBe(true);
+      const configDir = resolveClaudeConnectedServiceStableConfigDir({ activeServerDir: root, serviceId, fallbackProfileId: 'backup',
+        selection: { kind: 'group', serviceId, groupId: 'team', activeProfileId: 'backup', fallbackProfileId: 'backup',
+          generation: 2, credentialRevision, record, policy: null } });
+      expect(JSON.parse(await readFile(join(configDir!, '.credentials.json'), 'utf8'))).toMatchObject({
+        claudeAiOauth: { accessToken: 'sk-ant-oat01-synthetic-mid-turn' },
+      });
+    } finally {
+      queue.cancelAll('daemon_shutdown');
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+>>>>>>> upstream/main
   it.each([
     ['plain', undefined, true, false],
     ['e2ee', undefined, true, false],
@@ -2480,7 +3002,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     });
   });
 
-  it('delegates no-eligible-member decisions to the authoritative coordinator', async () => {
+  it('suppresses a soft switch until a target has fresh usable quota', async () => {
     let now = 1_000_000;
     const resetAtMs = now + 600_000;
     const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
@@ -2627,12 +3149,12 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
     await coordinator.tickOnce();
 
-    expect(switchBeforeTurn).toHaveBeenCalledTimes(1);
+    expect(switchBeforeTurn).not.toHaveBeenCalled();
 
     now = resetAtMs - 1;
     memberStates.set('backup', {});
     await coordinator.tickOnce();
-    expect(switchBeforeTurn).toHaveBeenCalledTimes(2);
+    expect(switchBeforeTurn).not.toHaveBeenCalled();
 
     now = resetAtMs + 1;
     runtimeQuotaSnapshots.recordSnapshot({
@@ -2679,7 +3201,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       }),
     });
     await coordinator.tickOnce();
-    expect(switchBeforeTurn).toHaveBeenCalledTimes(3);
+    expect(switchBeforeTurn).toHaveBeenCalledTimes(1);
     expect(switchBeforeTurn).toHaveBeenCalledWith({
       sessionId: 'session-1',
       serviceId: 'openai-codex',
@@ -2689,7 +3211,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     });
   });
 
-  it('delegates candidate quality to the authoritative coordinator after quota evidence trips', async () => {
+  it('suppresses a soft switch until a target exceeds the soft threshold', async () => {
     let now = 1_000_000;
     const resetAtMs = now + 600_000;
     const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
@@ -2860,7 +3382,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
     await coordinator.tickOnce();
 
-    expect(switchBeforeTurn).toHaveBeenCalledTimes(1);
+    expect(switchBeforeTurn).not.toHaveBeenCalled();
     expect(recordDiagnostic).not.toHaveBeenCalledWith(expect.objectContaining({
       reason: 'soft_switch_no_meaningfully_better_target',
     }));
@@ -2909,7 +3431,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     });
     await coordinator.tickOnce();
 
-    expect(switchBeforeTurn).toHaveBeenCalledTimes(2);
+    expect(switchBeforeTurn).toHaveBeenCalledTimes(1);
     expect(switchBeforeTurn).toHaveBeenCalledWith({
       sessionId: 'session-1',
       serviceId: 'openai-codex',
@@ -3495,7 +4017,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     }));
   });
 
-  it('does not use stale legacy target snapshots before delegating selection to the coordinator', async () => {
+  it('does not soft switch using stale legacy target snapshots', async () => {
     const now = 1_000_000;
     const credentials = {
       token: 'happy-token',
@@ -3596,7 +4118,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
     await coordinator.tickOnce();
 
-    expect(switchBeforeTurn).toHaveBeenCalledOnce();
+    expect(switchBeforeTurn).not.toHaveBeenCalled();
   });
 
   it('reactively soft-switches on an in-band usage change when the active member is projected to burn below the threshold before the next window', async () => {
@@ -4140,7 +4662,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     });
   });
 
-  it('leaves generation-qualified target evidence evaluation to the authoritative coordinator', async () => {
+  it('does not soft switch using target evidence from another generation', async () => {
     const now = 1_000_000;
     const accountUsageStore = createProviderAccountUsageStore();
     accountUsageStore.recordSnapshot(buildProviderAccountUsageSnapshotFixture({
@@ -4249,7 +4771,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
     await coordinator.tickOnce();
 
-    expect(switchBeforeTurn).toHaveBeenCalledOnce();
+    expect(switchBeforeTurn).not.toHaveBeenCalled();
   });
 
   it('does not require per-session recovery permission for the canonical proactive group switch', async () => {
@@ -8389,6 +8911,41 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     });
   });
 
+  it.each(['deadline_exceeded', 'probe_unavailable'] as const)(
+    'returns incomplete when the initial account-mode read fails (%s)', async (reason) => {
+      vi.useFakeTimers();
+      vi.setSystemTime(1_000_000);
+      const fetch = vi.fn(async () => null);
+      const coordinator = new ConnectedServiceQuotasCoordinator({
+        api: {
+          getAccountEncryptionMode: async () => 'plain',
+          getAccountEncryptionModeUncached: ({ signal }: Readonly<{ signal?: AbortSignal }> = {}) => new Promise((_, reject) => {
+            if (reason === 'probe_unavailable') reject(new Error('synthetic transport failure'));
+            else signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }),
+          getConnectedServiceQuotaSnapshotPlain: async () => null,
+          getConnectedServiceCredentialPlain: async () => null,
+          getConnectedServiceQuotaSnapshotSealed: async () => null,
+          getConnectedServiceCredentialSealed: async () => null,
+        },
+        credentials: { token: 'synthetic', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) } },
+        quotaFetchers: [{ serviceId: 'openai-codex', fetch }],
+        now: () => Date.now(), randomBytes, discoveryEnabled: false,
+        runtimeQuotaSnapshots: new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore(),
+      });
+      const outcome = coordinator.probeGroupQuotaSnapshots({
+        serviceId: 'openai-codex', groupId: 'team', profileIds: ['primary', 'backup'],
+        deadlineAtMs: Date.now() + 50,
+      }).then((result) => ({ result }), (error: unknown) => ({ error }));
+      await vi.advanceTimersByTimeAsync(50);
+      expect(await outcome).toEqual({ result: {
+        status: 'incomplete', requestedProfileCount: 2, completedProfileCount: 0,
+        completedProfileIds: [], reason,
+      } });
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it('settles an aggregate group probe when a credential read exceeds its deadline', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
@@ -8844,7 +9401,12 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     }));
   });
 
-  it('clears stale persisted member quota blockers after a fresh usable group quota probe', async () => {
+  it.each([
+    { name: 'matching fresh probe after cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 10_000, clears: true },
+    { name: 'different quota window', limitId: 'daily', ageMs: 0, failureAgeMs: 10_000, clears: false },
+    { name: 'stale quota probe', limitId: 'weekly', ageMs: 60_000, failureAgeMs: 100_000, clears: false },
+    { name: 'probe during limiter cooldown', limitId: 'weekly', ageMs: 0, failureAgeMs: 499, clears: false },
+  ])('clears persisted member quota blockers only for $name', async ({ limitId, ageMs, failureAgeMs, clears }) => {
     const now = 1_000_000;
     const runtimeQuotaSnapshots = new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore();
 
@@ -8894,7 +9456,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
           state: {
             quotaExhaustedUntilMs: now + 500_000,
             lastFailureKind: 'usage_limit',
-            lastObservedAtMs: now - 10_000,
+            lastFailureProviderLimitId: limitId,
+            lastObservedAtMs: now - failureAgeMs,
             providerResetsAtMs: now + 500_000,
           },
           createdAt: 1,
@@ -8929,13 +9492,14 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         v: 1,
         serviceId: inputRecord.serviceId,
         profileId: inputRecord.profileId,
-        fetchedAt: now,
+        fetchedAt: now - ageMs,
         staleAfterMs: 300_000,
         planLabel: 'Pro',
         accountLabel: null,
         meters: [
           {
             meterId: 'weekly',
+            providerLimitId: 'weekly',
             label: 'Weekly',
             used: null,
             limit: null,
@@ -8958,6 +9522,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       randomBytes: (length: number) => randomBytes(length),
       discoveryEnabled: false,
       runtimeQuotaSnapshots,
+      quotaLifecycleFreshnessMs: 60_000,
     });
     const probeGroupQuotaSnapshots = (coordinator as unknown as {
       probeGroupQuotaSnapshots?: (input: Readonly<{
@@ -8976,7 +9541,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       profileIds: ['backup'],
     });
 
-    expect(updateConnectedServiceAuthGroupRuntimeState).toHaveBeenCalledTimes(1);
+    expect(updateConnectedServiceAuthGroupRuntimeState).toHaveBeenCalledTimes(clears ? 1 : 0);
+    if (!clears) return;
     const patch = updateConnectedServiceAuthGroupRuntimeState.mock.calls[0]?.[0];
     expect(patch).toEqual(expect.objectContaining({
       serviceId: 'openai-codex',
@@ -8990,6 +9556,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     // quota blocker; retaining it would let old quota state influence later selection.
     expect(memberState?.providerResetsAtMs).toBeUndefined();
     expect(memberState?.lastObservedAtMs).toBeUndefined();
+    expect(memberState?.lastFailureProviderLimitId).toBeUndefined();
   });
 
   it('does not emit quota lifecycle transitions from probe state', async () => {
@@ -11080,7 +11647,10 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       getConnectedServiceCredentialSealed: vi.fn(async () => sealedCredential),
     } satisfies QuotaApi;
 
-    const fetcher: ConnectedServiceQuotaFetcher = { serviceId: 'openai-codex', fetch: vi.fn(async (_args: FetchArgs) => null) };
+    const fetcher: ConnectedServiceQuotaFetcher = {
+      serviceId: 'openai-codex',
+      fetch: vi.fn(async (_args: FetchArgs) => null),
+    };
 
     const coordinator = new ConnectedServiceQuotasCoordinator({
       api,
@@ -11100,6 +11670,99 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
     await coordinator.tickOnce();
     expect(fetcher.fetch).toHaveBeenCalledTimes(1);
+    expect(fetcher.fetch).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
+  });
+
+  it.each([
+    { shape: 'legacy', scheduler: true, providerStatus: 429, disabled: false },
+    { shape: 'projected', scheduler: true, providerStatus: 429, disabled: false },
+    { shape: 'absent', scheduler: true, providerStatus: 429, disabled: false },
+    { shape: 'legacy', scheduler: false, providerStatus: 429, disabled: false },
+    { shape: 'absent', scheduler: true, providerStatus: 403, disabled: false },
+    { shape: 'legacy', scheduler: true, providerStatus: 429, disabled: true },
+  ] as const)('persists an honest failed refresh through real persistence ($shape, scheduler=$scheduler, status=$providerStatus, disabled=$disabled)', async ({ shape, scheduler, providerStatus, disabled }) => {
+    let now = 2_000_000;
+    const observedAt = now - 60_000;
+    const accountUsageStore = createProviderAccountUsageStore();
+    const credentials = { token: 'happy-token', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) } } satisfies Credentials;
+    const existingSnapshot: ConnectedServiceQuotaSnapshotV1 = {
+      v: 1, serviceId: 'claude-subscription', profileId: 'work', providerId: 'claude',
+      activeAccountId: 'acct', providerOrganizationId: 'org', fetchedAt: observedAt,
+      ...(shape === 'projected' ? { fetchedAtMs: observedAt } : {}),
+      staleAfterMs: 300_000, planLabel: 'pro', accountLabel: null,
+      meters: [{ meterId: 'primary', label: 'Primary', used: 50, limit: 100, unit: 'requests',
+        utilizationPct: 50, remainingPct: 50, resetsAt: now + 600_000, status: 'ok', details: {} }],
+    };
+    const record = buildConnectedServiceCredentialRecord({
+      now, serviceId: 'claude-subscription', profileId: 'work', kind: 'oauth', expiresAt: now + 3_600_000,
+      oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: null, scope: CLAUDE_SUBSCRIPTION_OAUTH_SCOPE,
+        tokenType: null, providerAccountId: 'acct', providerEmail: null,
+        raw: { claudeAiOauth: { organizationUuid: 'org' } } },
+    });
+    let refreshRequestedAt = now;
+    const persisted: ProviderUsageRegisterPlainArgs[] = [];
+    const registerProviderAccountUsageSnapshotPlain = async (args: ProviderUsageRegisterPlainArgs) => { persisted.push(args); };
+    const api = {
+      getAccountEncryptionMode: async () => 'plain' as const,
+      getConnectedServiceQuotaSnapshotPlain: async () => shape === 'absent' && persisted.length === 0 ? null : ({
+        content: { t: 'plain' as const, v: shape === 'absent'
+          ? projectProviderAccountUsageToConnectedServiceQuotaSnapshot(persisted.at(-1)!.content.v, { serviceId: 'claude-subscription', profileId: 'work', bindingKind: 'profile' })!
+          : existingSnapshot },
+        metadata: { fetchedAt: shape === 'absent' ? 0 : observedAt, staleAfterMs: 300_000, status: 'ok' as const, refreshRequestedAt,
+          ...(persisted.length ? { refreshErrorAt: persisted.at(-1)!.content.v.diagnostics?.[0]?.observedAtMs } : {}) },
+      }),
+      getConnectedServiceCredentialPlain: async () => ({ content: { t: 'plain' as const, v: record } }),
+      registerProviderAccountUsageSnapshotPlain,
+      getConnectedServiceQuotaSnapshotSealed: async () => null,
+      getConnectedServiceCredentialSealed: async () => null,
+    } satisfies QuotaApi;
+    const accountUsagePersistence = createProviderAccountUsagePersistenceScheduler({
+      api: { getAccountEncryptionMode: api.getAccountEncryptionMode, registerProviderAccountUsageSnapshotPlain },
+      now: () => now, fingerprintKey: new Uint8Array(32).fill(1),
+    });
+    const providerHttp = vi.fn(async () => new Response('{}', { status: providerStatus, headers: { 'retry-after': '120' } }));
+    vi.stubGlobal('fetch', providerHttp);
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api, credentials, accountUsageStore, ...(scheduler ? { accountUsagePersistence } : {}),
+      quotaFetchers: [createClaudeSubscriptionQuotaFetcher({ staleAfterMs: 300_000, disablePrivateEndpoint: disabled })], now: () => now, randomBytes,
+    });
+    coordinator.registerSpawnTarget({ pid: 123, connectedServicesBindingsRaw: {
+      v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', profileId: 'work' } },
+    } });
+    if (shape === 'absent') {
+      coordinator.scheduleCurrentSourceRefresh([{ serviceId: 'claude-subscription', profileId: 'work', bindingKind: 'profile' }]);
+    }
+    try {
+      await coordinator.tickOnce();
+      await accountUsagePersistence.flush(1_000);
+      expect(persisted).toHaveLength(1);
+      const first = persisted[0]!;
+      expect(first.metadata).toMatchObject({ status: 'error', fetchedAt: shape === 'absent' ? 0 : observedAt });
+      expect(first.content.v).toMatchObject({ state: 'error_last_known_good', fetchedAtMs: shape === 'absent' ? 0 : observedAt,
+        diagnostics: [expect.objectContaining({ kind: 'provider_http', ...(disabled ? { code: 'malformed' } : { status: providerStatus }), observedAtMs: now })] });
+      expect(first.source).toMatchObject({ serviceId: 'claude-subscription', profileId: 'work', bindingKind: 'profile' });
+      expect(accountUsageStore.resolveBySource(first.source!)).toMatchObject({ state: 'error_last_known_good',
+        recordKey: { accountSubjectId: 'acct', quotaScopeId: 'org' } });
+      expect(providerHttp).toHaveBeenCalledTimes(disabled ? 0 : 1);
+      if (disabled) return;
+      if (providerStatus === 403) return;
+      // A later explicit request inside provider backoff gets a new durable outcome, without HTTP.
+      now += 1_000;
+      refreshRequestedAt = now;
+      await coordinator.tickOnce();
+      await accountUsagePersistence.flush(1_000);
+      expect(persisted).toHaveLength(2);
+      expect(persisted[1]!.content.v).toMatchObject({ state: 'error_last_known_good',
+        fetchedAtMs: shape === 'absent' ? 0 : observedAt,
+        diagnostics: [expect.objectContaining({ code: 'provider_backoff', observedAtMs: now,
+          headers: { 'retry-after': new Date(2_900_000).toUTCString() } })] });
+      expect(providerHttp).toHaveBeenCalledTimes(1);
+      // A relay retaining a settled marker must not trigger another failure write.
+      now += 1_000;
+      await coordinator.tickOnce();
+      await accountUsagePersistence.flush(1_000);
+      expect(persisted).toHaveLength(2);
+    } finally { accountUsagePersistence.dispose(); }
   });
 
   it('honors a refresh request for an inactive profile between discovery passes', async () => {
@@ -12131,7 +12794,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       getConnectedServiceQuotaSnapshotSealed: vi.fn(async () => null),
       getConnectedServiceCredentialSealed: vi.fn(async () => null),
       registerProviderAccountUsageSnapshotSealed: vi.fn(async () => {}),
-    } as unknown as QuotaApi;
+    } satisfies QuotaApi;
     const fetcher: ConnectedServiceQuotaFetcher = {
       serviceId: 'openai-codex',
       fetch: vi.fn(async () => null),
@@ -12169,7 +12832,10 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     })).resolves.toEqual({ status: 'enqueued', enqueue: 'accepted' });
     await coordinator.flushInBandQuotaPersistence(1_000);
 
-    expect((api as any).registerProviderAccountUsageSnapshotPlain).toHaveBeenCalledTimes(2);
+    expect(api.registerProviderAccountUsageSnapshotPlain).toHaveBeenLastCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ fetchedAt: now, status: 'ok' }),
+      content: expect.objectContaining({ v: expect.objectContaining({ fetchedAtMs: now, state: 'loaded_data' }) }),
+    }));
   });
 
   it('moves in-band quota persistence to the hydrated account scope after credentials gain a JWT', async () => {

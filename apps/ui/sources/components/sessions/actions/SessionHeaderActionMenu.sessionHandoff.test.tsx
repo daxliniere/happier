@@ -3,7 +3,12 @@ import { act } from 'react-test-renderer';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred, createSessionFixture, flushHookEffects, renderScreen } from '@/dev/testkit';
 import { TokenStorage } from '@/auth/storage/tokenStorage';
+<<<<<<< HEAD
 import { upsertServerProfile } from '@/sync/domains/server/serverProfiles';
+=======
+import * as runtimeFetch from '@/utils/system/runtimeFetch';
+import { getActiveServerSnapshot, setActiveServerId, upsertServerProfile } from '@/sync/domains/server/serverProfiles';
+>>>>>>> upstream/main
 import {
   installSessionActionsCommonModuleMocks,
   resetSessionActionsCommonModuleMockState,
@@ -523,6 +528,79 @@ describe('SessionHeaderActionMenu handoff', () => {
     }
   });
 
+<<<<<<< HEAD
+=======
+  it('opens a report for the session server and account from read-only offline sessions without prefilling public fields', async () => {
+    const originalActiveServerId = getActiveServerSnapshot().serverId;
+    const sourceProfile = upsertServerProfile({ serverUrl: 'https://header-report-source.example' });
+    const activeProfile = upsertServerProfile({ serverUrl: 'https://header-report-active.example' });
+    setActiveServerId(activeProfile.id);
+    resolveServerIdForSessionIdFromLocalCacheMock.mockReturnValue(sourceProfile.id);
+    const session = createSessionFixture({ id: 'report-source', serverId: sourceProfile.id, accessLevel: 'view', active: false, presence: 0 });
+    const credentialsSpy = vi.spyOn(TokenStorage, 'getCredentialsForServerUrl').mockImplementation(async (serverUrl) => ({
+      token: `header.${Buffer.from(JSON.stringify({ sub: serverUrl === sourceProfile.serverUrl ? 'source-account' : 'other-account' })).toString('base64url')}.signature`,
+    }));
+    try {
+      const screen = await renderScreen(<SessionHeaderActionMenu sessionId={session.id} session={session} />);
+      const dropdown = screen.findByType('DropdownMenu' as React.ElementType);
+      expect(dropdown.props.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'header.reportIssue' })]));
+      await act(async () => { dropdown.props.onSelect('header.reportIssue'); });
+      await findFireAndForgetByTag('SessionHeaderActionMenu.execute.reportIssue');
+      expect(sessionActionsModuleState.routerPushSpy).toHaveBeenCalledWith({
+        pathname: '/settings/report-issue',
+        params: { sessionId: 'report-source', serverId: sourceProfile.id, accountId: 'source-account' },
+      });
+    } finally {
+      credentialsSpy.mockRestore();
+      await act(async () => { setActiveServerId(originalActiveServerId); });
+    }
+  });
+
+  it.each(['same-session', 'blurred', 'different-session', 'unmounted-content'] as const)('leaves a deleted session only while its route remains current (%s)', async (destination) => {
+    const profile = upsertServerProfile({ serverUrl: 'https://header-delete-navigation.example' });
+    setActiveServerId(profile.id);
+    resolveServerIdForSessionIdFromLocalCacheMock.mockReturnValue(profile.id);
+    const session = createSessionFixture({ id: 'header-delete-navigation', serverId: profile.id, active: false, presence: 0 });
+    realStorage.setState({ sessions: { [session.id]: session }, sessionListRenderables: {} });
+    storageState.current.sessions = { [session.id]: session };
+    modalConfirmMock.mockResolvedValue(true);
+    const response = createDeferred<Response>();
+    const credentialsSpy = vi.spyOn(TokenStorage, 'getCredentialsForServerUrl')
+      .mockResolvedValue({ token: 'header.eyJzdWIiOiJtZSJ9.signature' });
+    // HTTP and router are system boundaries; action eligibility, confirmation and deletion stay real.
+    const request = vi.spyOn(runtimeFetch, 'runtimeFetch').mockImplementation(async (_url, init) =>
+      init?.method === 'DELETE' ? response.promise : Response.json({ success: true }));
+    let pending: Promise<void> | undefined;
+    try {
+      const screen = await renderScreen(<SessionHeaderActionMenu sessionId={session.id} session={session} />);
+      const dropdown = screen.findByType('DropdownMenu' as React.ElementType);
+      expect(dropdown.props.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: SESSION_ACTION_DELETE_ID })]));
+      await act(async () => { dropdown.props.onSelect(SESSION_ACTION_DELETE_ID); });
+      pending = findFireAndForgetByTag('SessionHeaderActionMenu.execute.sessionDelete');
+      await vi.waitFor(() => expect(request.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(true));
+      if (destination === 'blurred') navigationFocused.current = false;
+      if (destination === 'different-session') {
+        const nextSession = createSessionFixture({ id: 'header-next-session', serverId: profile.id });
+        await screen.update(<SessionHeaderActionMenu sessionId={nextSession.id} session={nextSession} />);
+      }
+      // SessionView removes its header content on deletion while the originating route stays focused.
+      if (destination === 'unmounted-content') await screen.unmount();
+      await act(async () => {
+        response.resolve(Response.json({ success: true }));
+        await pending;
+      });
+      expect(realStorage.getState().sessions[session.id]).toBeUndefined();
+      expect(routerBackMock).toHaveBeenCalledTimes(destination === 'same-session' || destination === 'unmounted-content' ? 1 : 0);
+      expect(routerReplaceMock).not.toHaveBeenCalled();
+    } finally {
+      response.resolve(Response.json({ success: true }));
+      await pending;
+      credentialsSpy.mockRestore();
+      request.mockRestore();
+    }
+  });
+
+>>>>>>> upstream/main
   it.each([false, true])('offers the current pin direction and updates the session organization (pinned=%s)', async (pinned) => {
     const profile = upsertServerProfile({
       serverUrl: 'https://header-pins.example',

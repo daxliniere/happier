@@ -38,6 +38,7 @@ import { logger } from '@/ui/logger';
 import { delay } from '@/utils/time';
 import { createSerializedWorkQueueDiagnostics, type SerializedWorkDiagnosticContext } from '@/utils/serializedWorkQueueDiagnostics';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
+import { markCodexTurnFailureSettled } from '../runtime/sessionTurnLifecycle';
 import type {
     ActiveTurnPendingPumpOptions,
     DrainPendingOptions,
@@ -108,7 +109,6 @@ import {
 } from './rollbackMetadata';
 import {
     isCodexAppServerInvalidRequestForMethodError,
-    isCodexAppServerInvalidRequestMapExpectedStringError,
     isCodexAppServerInvalidParamsForFieldError,
     isCodexAppServerInvalidParamsError,
     isCodexAppServerDefinitiveMethodNotFoundError,
@@ -356,7 +356,7 @@ type PendingRawAssistantFinal = Readonly<{
 
 const CODEX_TRANSCRIPT_INITIAL_CHECKPOINT_DELAY_MS = 0;
 
-type CodexAppServerPermissionSupport = 'unknown' | 'supported' | 'legacy' | 'legacy-managed-scalar';
+type CodexAppServerPermissionSupport = 'unknown' | 'supported' | 'legacy';
 
 type CodexAppServerPromptOptions = Readonly<{
     metadata?: unknown;
@@ -1223,6 +1223,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let hasServiceTierOverride = false;
     let pendingTurnStartSeqInclusive: number | null = null;
     let permissionSupport: CodexAppServerPermissionSupport = 'unknown';
+    let managedScalarFallback = false;
     let lastRateLimitSnapshot: unknown = null;
     let onPromptAcceptedByProvider: CodexAppServerPromptAcceptedCallback | null = null;
     let onUndeliverablePrompts: CodexAppServerUndeliverablePromptsCallback | null = null;
@@ -1243,6 +1244,17 @@ export function createCodexAppServerRuntime(params: Readonly<{
     const activeProviderTurnItemIds = new Set<string>();
     let latestConnectedServiceRuntimeIdentity: CodexConnectedServiceRuntimeAppliedIdentity | null =
         params.initialConnectedServiceRuntimeIdentity ?? null;
+    const capturePendingTurnRequestIdentity = (turn: PendingTurn): PendingTurn => {
+        // Preparation can await persistence or media reads while hot auth applies. Capture only
+        // when issuing the provider request, then retain this tuple through its terminal report.
+        const identity = latestConnectedServiceRuntimeIdentity;
+        const captured = {
+            ...turn,
+            connectedServiceRuntimeIdentityAtStart: identity ? Object.freeze({ ...identity }) : null,
+        };
+        if (pendingTurn?.promise === turn.promise) pendingTurn = captured;
+        return captured;
+    };
     // A disposed process has no live proof. Retain its applied selection only as
     // the seed for the next process, whose external tokens must be applied again.
     let nextClientConnectedServiceIdentity = latestConnectedServiceRuntimeIdentity;
@@ -1661,17 +1673,17 @@ export function createCodexAppServerRuntime(params: Readonly<{
             permissionMode,
             directory: params.directory,
             target,
-            managedScalarFallback: permissionSupport === 'legacy-managed-scalar',
+            managedScalarFallback,
         });
     };
 
     const buildCurrentPermissionParams = (target: 'thread' | 'turn'): Record<string, unknown> => {
         const permissionMode = getCurrentPermissionMode();
         if (permissionMode === 'default') return {};
-        if (permissionSupport === 'legacy' || permissionSupport === 'legacy-managed-scalar') {
+        if (permissionSupport === 'legacy') {
             return buildCurrentLegacyPermissionParams(target);
         }
-        return buildCodexAppServerPermissionsParams({ permissionMode });
+        return buildCodexAppServerPermissionsParams({ permissionMode, directory: params.directory, target, managedScalarFallback });
     };
 
     const requestWithManagedPermissionFallback = (
@@ -1680,22 +1692,25 @@ export function createCodexAppServerRuntime(params: Readonly<{
         target: 'thread' | 'turn',
         requestParams: Record<string, unknown>,
         options?: CodexAppServerRequestOptions,
+        onRequestIssued?: () => void,
     ): Promise<unknown> => {
         const approvalPolicy = requestParams.approvalPolicy;
-        if (permissionSupport !== 'legacy'
-            || normalizePermissionModeToIntent(getCurrentPermissionMode()) !== 'safe-yolo'
+        if (normalizePermissionModeToIntent(getCurrentPermissionMode()) !== 'safe-yolo'
             || !approvalPolicy || typeof approvalPolicy !== 'object' || Array.isArray(approvalPolicy)
             || !Object.prototype.hasOwnProperty.call(approvalPolicy, 'granular')
             || requestParams.approvalsReviewer !== 'auto_review') {
+            onRequestIssued?.();
             return client.request(method, requestParams, options);
         }
+        onRequestIssued?.();
         return client.request(method, requestParams, options).catch(async (error: unknown) => {
             if (!isCodexAppServerManagedGranularApprovalRejection(error, method)) throw error;
-            permissionSupport = 'legacy-managed-scalar';
+            managedScalarFallback = true;
             logger.warn('[codex-app-server] Managed policy rejected Auto granular approvals; using on-request with user review for this session');
+            onRequestIssued?.();
             return await client.request(method, {
                 ...requestParams,
-                ...buildCurrentLegacyPermissionParams(target),
+                ...buildCurrentPermissionParams(target),
             }, options);
         });
     };
@@ -1703,8 +1718,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     const shouldRetryWithoutPermissionProfile = (error: unknown, requestParams: Record<string, unknown>): boolean => {
         return Object.prototype.hasOwnProperty.call(requestParams, 'permissions')
             && (isCodexAppServerMethodNotFoundError(error)
-                || isCodexAppServerInvalidParamsForFieldError(error, 'permissions')
-                || isCodexAppServerInvalidRequestMapExpectedStringError(error));
+                || isCodexAppServerInvalidParamsForFieldError(error, 'permissions'));
     };
 
     const setThinking = (nextThinking: boolean): void => {
@@ -3151,6 +3165,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
             emitAllPendingProviderPromptsAsUndeliverable();
         }
         if (options?.error) {
+            // This runtime has terminalized the session turn for this failure (failed or
+            // interrupted above); the runner must not surface it as another failed turn.
+            markCodexTurnFailureSettled(options.error, options.flushReason === 'failure' ? 'failed' : 'interrupted');
             activeTurn.reject(options.error);
             return;
         }
@@ -3231,6 +3248,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
     const surfaceCodexAppServerTurnFailure = async (
         failure: Error,
         providerTurnId: string | null,
+<<<<<<< HEAD
     ): Promise<Awaited<ReturnType<typeof surfacePrimarySessionRuntimeIssue>> | null> => {
         try {
             params.session.sendCodexMessage({
@@ -3239,6 +3257,24 @@ export function createCodexAppServerRuntime(params: Readonly<{
             });
         } catch (error) {
             logger.debug('[codex-app-server] Failed to publish provider failure message (non-fatal)', error);
+=======
+        options: Readonly<{
+            deferPresentationToPromptLoop?: boolean;
+            /** The provider turn already ended without a failure record (cancelled for a retry that will not run). */
+            providerTurnAlreadyEnded?: boolean;
+        }> = {},
+    ): Promise<Awaited<ReturnType<typeof surfacePrimarySessionRuntimeIssue>> | null> => {
+        const deferPresentationToPromptLoop = options.deferPresentationToPromptLoop === true;
+        if (!deferPresentationToPromptLoop) {
+            try {
+                params.session.sendCodexMessage({
+                    type: 'message',
+                    message: formatCodexAppServerErrorForUi(failure),
+                });
+            } catch (error) {
+                logger.debug('[codex-app-server] Failed to publish provider failure message (non-fatal)', error);
+            }
+>>>>>>> upstream/main
         }
         const issueInput = {
             provider: 'codex',
@@ -3246,16 +3282,31 @@ export function createCodexAppServerRuntime(params: Readonly<{
             cause: 'status_error' as const,
             error: failure,
         };
+<<<<<<< HEAD
         const issue = params.session.sessionTurnLifecycle
+=======
+        // A lifecycle-backed active turn records this issue through finishPendingTurn; an
+        // already-ended turn has no such owner left, so the failure allocates its own failed turn.
+        const recordAfterEndedTurn = options.providerTurnAlreadyEnded === true && Boolean(params.session.sessionTurnLifecycle);
+        const issue = (params.session.sessionTurnLifecycle && !recordAfterEndedTurn) || deferPresentationToPromptLoop
+>>>>>>> upstream/main
             ? classifyPrimarySessionRuntimeIssue(issueInput)
             : await surfacePrimarySessionRuntimeIssue({
                 ...issueInput,
                 session: params.session,
+                ...(recordAfterEndedTurn ? { allocateTurnWhenIdle: true } : {}),
             }).catch((error) => {
                 logger.debug('[codex-app-server] Failed to surface primary runtime issue (non-fatal)', error);
                 return null;
             });
+<<<<<<< HEAD
         if (!params.session.sessionTurnLifecycle) {
+=======
+        if (recordAfterEndedTurn && issue) {
+            markCodexTurnFailureSettled(failure, 'failed');
+        }
+        if (!params.session.sessionTurnLifecycle && !deferPresentationToPromptLoop) {
+>>>>>>> upstream/main
             publishCodexTurnAbortedMessage();
         }
         return issue;
@@ -3292,7 +3343,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // lifecycle slot and permanently hides the exact auth/quota classification.
         let issue: Awaited<ReturnType<typeof surfacePrimarySessionRuntimeIssue>> | null = null;
         try {
+<<<<<<< HEAD
             issue = await surfaceCodexAppServerTurnFailure(failure, providerTurnId);
+=======
+            issue = await surfaceCodexAppServerTurnFailure(failure, providerTurnId, { deferPresentationToPromptLoop });
+>>>>>>> upstream/main
         } finally {
             // Diagnostics and lifecycle persistence must never retain native turn
             // ownership after the provider process/turn has already terminated.
@@ -4479,9 +4534,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         pendingTurnStartSeqInclusive = readLastObservedMessageSeq(params.session);
         activeTurnHasMeaningfulContextWindowRecoveryActivity = false;
         const changeTrackingReady = beginTurnChangeTracking();
-        const activeTurn = createPendingTurn(activeThreadId, {
-            connectedServiceRuntimeIdentityAtStart: latestConnectedServiceRuntimeIdentity,
-        });
+        let activeTurn = createPendingTurn(activeThreadId);
         activeTurn.promise.catch(() => undefined);
         pendingTurn = activeTurn;
         pendingTurnHasProviderAttributedActivity = false;
@@ -4493,6 +4546,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         recordInProgressBestEffort();
         await changeTrackingReady;
         try {
+            activeTurn = capturePendingTurnRequestIdentity(activeTurn);
             const response = await client.request('thread/compact/start', {
                 threadId: activeThreadId,
             });
@@ -4545,7 +4599,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         debugDetails: unknown,
     ): Promise<void> => {
         logger.debug(debugMessage, debugDetails);
-        const issue = await surfaceCodexAppServerTurnFailure(originalFailure, null);
+        // Context-window exhaustion cancels the provider turn so compaction can retry it. With no
+        // retry left, this is the only owner that can record the failure.
+        const issue = await surfaceCodexAppServerTurnFailure(originalFailure, null, { providerTurnAlreadyEnded: true });
         await updateUsageLimitRecoveryFromSurfacedIssue(issue);
     };
 
@@ -4577,7 +4633,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const changeTrackingReady = beginTurnChangeTracking();
         const activeTurn = createPendingTurn(activeThreadId, {
             providerPrompt: options?.providerPrompt ?? null,
-            connectedServiceRuntimeIdentityAtStart: latestConnectedServiceRuntimeIdentity,
         });
         activeTurn.promise.catch(() => undefined);
         pendingTurn = activeTurn;
@@ -4615,8 +4670,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 throw new Error('Codex app-server already has a turn in flight');
             }
             const client = await ensureClient();
-            const activeTurn = await beginPendingTurnForThread(activeThreadId);
+            let activeTurn = await beginPendingTurnForThread(activeThreadId);
             try {
+                activeTurn = capturePendingTurnRequestIdentity(activeTurn);
                 const response = await client.request('review/start', {
                     threadId: activeThreadId,
                     target: request.target,
@@ -4789,6 +4845,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             currentReasoningEffort = null;
             currentServiceTier = null;
             permissionSupport = 'unknown';
+            managedScalarFallback = false;
             nextClientConnectedServiceIdentity = latestConnectedServiceRuntimeIdentity ?? nextClientConnectedServiceIdentity;
             latestConnectedServiceRuntimeIdentity = null;
             await disposeClient();
@@ -4908,13 +4965,17 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 ...(clientUserMessageId ? { clientUserMessageId } : {}),
             };
             const finishAcceptedSteer = async (): Promise<void> => {
-                await turnBoundaryTracker.appendSteerMessage({ localId: options?.localId ?? null });
+                await turnBoundaryTracker.appendSteerMessage({ localId: clientUserMessageId });
                 if (!clientUserMessageId) {
                     markPendingProviderPromptAccepted(pendingProviderPrompt, expectedTurnId);
                 }
                 options?.onProviderPromptAccepted?.();
             };
             try {
+                await turnBoundaryTracker.beginSteerInput({ localId: clientUserMessageId });
+                if (pendingTurn?.promise !== activeTurn.promise || !canSteerPrompt()) {
+                    throw new Error('Codex app-server active turn is not steerable');
+                }
                 await client.request('turn/steer', {
                     ...payload,
                     input: structuredInput,
@@ -4973,8 +5034,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 const clientUserMessageId = pendingProviderPrompt.localIds?.length === 1
                     ? pendingProviderPrompt.localIds[0]
                     : null;
-                const activeTurn = await beginPendingTurnForThread(activeThreadId, {
-                    localId: optionsForAttempt?.localId ?? null,
+                let activeTurn = await beginPendingTurnForThread(activeThreadId, {
+                    localId: clientUserMessageId,
                     userMessageSeq: optionsForAttempt?.userMessageSeq ?? null,
                     providerPrompt: pendingProviderPrompt,
                 });
@@ -5008,8 +5069,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         ...buildCurrentPermissionParams('turn'),
                     };
                     let response: unknown;
+                    const captureRequestIdentity = (): void => {
+                        activeTurn = capturePendingTurnRequestIdentity(activeTurn);
+                    };
                     try {
-                        response = await requestWithManagedPermissionFallback(client, 'turn/start', 'turn', turnStartParams);
+                        response = await requestWithManagedPermissionFallback(client, 'turn/start', 'turn', turnStartParams, undefined, captureRequestIdentity);
                         if (Object.prototype.hasOwnProperty.call(turnStartParams, 'permissions')) {
                             permissionSupport = 'supported';
                         }
@@ -5020,7 +5084,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                                 ...baseTurnStartParams,
                                 ...buildCurrentLegacyPermissionParams('turn'),
                             };
-                            response = await requestWithManagedPermissionFallback(client, 'turn/start', 'turn', turnStartParams);
+                            response = await requestWithManagedPermissionFallback(client, 'turn/start', 'turn', turnStartParams, undefined, captureRequestIdentity);
                         } else {
                             throw error;
                         }

@@ -1246,6 +1246,18 @@ export const zhHans: TranslationStructure = {
   },
 
   appCrash: {
+<<<<<<< HEAD
+=======
+      saveDiagnostics: "保存诊断信息",
+      diagnosticsSaveFailed: "无法保存诊断信息。崩溃详情仍然可用。请重试或复制详情。",
+    copyFailed: "无法复制崩溃详情。请重试。",
+    discardFailed: "无法丢弃已保存的崩溃。请重试。",
+    restartWithoutReport: "不保存并重启",
+    reportSaveFailed: "无法保存崩溃详情。请在重启前复制错误详情，或重试报告。",
+    savedReportNotice: "已保存的崩溃显示在下方。请在提交前检查并编辑。提交或丢弃前，信息会保留在此设备上。",
+    discardSavedReport: "丢弃已保存的崩溃",
+    stackTruncated: "此字段中的堆栈已缩短。完整崩溃信息仍保存在此设备上。",
+>>>>>>> upstream/main
     title: "出错了",
     subtitle: "Happier 发生了意外错误。你可以重启应用界面，或复制详细信息以便支持排查。",
     detailsTitle: "错误详情",
@@ -1516,7 +1528,39 @@ export const zhHans: TranslationStructure = {
   },
 
   bugReports: {
+    reportSession: "报告此会话的问题",
+    sessionPickerTitle: "相关会话",
+    sessionPickerSubtitle: "选择此报告涉及的会话。",
+    sessionPickerSearchPlaceholder: "搜索会话",
+    sessionPickerNoResults: "没有匹配的会话",
+    noRelatedSession: "无相关会话",
     composer: {
+      scopeChanged: "所选账号已更改。请重新选择会话，再附加诊断信息。",
+      addMoreDetails: "添加更多详情（选填）",
+      technicalInformation: "技术信息",
+      relatedSession: "相关会话（选填）",
+      chooseSession: "选择会话",
+      changeSession: "更换会话",
+      removeSession: "移除会话",
+      selectedSession: "已选择会话",
+      logOptions: {
+        daemonTitle: "应用和守护进程日志",
+        daemonDetail: "应用活动，以及所选计算机和服务器的连接日志。",
+        sessionTitle: "Happier 会话日志",
+        sessionDetail: "有助于我们调查此问题的会话活动。",
+        providerTitle: "提供商对话记录",
+        providerDetail: "需要时附上提供商的会话对话记录。",
+        technicalOnly: "仅包含技术信息",
+        technicalOnlyDetail: "此报告不包含任何原始日志。",
+      },
+      collection: {
+        collected: "已附加",
+        unavailable: "不可用",
+        disabled: "未包含",
+        unsupported: "更新 CLI 以附加这些日志",
+        skipped: "已跳过",
+        error: "无法收集",
+      },
       alerts: {
         previewUnavailableTitle: "无法预览",
         previewUnavailableBody: "无法构建诊断预览。",
@@ -1575,13 +1619,13 @@ export const zhHans: TranslationStructure = {
       },
       issueDetails: {
         title: "描述问题",
-        subtitle: "请提供足够细节，方便我们快速复现并诊断。",
+        subtitle: "只需标题和简短描述即可开始。",
         titleLabel: "标题（必填）",
         titlePlaceholder: "简短的问题标题",
         githubUsernameLabel: "GitHub 用户名（可选）",
         githubUsernamePlaceholder: "将在 issue 正文中作为联系方式使用",
-        summaryLabel: "简要概述（必填）",
-        summaryPlaceholder: "一段话概述",
+        summaryLabel: "发生了什么？（必填）",
+        summaryPlaceholder: "请告诉我们出了什么问题。",
         currentBehaviorLabel: "当前行为（可选）",
         currentBehaviorPlaceholder: "实际发生了什么？",
         expectedBehaviorLabel: "期望行为（可选）",
@@ -1637,9 +1681,9 @@ export const zhHans: TranslationStructure = {
         },
       },
       consent: {
-        title: "确认",
-        understandTitle: "我理解诊断可能包含技术元数据",
-        understandSubtitle: "请勿包含密码、访问令牌或私钥。",
+        title: "发送前",
+        understandTitle: "分享此报告和所选诊断信息",
+        understandSubtitle: "报告文字会公开。诊断附件会以非公开方式发送给 Happier 维护者。会话日志可能包含对话片段。",
       },
       submit: {
         requiredFieldsHint: "填写必填项后才能提交。",
@@ -4815,6 +4859,8 @@ export const zhHans: TranslationStructure = {
   },
 
   errors: {
+    quotaRefreshFailed: "无法刷新用量。请重试。",
+    quotaRefreshRetryAt: ({ time }: { time: string }) => `无法刷新用量。请在 ${time} 后重试。`,
     machineRpcDecryptionFailed: "无法解密此机器的数据。请使用匹配的账户密钥登录后重试。",
     machineRpcContextUnavailable: "此机器的连接不可用。请刷新机器列表后重试。",
     networkError: "发生网络错误",
@@ -11116,6 +11162,13 @@ settingsSession: {
         plan: "执行前先规划",
         bypassPermissions: "跳过所有权限",
       },
+    },
+    defaultBackend: {
+        title: '默认 AI 后端',
+        footer: '选择此配置文件且未选择其他后端时，新会话将使用此后端启动。',
+        noneTitle: '无默认值',
+        noneSubtitle: 'Happier 将照常选择后端。',
+        selectedSubtitle: '使用此配置文件启动会话时使用。',
     },
     defaultPermissions: {
       title: "默认权限",
