@@ -5484,6 +5484,8 @@ export const es: TranslationStructure = {
         overloadAttempt: ({ attempt }: { attempt: number }) => `Intento ${attempt}`,
       title: "Límite de uso alcanzado",
       readyTitle: "El límite de uso se restableció",
+      switchedAccountTitle: 'Listo con otra cuenta',
+      switchedAccountBody: 'El límite se alcanzó en otra cuenta. Esta sesión está configurada para usar una cuenta que aún tiene capacidad, así que puedes reanudarla ahora.',
       resetBody: ({ time, duration }: { time: string; duration?: string }) =>
         `Este proveedor pide esperar hasta ${time}${duration ? ` (${duration})` : ''} antes de continuar.`,
       genericBody: "Este proveedor pide esperar antes de continuar.",

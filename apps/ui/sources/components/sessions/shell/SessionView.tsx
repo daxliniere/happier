@@ -200,6 +200,7 @@ import {
     useSessionRouteEntryPresentation,
 } from '@/components/sessions/shell/surface/sessionRouteEntryPresentation';
 import { isExecutionRunNotRunningSendError, sessionExecutionRunSend } from '@/sync/ops/sessionExecutionRuns';
+import { useSelectedAccountClearsUsageLimit } from '@/components/sessions/usageLimitRecovery/useSelectedAccountClearsUsageLimit';
 import { nowServerMs } from '@/sync/runtime/time';
 import { readSessionUiTelemetryNowMs } from '@/sync/runtime/performance/sessionUiTelemetry';
 import { syncPerformanceTelemetry } from '@/sync/runtime/syncPerformanceTelemetry';
@@ -2841,6 +2842,12 @@ function SessionViewLoaded({
         session.active !== true
         || pendingMessages.length > 0
     ), [pendingMessages.length, session.active, session.metadata]);
+    // The stored limit may belong to an account this session is no longer set to use.
+    const selectedAccountClearsUsageLimit = useSelectedAccountClearsUsageLimit({
+        metadata: session.metadata,
+        agentId: usageLimitRecoveryCheckNowAgentId,
+        issue: sessionRuntimeStatusSource.lastRuntimeIssue ?? null,
+    });
     const baseUsageLimitRecoveryPresentation = React.useMemo(() => buildSessionUsageLimitRecoveryPresentation({
         machineReachable: isMachineReachable,
         featureEnabled: usageLimitRecoveryFeatureEnabled,
@@ -2852,6 +2859,7 @@ function SessionViewLoaded({
         runtimeWorking: usageLimitRuntimeState.runtimeActivelyWorking,
         hasActivityAfterRuntimeIssue: hasMeaningfulActivityAfterRuntimeIssue(sessionRuntimeStatusSource),
         hasInterruptedWorkToResume,
+        selectedAccountClearsLimit: selectedAccountClearsUsageLimit,
         rememberedMode: usageLimitRecoveryMode,
         checkNowSupported: usageLimitRecoveryCheckNowSupported,
         nowMs: usageLimitRecoveryNowMs,
@@ -2872,6 +2880,7 @@ function SessionViewLoaded({
         usageLimitRecoveryMode,
         usageLimitRuntimeState.runtimeActivelyWorking,
         usageLimitRecoveryNowMs,
+        selectedAccountClearsUsageLimit,
     ]);
     const usageLimitRecoveryIssueResolved = Boolean(
         resolvedUsageLimitRecoveryIssueFingerprint
@@ -2900,6 +2909,7 @@ function SessionViewLoaded({
         runtimeWorking: usageLimitRuntimeState.runtimeActivelyWorking,
         hasActivityAfterRuntimeIssue: hasMeaningfulActivityAfterRuntimeIssue(sessionRuntimeStatusSource),
         hasInterruptedWorkToResume,
+        selectedAccountClearsLimit: selectedAccountClearsUsageLimit,
         rememberedMode: usageLimitRecoveryMode,
         checkNowSupported: usageLimitRecoveryCheckNowSupported,
         nowMs: usageLimitRecoveryNowMs,
@@ -2923,6 +2933,7 @@ function SessionViewLoaded({
         usageLimitRecoveryMode,
         usageLimitRuntimeState.runtimeActivelyWorking,
         usageLimitRecoveryNowMs,
+        selectedAccountClearsUsageLimit,
     ]);
     const visibleUsageLimitRecoveryPresentation = usageLimitRecoveryBanner.collapsed
         ? null
@@ -2937,6 +2948,7 @@ function SessionViewLoaded({
         runtimeWorking: usageLimitRuntimeState.runtimeActivelyWorking,
         hasActivityAfterRuntimeIssue: hasMeaningfulActivityAfterRuntimeIssue(sessionRuntimeStatusSource),
         hasInterruptedWorkToResume,
+        selectedAccountClearsLimit: selectedAccountClearsUsageLimit,
         nowMs: usageLimitRecoveryNowMs,
         translate: translateSessionUsageLimitRecovery,
         formatTime: formatUsageLimitRecoveryTime,
@@ -2954,6 +2966,7 @@ function SessionViewLoaded({
         usageLimitRecoveryIssueResolved,
         usageLimitRuntimeState.runtimeActivelyWorking,
         usageLimitRecoveryNowMs,
+        selectedAccountClearsUsageLimit,
     ]);
     const markUsageLimitRecoveryIssueResolved = React.useCallback(() => {
         const issueFingerprint = usageLimitRecoveryPresentation?.issueFingerprint
