@@ -7,7 +7,6 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { canUseAppLockBiometrics, readAppLockBiometricKey } from '@/auth/appLock/appLockBiometrics';
 import { unlockAppLockWithDataKey, unlockAppLockWithPassword, useAppLockSnapshot } from '@/auth/appLock/appLockRuntime';
 import { completeAppLockReset, requestAppLockResetCode, signOutLockedDevice } from '@/auth/appLock/appLockSetup';
-import { BrandWordmark } from '@/components/onboarding/unauthShell/BrandWordmark';
 import { RoundButton } from '@/components/ui/buttons/RoundButton';
 import { AppLockVersionLabel } from './AppLockVersionLabel';
 import { Icon } from '@/components/ui/icons/Icon';
@@ -50,6 +49,11 @@ const stylesheet = StyleSheet.create((theme) => ({
     logoMark: {
         width: 96,
         height: 96,
+    },
+    // Matches the 348x105 wordmark asset at a 40px height.
+    wordmark: {
+        width: 133,
+        height: 40,
     },
     titleRow: {
         flexDirection: 'row',
@@ -229,7 +233,13 @@ export function AppLockScreen(props: Readonly<{ onSignedOut: () => void }>) {
                             contentFit="contain"
                             style={styles.logoMark}
                         />
-                        <BrandWordmark height={40} testID="app-lock-wordmark" />
+                        {/* Text-only wordmark: the full logotype repeats the mark shown just above. */}
+                        <Image
+                            testID="app-lock-wordmark"
+                            source={theme.dark ? require('@/assets/images/wordmark-light.png') : require('@/assets/images/wordmark-dark.png')}
+                            contentFit="contain"
+                            style={styles.wordmark}
+                        />
                     </View>
                     <View style={styles.titleRow}>
                         <Icon name={mode === 'signOut' ? 'sign-out' : 'lock'} size={18} color={theme.colors.text.secondary} />
