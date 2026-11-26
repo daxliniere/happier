@@ -29,6 +29,7 @@ import { Icon } from '@/components/ui/icons/Icon';
 import { Item } from '@/components/ui/lists/Item';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { ItemList } from '@/components/ui/lists/ItemList';
+import { motionTokens } from '@/components/ui/motion/motionTokens';
 import { Text, TextInput } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { useFeatureEnabled } from '@/hooks/server/useFeatureEnabled';
@@ -99,9 +100,17 @@ function describeMailSecurity(security: AppLockMailSecurity): string {
     return t('appLock.mailSecurityNone');
 }
 
+/**
+ * Asks for a password and returns once the box has actually closed. Every caller follows with a
+ * password check that blocks the JavaScript thread for seconds on phones; closing the box needs that
+ * thread (the fade starts from an effect and removal runs on a timer), so without this wait the box
+ * stays on screen, covering the row spinner, until the check is done.
+ */
 async function promptPassword(title: string, message: string): Promise<string | null> {
     const value = await Modal.prompt(title, message, { inputType: 'secure-text', confirmText: t('common.continue') });
-    return value ? value : null;
+    if (!value) return null;
+    await new Promise((resolve) => setTimeout(resolve, motionTokens.overlay.modal.exitMs));
+    return value;
 }
 
 async function confirmRecoverySettingsChange(title: string): Promise<boolean> {

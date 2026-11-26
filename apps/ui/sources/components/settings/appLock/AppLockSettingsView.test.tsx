@@ -163,23 +163,36 @@ describe('App lock test email recipient', () => {
             serverUrl: 'https://relay.example.test', wrapped: keys.wrapped, autoLockMinutes: 5, biometric: false,
         }, keys.dataKey);
         const screen = await renderScreen(<AppLockSettingsView />);
-        const busyStates: Array<boolean | undefined> = [];
+        let releaseRelay: () => void = () => {};
+        const relayHeld = new Promise<void>((resolve) => { releaseRelay = resolve; });
         const readBusy = () => screen.findHostByTestId('app-lock-settings-turn-off')?.props.accessibilityState?.busy;
         const fetchFeatures = boundary.serverFetch.getMockImplementation()!;
+        // The password box must be gone before the check blocks the JavaScript thread: closing it
+        // needs JavaScript (start of the fade, then a removal timer), so the work waits for the close.
+        let promptAnsweredAt = 0;
+        let workStartedAt = 0;
+        boundary.prompt.mockImplementationOnce(async () => {
+            promptAnsweredAt = performance.now();
+            return 'current-password';
+        });
         boundary.serverFetch.mockImplementation(async (path: string, init?: RequestInit) => {
             if (path === APP_LOCK_RECOVERY_ROUTES.remove) {
-                busyStates.push(readBusy());
+                workStartedAt = performance.now();
+                await relayHeld;
                 return Response.json({ ok: true });
             }
             return await fetchFeatures(path, init);
         });
-        boundary.prompt.mockResolvedValueOnce('current-password');
 
         await screen.pressByTestIdAsync('app-lock-settings-turn-off');
 
-        // Busy while the password check and relay call ran; the row is gone once the lock is off.
+        // Busy while the check and relay call run; the row is gone once the lock is off.
+        await untilSettled(() => expect(workStartedAt).toBeGreaterThan(0));
+        await untilSettled(() => expect(readBusy()).toBe(true));
+        releaseRelay();
         await untilSettled(() => expect(boundary.alert).toHaveBeenCalledWith('appLock.settingsTitle', 'appLock.turnedOff'));
-        expect(busyStates).toEqual([true]);
+        const { motionTokens } = await import('@/components/ui/motion/motionTokens');
+        expect(workStartedAt - promptAnsweredAt).toBeGreaterThanOrEqual(motionTokens.overlay.modal.exitMs);
     });
 
     it('keeps the shared mail editor current after the guarded recovery-email change', async () => {
