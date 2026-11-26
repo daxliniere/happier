@@ -28,6 +28,17 @@ describe('appLockCrypto', () => {
         expect(await unwrapAppLockKeyWithRecoveryKey(created.wrapped, otherRecoveryKey)).toBeNull();
     });
 
+    it('lets the screen draw before the slow password check starts', async () => {
+        const created = await createAppLockKeys('correct horse', FAST_KDF);
+        // Anything the UI scheduled just before the check (a spinner) must run before the check ends;
+        // scrypt itself only yields microtasks, so without an explicit yield the UI stays frozen.
+        const order: string[] = [];
+        setTimeout(() => order.push('ui'), 0);
+        await unwrapAppLockKeyWithPassword(created.wrapped, 'correct horse');
+        order.push('checked');
+        expect(order).toEqual(['ui', 'checked']);
+    });
+
     it('replaces the password without changing the data key', async () => {
         const created = await createAppLockKeys('old password', FAST_KDF);
         const rewrapped = await rewrapAppLockPassword(created.wrapped, created.dataKey, 'new password', FAST_KDF);
