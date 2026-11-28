@@ -92,6 +92,18 @@ export function registerWorkspaceFaviconHandlers(
         return { success: false, errorCode: 'INVALID_WORKSPACE_PATH', error: workspace.error };
       }
 
+      if (parsed.data.relativePath !== undefined) {
+        const relativePath = parsed.data.relativePath.replaceAll('\\', '/');
+        if (/^(?:\/|[a-z]:)/i.test(relativePath) || relativePath.split('/').includes('..')) {
+          return { success: true, found: false };
+        }
+        return await readWorkspaceFaviconCandidate({
+          workspacePath: workspace.resolvedPath,
+          relativePath,
+          authorizePath,
+        }) ?? { success: true, found: false };
+      }
+
       return resolveWorkspaceFavicon({
         workspacePath: workspace.resolvedPath,
         authorizePath,

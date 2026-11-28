@@ -1,21 +1,20 @@
 import type { AuthCredentials } from '@/auth/storage/tokenStorage';
 import { getStorage } from '@/sync/domains/state/storageStore';
 import { buildSessionOrganizationLabelKey } from '@/sync/domains/session/organization/keys';
-import { mergeWorkspaceDisplay } from '@/sync/domains/session/organization/workspaceDisplay';
-import type { SessionAppearanceColor } from '@/sync/domains/session/organization/appearanceColor';
+import { mergeWorkspaceDisplay, type WorkspaceDisplayPatch } from '@/sync/domains/session/organization/workspaceDisplay';
 import { deleteSessionLabel } from './deleteSessionLabel';
 import { upsertSessionLabel } from './upsertSessionLabel';
 import { openSessionOrganizationDisplayEnvelope } from './sessionOrganizationDisplayEnvelope';
 
 const pendingWrites = new Map<string, Promise<void>>();
 
-/** The workspace display writer for rename and colour intents. Serializes read/merge/write per row. */
+/** The workspace display writer serializes read/merge/write per row. */
 export async function setWorkspaceDisplay(params: Readonly<{
     credentials: AuthCredentials;
     serverId: string;
     serverUrl?: string;
     workspaceKey: string;
-    patch: Readonly<{ label?: string | null; color?: SessionAppearanceColor | null }>;
+    patch: WorkspaceDisplayPatch;
 }>): Promise<void> {
     const scopeKey = params.workspaceKey.trim();
     if (!scopeKey) return;

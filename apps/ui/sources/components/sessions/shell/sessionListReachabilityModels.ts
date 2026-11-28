@@ -9,6 +9,8 @@ import { resolveServerWorkspaceDisplay } from '@/sync/domains/session/organizati
 type SessionReachableDisplay = Readonly<{
     machineId: string | null;
     machineLabel: string;
+    workspaceRootPath: string;
+    workspaceIconPath: string | null;
     workspaceSubtitle: string;
     workspaceSubtitleEllipsizeMode: 'head' | 'tail';
 }>;
@@ -20,6 +22,7 @@ export type SessionListReachabilityModels = Readonly<{
 
 type SessionListReachabilityCacheEntry = Readonly<{
     activeServerId: string | null | undefined;
+    groupGitWorktreesByRepository: boolean;
     display: SessionReachableDisplay;
     machineKey: string;
     machineDisplaySignature: string;
@@ -27,10 +30,12 @@ type SessionListReachabilityCacheEntry = Readonly<{
     serverId: string | null;
     workspaceKey: string;
     workspaceLabel: string | null;
+    workspaceIconPath: string | null;
 }>;
 
 type RetainedSessionListReachabilityModels = Readonly<{
     activeServerId: string | null | undefined;
+    groupGitWorktreesByRepository: boolean;
     entriesByKey: Map<string, SessionListReachabilityCacheEntry>;
     machineDisplaySignature: string;
     models: SessionListReachabilityModels;
@@ -62,7 +67,8 @@ function areSelectedWorkspaceLabelsEqual(
     labels: Readonly<Record<string, SessionOrganizationLabel>>,
 ): boolean {
     for (const entry of entries.values()) {
-        if (resolveServerWorkspaceDisplay(labels, entry.serverId, entry.workspaceKey).label !== entry.workspaceLabel) return false;
+        const display = resolveServerWorkspaceDisplay(labels, entry.serverId, entry.workspaceKey);
+        if (display.label !== entry.workspaceLabel || display.iconPath !== entry.workspaceIconPath) return false;
     }
     return true;
 }
@@ -101,6 +107,7 @@ function buildSessionReachableDisplay(input: Readonly<{
     item: Extract<SessionListViewItem, { type: 'session' }>;
     machinesById: Readonly<Record<string, MachineDisplayRenderable>>;
     workspaceLabelsByLabelKey: Readonly<Record<string, SessionOrganizationLabel>>;
+    groupGitWorktreesByRepository: boolean;
 }>): Readonly<{
     display: SessionReachableDisplay;
     machineKey: string;
@@ -116,11 +123,14 @@ function buildSessionReachableDisplay(input: Readonly<{
         metadata: input.item.session?.metadata ?? null,
         machines: input.machinesById,
         target,
+        groupGitWorktreesByRepository: input.groupGitWorktreesByRepository,
     });
-    const { label } = resolveServerWorkspaceDisplay(input.workspaceLabelsByLabelKey, input.item.serverId, workspace.workspaceKey);
+    const { label, iconPath } = resolveServerWorkspaceDisplay(input.workspaceLabelsByLabelKey, input.item.serverId, workspace.workspaceKey);
     const display = {
         machineId: workspace.machineId,
         machineLabel: workspace.machineLabel,
+        workspaceRootPath: workspace.pathKey,
+        workspaceIconPath: iconPath,
         workspaceSubtitle: label ?? workspace.displayTitle,
         workspaceSubtitleEllipsizeMode: label ? 'tail' : 'head',
     } satisfies SessionReachableDisplay;
@@ -130,11 +140,13 @@ function buildSessionReachableDisplay(input: Readonly<{
         machineKey: resolveMachineKey(display),
         workspaceKey: workspace.workspaceKey,
         workspaceLabel: label,
+        workspaceIconPath: iconPath,
     };
 }
 
 function canReuseReachabilityEntry(input: Readonly<{
     activeServerId?: string | null;
+    groupGitWorktreesByRepository: boolean;
     cached: SessionListReachabilityCacheEntry | undefined;
     item: Extract<SessionListViewItem, { type: 'session' }>;
     machineDisplaySignature: string;
@@ -142,10 +154,14 @@ function canReuseReachabilityEntry(input: Readonly<{
 }>): boolean {
     return input.cached != null
         && input.cached.activeServerId === input.activeServerId
+        && input.cached.groupGitWorktreesByRepository === input.groupGitWorktreesByRepository
         && input.cached.session === input.item.session
         && input.cached.machineDisplaySignature === input.machineDisplaySignature
-        && input.cached.workspaceLabel === resolveServerWorkspaceDisplay(input.workspaceLabelsByLabelKey,
-            input.item.serverId, input.cached.workspaceKey).label;
+        && (() => {
+            const display = resolveServerWorkspaceDisplay(input.workspaceLabelsByLabelKey,
+                input.item.serverId, input.cached.workspaceKey);
+            return input.cached.workspaceLabel === display.label && input.cached.workspaceIconPath === display.iconPath;
+        })();
 }
 
 function areReachabilityModelKeysAndDisplaysEqual(input: Readonly<{
@@ -169,6 +185,7 @@ function areReachabilityModelKeysAndDisplaysEqual(input: Readonly<{
 export function buildSessionListReachabilityModels(input: Readonly<{
     /** The hook supplies the canonical active Home because it owns access to active overlays. */
     activeServerId?: string | null;
+    groupGitWorktreesByRepository?: boolean;
     items: ReadonlyArray<SessionListViewItem> | null | undefined;
     machinesById: Readonly<Record<string, MachineDisplayRenderable>>;
     workspaceLabelsByLabelKey: Readonly<Record<string, SessionOrganizationLabel>>;
@@ -184,12 +201,14 @@ export function buildSessionListReachabilityModels(input: Readonly<{
         return EMPTY_REACHABILITY_MODELS;
     }
 
+    const groupGitWorktreesByRepository = input.groupGitWorktreesByRepository !== false;
     const machineDisplaySignature = buildReachabilityMachineDisplaySignature(input.machinesById);
     const retained = retainedReachabilityModelsByItems.get(items);
     if (
         input.cache
         && retained
         && retained.activeServerId === input.activeServerId
+        && retained.groupGitWorktreesByRepository === groupGitWorktreesByRepository
         && retained.machineDisplaySignature === machineDisplaySignature
         && areSelectedWorkspaceLabelsEqual(retained.entriesByKey, input.workspaceLabelsByLabelKey)
     ) {
@@ -210,6 +229,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
         const cached = input.cache?.entriesByKey.get(key);
         const canReuse = canReuseReachabilityEntry({
             activeServerId: input.activeServerId,
+            groupGitWorktreesByRepository,
             cached,
             item,
             machineDisplaySignature,
@@ -222,9 +242,11 @@ export function buildSessionListReachabilityModels(input: Readonly<{
                     item,
                     machinesById: input.machinesById,
                     workspaceLabelsByLabelKey: input.workspaceLabelsByLabelKey,
+                    groupGitWorktreesByRepository,
                 });
                 return {
                     activeServerId: input.activeServerId,
+                    groupGitWorktreesByRepository,
                     display: result.display,
                     machineKey: result.machineKey,
                     machineDisplaySignature,
@@ -232,6 +254,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
                     serverId: item.serverId?.trim() || null,
                     workspaceKey: result.workspaceKey,
                     workspaceLabel: result.workspaceLabel,
+                    workspaceIconPath: result.workspaceIconPath,
                 } satisfies SessionListReachabilityCacheEntry;
             })();
 
@@ -273,6 +296,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
         input.cache.previousModels = models;
         retainedReachabilityModelsByItems.set(items, {
             activeServerId: input.activeServerId,
+            groupGitWorktreesByRepository,
             entriesByKey: input.cache.entriesByKey,
             machineDisplaySignature,
             models,

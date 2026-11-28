@@ -79,4 +79,58 @@ describe('workspaceFavicon ops', () => {
 
         expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(1);
     });
+
+    it('sends a custom relative icon path and rejects an older daemon’s auto-detected answer', async () => {
+        machineRpcWithServerScopeMock
+            .mockResolvedValueOnce({
+                success: true,
+                found: true,
+                relativePath: 'assets/project.png',
+                mimeType: 'image/png',
+                contentBase64: 'aWNvbg==',
+                sizeBytes: 4,
+            })
+            .mockResolvedValueOnce({
+                success: true,
+                found: true,
+                relativePath: 'favicon.ico',
+                mimeType: 'image/x-icon',
+                contentBase64: 'b2xk',
+                sizeBytes: 3,
+            });
+
+        const { resolveWorkspaceFavicon } = await import('./workspaceFavicon');
+        await expect(resolveWorkspaceFavicon({
+            serverId: 'server-a',
+            machineId: 'machine-a',
+            workspacePath: '/repo',
+            relativePath: 'assets/project.png',
+            enabled: true,
+        })).resolves.toMatchObject({ status: 'found', relativePath: 'assets/project.png' });
+        await expect(resolveWorkspaceFavicon({
+            serverId: 'server-a',
+            machineId: 'machine-a',
+            workspacePath: '/repo',
+            relativePath: 'assets/project.png',
+            enabled: true,
+        })).resolves.toMatchObject({ status: 'found', relativePath: 'assets/project.png' });
+        const missingInput = {
+            serverId: 'server-a',
+            machineId: 'machine-a',
+            workspacePath: '/repo',
+            relativePath: 'assets/missing.png',
+            enabled: true,
+        } as const;
+        await expect(resolveWorkspaceFavicon(missingInput)).resolves.toEqual({ status: 'missing' });
+        await expect(resolveWorkspaceFavicon(missingInput)).resolves.toEqual({ status: 'missing' });
+
+        expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(2);
+        expect(machineRpcWithServerScopeMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            payload: { workspacePath: '/repo', relativePath: 'assets/project.png' },
+        }));
+        expect(machineRpcWithServerScopeMock).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            payload: { workspacePath: '/repo', relativePath: 'assets/missing.png' },
+        }));
+    });
+
 });

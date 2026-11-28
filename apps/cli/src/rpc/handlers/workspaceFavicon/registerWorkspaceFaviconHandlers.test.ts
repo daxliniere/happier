@@ -82,6 +82,26 @@ describe('registerWorkspaceFaviconHandlers', () => {
     });
   });
 
+  it('resolves only the requested workspace icon when a custom path is supplied', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'happier-workspace-favicon-'));
+    tempDirs.push(root);
+    writeFileSync(join(root, 'favicon.svg'), '<svg />');
+    writeFileSync(join(root, 'project.svg'), '<svg />');
+    const { handlers, registrar } = createRegistrar();
+    registerWorkspaceFaviconHandlers(registrar, {
+      defaultDirectory: root,
+      accessPolicy: { kind: 'restrictedRoots', roots: [root] },
+    });
+    const handler = handlers.get(RPC_METHODS.WORKSPACE_FAVICON_RESOLVE)!;
+
+    await expect(handler({ workspacePath: root, relativePath: 'project.svg' })).resolves.toMatchObject({
+      success: true, found: true, relativePath: 'project.svg',
+    });
+    await expect(handler({ workspacePath: root, relativePath: '../project.svg' })).resolves.toEqual({
+      success: true, found: false,
+    });
+  });
+
   it('finds icons declared by nested package roots in monorepo workspaces', async () => {
     const root = mkdtempSync(join(tmpdir(), 'happier-workspace-favicon-'));
     tempDirs.push(root);

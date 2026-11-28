@@ -2,8 +2,9 @@ import type { SessionOrganizationContentEnvelope, SessionOrganizationLabel } fro
 import { parseSessionAppearanceColor, readSessionAppearanceColorFromDisplay, type SessionAppearanceColor } from './appearanceColor';
 import { buildSessionOrganizationLabelKey } from './keys';
 
-export type WorkspaceDisplay = Readonly<{ label: string | null; color: SessionAppearanceColor | null }>;
-const EMPTY_WORKSPACE_DISPLAY: WorkspaceDisplay = Object.freeze({ label: null, color: null });
+export type WorkspaceDisplay = Readonly<{ label: string | null; color: SessionAppearanceColor | null; iconPath: string | null }>;
+export type WorkspaceDisplayPatch = Partial<WorkspaceDisplay>;
+const EMPTY_WORKSPACE_DISPLAY: WorkspaceDisplay = Object.freeze({ label: null, color: null, iconPath: null });
 
 /** One exact-Home lookup for headers, session rows and inbox. Never falls back to the active Home. */
 export function resolveServerWorkspaceDisplay(
@@ -19,19 +20,25 @@ export function resolveServerWorkspaceDisplay(
 export function readWorkspaceDisplay(display: SessionOrganizationContentEnvelope | null | undefined): WorkspaceDisplay {
     const value = display?.t === 'plain' && display.v && typeof display.v === 'object' && !Array.isArray(display.v)
         ? display.v as Record<string, unknown> : {};
-    return { label: typeof value.label === 'string' ? value.label.trim() || null : null, color: readSessionAppearanceColorFromDisplay(display) };
+    return {
+        label: typeof value.label === 'string' ? value.label.trim() || null : null,
+        color: readSessionAppearanceColorFromDisplay(display),
+        iconPath: typeof value.iconPath === 'string' ? value.iconPath.trim() || null : null,
+    };
 }
 
-/** Patch only the requested fields. Both empty means the workspace label row can be deleted. */
-export function mergeWorkspaceDisplay(display: SessionOrganizationContentEnvelope | null | undefined, patch: Readonly<{ label?: string | null; color?: SessionAppearanceColor | null }>): SessionOrganizationContentEnvelope | null {
+/** Patch only the requested fields. An empty display means the workspace label row can be deleted. */
+export function mergeWorkspaceDisplay(display: SessionOrganizationContentEnvelope | null | undefined, patch: WorkspaceDisplayPatch): SessionOrganizationContentEnvelope | null {
     if (display?.t === 'encrypted') throw new Error('Workspace display must be opened before editing');
     const current = readWorkspaceDisplay(display);
     const label = patch.label === undefined ? current.label : patch.label?.trim() || null;
     const color = patch.color === undefined ? current.color : parseSessionAppearanceColor(patch.color);
-    if (!label && !color) return null;
+    const iconPath = patch.iconPath === undefined ? current.iconPath : patch.iconPath?.trim() || null;
+    if (!label && !color && !iconPath) return null;
     const value = display?.t === 'plain' && display.v && typeof display.v === 'object' && !Array.isArray(display.v)
         ? { ...display.v } as Record<string, unknown> : {};
     delete value.label;
     delete value.color;
-    return { t: 'plain', v: { ...value, ...(label ? { label } : {}), ...(color ? { color } : {}) } };
+    delete value.iconPath;
+    return { t: 'plain', v: { ...value, ...(label ? { label } : {}), ...(color ? { color } : {}), ...(iconPath ? { iconPath } : {}) } };
 }

@@ -22,11 +22,13 @@ export function applyWorkspaceDisplayToSessionListViewData(items: SessionListVie
     const previous = coloredProjectHeaders.get(items);
     const next = items.map((item, index) => {
         if (item.type !== 'header' || item.headerKind !== 'project') return item;
-        const { label, color } = resolveServerWorkspaceDisplay(labelsByLabelKey, item.workspaceScopeHint?.serverId ?? item.serverId, item.workspaceKey);
-        if ((item.workspaceLabel ?? null) === label && areSessionAppearanceColorsEqual(item.appearanceColor, color)) return item;
+        const { label, color, iconPath } = resolveServerWorkspaceDisplay(labelsByLabelKey, item.workspaceScopeHint?.serverId ?? item.serverId, item.workspaceKey);
+        if ((item.workspaceLabel ?? null) === label && (item.workspaceIconPath ?? null) === iconPath
+            && areSessionAppearanceColorsEqual(item.appearanceColor, color)) return item;
         const cached = previous?.[index];
-        return cached?.type === 'header' && cached.workspaceLabel === label && areSessionAppearanceColorsEqual(cached.appearanceColor, color)
-            ? cached : { ...item, workspaceLabel: label, appearanceColor: color };
+        return cached?.type === 'header' && cached.workspaceLabel === label && cached.workspaceIconPath === iconPath
+            && areSessionAppearanceColorsEqual(cached.appearanceColor, color)
+            ? cached : { ...item, workspaceLabel: label, appearanceColor: color, workspaceIconPath: iconPath };
     });
     const result = previous && next.every((item, index) => item === previous[index]) ? previous
         : next.every((item, index) => item === items[index]) ? items : next;

@@ -1,6 +1,7 @@
 import React from 'react';
 import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
 import { Animated, Platform, Pressable, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { Image } from 'expo-image';
 import { GestureDetector, Swipeable, type ComposedGesture, type GestureType } from 'react-native-gesture-handler';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
@@ -65,6 +66,7 @@ import {
 } from '@/components/sessions/actions/sessionActionIds';
 import { resolveKeyboardPlatform } from '@/keyboard/runtime';
 import { SessionListSelectionCheckbox } from './selection/SessionListSelectionCheckbox';
+import { useWorkspaceFavicon } from './useWorkspaceFavicon';
 import {
     SessionListIdentity,
     normalizeSessionListIdentityDisplay,
@@ -192,6 +194,7 @@ type SessionItemRenderProps = Omit<SessionItemBaseProps, 'activityTimeMode' | 's
     onDeleteDraft?: (() => void | Promise<void>) | null;
     updatedSessionAnimation: UpdatedSessionAnimation;
     sessionListIdentityDisplay: SessionListIdentityDisplay;
+    workspaceIcon?: SessionListRowModel['workspaceIcon'];
     sessionListActiveColorMode: SessionItemActiveColorMode;
     hideInactiveSessions: boolean;
 }>;
@@ -314,6 +317,10 @@ const stylesheet = StyleSheet.create((theme) => ({
     avatarContainerMinimalNativePhone: {
         width: SESSION_LIST_ROW_IDENTITY_METRICS.minimalNativePhone.slotSize,
         height: SESSION_LIST_ROW_IDENTITY_METRICS.minimalNativePhone.slotSize,
+    },
+    workspaceIconFrame: {
+        backgroundColor: theme.colors.surface.elevated,
+        overflow: 'hidden',
     },
     avatarLoading: {
         width: SESSION_LIST_ROW_IDENTITY_METRICS.default.slotSize,
@@ -745,6 +752,7 @@ const SessionItemContent = React.memo(
         onDeleteDraft,
         updatedSessionAnimation,
         sessionListIdentityDisplay,
+        workspaceIcon,
         sessionListActiveColorMode,
         hideInactiveSessions,
     }: SessionItemRenderProps) => {
@@ -1248,9 +1256,16 @@ const SessionItemContent = React.memo(
         const showTrailingActivityTime = Boolean(activityTimeLabel) && !trailingAttentionReplacesTime;
         const hasTrailingMeta = showTrailingAttentionIndicator || showTrailingActivityTime;
         const resolvedSessionListIdentityDisplay =
-            sessionListIdentityDisplay === 'agentLogo' || sessionListIdentityDisplay === 'none'
+            sessionListIdentityDisplay === 'agentLogo' || sessionListIdentityDisplay === 'workspaceIcon' || sessionListIdentityDisplay === 'none'
                 ? sessionListIdentityDisplay
                 : 'avatar';
+        const workspaceFavicon = useWorkspaceFavicon({
+            enabled: resolvedSessionListIdentityDisplay === 'workspaceIcon' && Boolean(workspaceIcon),
+            serverId: workspaceIcon?.serverId ?? null,
+            machineId: workspaceIcon?.machineId ?? null,
+            workspacePath: workspaceIcon?.workspacePath ?? null,
+            relativePath: workspaceIcon?.relativePath ?? null,
+        });
         const shouldRenderSessionListIdentity = resolvedSessionListIdentityDisplay !== 'none';
         const shouldRenderSelectionCheckbox = Boolean(resolvedSelectionKey)
             && (rowSelection.isSelectionMode || rowSelection.isSelected);
@@ -1435,10 +1450,25 @@ const SessionItemContent = React.memo(
                                     { opacity: identitySkeletonOpacity },
                                 ]}
                             />
+                        ) : resolvedSessionListIdentityDisplay === 'workspaceIcon' && workspaceFavicon ? (
+                            <View
+                                testID={`session-list-workspace-icon-${resolvedSession.id}`}
+                                style={[
+                                    styles.workspaceIconFrame,
+                                    { width: avatarSize, height: avatarSize, borderRadius: Math.max(4, Math.round(avatarSize / 5)) },
+                                ]}
+                            >
+                                <Image
+                                    source={{ uri: workspaceFavicon.uri }}
+                                    style={{ width: avatarSize, height: avatarSize }}
+                                    contentFit="cover"
+                                    accessibilityIgnoresInvertColors
+                                />
+                            </View>
                         ) : (
                             <SessionListIdentity
                                 session={resolvedSession}
-                                display={resolvedSessionListIdentityDisplay}
+                                display={resolvedSessionListIdentityDisplay === 'workspaceIcon' ? 'avatar' : resolvedSessionListIdentityDisplay}
                                 avatarSize={avatarSize}
                                 agentLogoSize={agentLogoSize}
                                 monochrome={shouldRenderAvatarMonochrome}
@@ -1988,6 +2018,7 @@ function SessionItemFromRowModel(props: SessionItemProps & { rowModel: SessionLi
             rowAttentionAnimationEnabled={itemProps.rowAttentionAnimationEnabled !== false}
             updatedSessionAnimation={rowModel.updatedSessionAnimation}
             sessionListIdentityDisplay={normalizeSessionListIdentityDisplay(rowModel.identityDisplay)}
+            workspaceIcon={rowModel.workspaceIcon}
             sessionListActiveColorMode={normalizeSessionItemActiveColorMode(rowModel.activeColorMode)}
             hideInactiveSessions={itemProps.hideInactiveSessions ?? rowModel.hideInactiveSessions}
         />
