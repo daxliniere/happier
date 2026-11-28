@@ -102,7 +102,7 @@ describe('createAcpRuntime (status error surfacing)', () => {
     expect(JSON.stringify({ sent, mutations })).not.toContain('after prompt acceptance');
   });
 
-  it('surfaces non-abort status:error as sanitized primary-session failure', async () => {
+  it('surfaces a model-not-found status error with a recovery hint and keeps provider details private', async () => {
     const backend = createFakeAcpRuntimeBackend({ sessionId: 'sess_main' });
 
     const sent: ACPMessageData[] = [];
@@ -145,31 +145,29 @@ describe('createAcpRuntime (status error surfacing)', () => {
     await runtime.startOrLoad({});
     runtime.beginTurn();
 
-    backend.emit({ type: 'status', status: 'error', detail: 'Model not found.' } satisfies AgentMessage);
+    const privateDetail = 'private-provider-model-detail';
+    backend.emit({ type: 'status', status: 'error', detail: `Model not found. ${privateDetail}` } satisfies AgentMessage);
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(sent.some((msg) => msg.type === 'message' && msg.message.includes('Model not found'))).toBe(false);
     await expect.poll(() => sent.some((msg) => msg.type === 'turn_failed')).toBe(true);
     const turnFailed = sent.find((msg) => msg.type === 'turn_failed');
+    const issue = expect.objectContaining({
+      source: 'provider_status_error',
+      sanitizedPreview: expect.stringMatching(/model.*not available.*choose another model/i),
+    });
     expect(turnFailed).toEqual(expect.objectContaining({
       type: 'turn_failed',
-      issue: expect.objectContaining({
-        source: 'provider_status_error',
-        sanitizedPreview: 'Provider reported an error',
-      }),
+      issue,
     }));
     expect(sent.some((msg) => msg.type === 'turn_aborted')).toBe(false);
     expect(failedTurns).toEqual([
       expect.objectContaining({
         provider: 'pi',
-        issue: expect.objectContaining({
-          source: 'provider_status_error',
-          sanitizedPreview: 'Provider reported an error',
-        }),
+        issue,
       }),
     ]);
-    expect(JSON.stringify(failedTurns)).not.toContain('Model not found');
+    expect(JSON.stringify({ sent, failedTurns })).not.toContain(privateDetail);
   });
 
   it('flushes pending permission requests on status:error', async () => {

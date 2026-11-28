@@ -1,11 +1,8 @@
-import { argvBeforeOptionTerminator, argvOptionIndices } from '@/cli/commands/shared/argvFlags';
-import { countClaudeCliOptionValues } from './cli/flagArity';
 import { logger } from "@/ui/logger";
 import { delayUnrefAbortable } from '@/utils/time';
-import { writeConsoleErrorBestEffort } from '@/utils/writeConsoleBestEffort';
 import { claudeLocal, ExitCodeError } from "./claudeLocal";
 import { Session, type SessionFoundInfo } from "./session";
-import { withClaudeSessionModelArgs } from './cli/terminalOptions';
+import type { EnhancedMode } from './loop';
 import { Future } from "@/utils/future";
 import { createSessionScanner } from "./utils/sessionScanner";
 import { formatErrorForUi } from '@/ui/formatErrorForUi';
@@ -15,11 +12,7 @@ import { inferPermissionIntentFromClaudeArgs } from './utils/inferPermissionInte
 import { discardQueuedAndPendingForLocalSwitch } from '@/agent/localControl/discardQueuedAndPendingForLocalSwitch';
 import { discardPendingBeforeSwitchToLocal } from '@/agent/localControl/discardPendingBeforeSwitchToLocal';
 import { resolveSwitchRequestTarget } from '@/agent/localControl/switchRequestTarget';
-import {
-    resolveModelOverrideFromMetadataSnapshot,
-    resolvePermissionIntentFromMetadataSnapshot,
-    resolveSessionModeOverrideFromMetadataSnapshot,
-} from '@/agent/runtime/permission/permissionModeFromMetadata';
+import { resolvePermissionIntentFromMetadataSnapshot, resolveSessionModeOverrideFromMetadataSnapshot } from '@/agent/runtime/permission/permissionModeFromMetadata';
 import { ensureSessionInfoBeforeSwitch } from '@/backends/claude/utils/ensureSessionInfoBeforeSwitch';
 import { configuration } from '@/configuration';
 import { resolveClaudeConfigDirOverride } from './utils/resolveClaudeConfigDirOverride';
@@ -32,7 +25,6 @@ import {
 } from '@/agent/localControl/turnLifecycle';
 import { startLocalPendingQueueRemoteSwitchWatcher } from '@/agent/localControl/pendingQueue/startLocalPendingQueueRemoteSwitchWatcher';
 import { createClaudeLocalLifecycleTracker } from './localControl/claudeLocalLifecycleTracker';
-import { isSidechainSessionHook, readSessionHookEventName } from './utils/sessionHookAttribution';
 import type { SessionHookData } from './utils/startHookServer';
 import { createClaudeReadyHandler } from './ready/createClaudeReadyHandler';
 import {
@@ -55,20 +47,29 @@ function upsertClaudePermissionModeArgs(
     args: string[] | undefined,
     mode: { permissionMode: PermissionMode; agentModeId?: string | null },
 ): string[] | undefined {
-    const argv = args ?? [];
-    const input = argvBeforeOptionTerminator(argv);
+    const filtered: string[] = [];
+    const input = args ?? [];
     const inferredPermissionIntent = inferPermissionIntentFromClaudeArgs(input);
-    const removed = new Set<number>();
-    for (const index of argvOptionIndices(input, countClaudeCliOptionValues)) {
-        const arg = input[index];
+
+    for (let i = 0; i < input.length; i++) {
+        const arg = input[i];
+
+        // Remove any existing permission mode flags so we can enforce the session's current mode.
         if (arg === '--permission-mode') {
-            removed.add(index);
-            if (index + 1 < input.length) removed.add(index + 1);
-        } else if (arg.startsWith('--permission-mode=') || arg === '--dangerously-skip-permissions') {
-            removed.add(index);
+            // Skip value if present
+            if (i + 1 < input.length) {
+                i++;
+            }
+            continue;
         }
+        if (arg.startsWith('--permission-mode=')) {
+            continue;
+        }
+        if (arg === '--dangerously-skip-permissions') {
+            continue;
+        }
+        filtered.push(arg);
     }
-    const filtered = input.filter((_, index) => !removed.has(index));
 
     const claudeMode = resolveClaudeSdkPermissionModeFromEnhancedMode(
         mode.permissionMode === 'default' && typeof inferredPermissionIntent === 'string'
@@ -79,8 +80,7 @@ function upsertClaudePermissionModeArgs(
         filtered.push('--permission-mode', claudeMode);
     }
 
-    const next = [...filtered, ...(args?.slice(input.length) ?? [])];
-    return next.length > 0 ? next : undefined;
+    return filtered.length > 0 ? filtered : undefined;
 }
 
 export type LauncherResult = { type: 'switch' } | { type: 'exit', code: number };
@@ -95,8 +95,8 @@ export async function claudeLocalLauncher(
          * - `switch`: switching from remote → local (must enforce discard/pending safety before switching)
          */
         entry?: 'initial' | 'switch';
-        /** Session model selected at startup, available before the session metadata snapshot. */
-        startupModelId?: string;
+        /** An effective replacement selected before the first native local spawn. */
+        modelFallback?: string;
         /**
          * Enables the legacy local→remote takeover path. Claude unified terminal owns
          * UI input through terminal-host injection and must not enter legacy remote mode.
@@ -113,19 +113,6 @@ export async function claudeLocalLauncher(
 
         const entry = opts?.entry ?? 'initial';
         const remoteSwitchingEnabled = opts?.remoteSwitchingEnabled !== false;
-        let firstPromptHandoff = remoteSwitchingEnabled && session.initialPrompt !== undefined ? new Future<void>() : null;
-        let firstPromptTurnStarted = false;
-        const reportFirstPromptUnconfirmed = (): boolean => {
-            if (!firstPromptHandoff || session.initialPrompt !== undefined || firstPromptTurnStarted) return false;
-            const message = 'Could not confirm Claude started the first prompt. Check the conversation before resending it.';
-            if (session.startedBy === 'terminal') writeConsoleErrorBestEffort(message);
-            session.client.sendSessionEvent({ type: 'message', message });
-            return true;
-        };
-        const releaseFirstPromptHandoff = () => {
-            firstPromptHandoff?.resolve(undefined);
-            firstPromptHandoff = null;
-        };
         // Centralized Claude Dynamic Workflow ACTIVITY source (CWF2/CWF3/CWF4). Built at the launcher
         // (which owns credentials + stored-content encryption) and handed to the projector, which feeds
         // it the SAME raw transcript channel as the goal source and applies its CWF4 owned-id filter at
@@ -200,11 +187,6 @@ export async function claudeLocalLauncher(
         const lifecycleTracker = createClaudeLocalLifecycleTracker({
             lifecycle: turnLifecycle,
             onProviderEvent: () => session.client.sessionTurnLifecycle?.observeProviderTurnEvent(),
-            onUserTurnStarted: () => {
-                if (!firstPromptHandoff) return;
-                firstPromptTurnStarted = true;
-                if (session.initialPrompt === undefined) releaseFirstPromptHandoff();
-            },
             readProviderSessionId: () => session.sessionId,
             runtimeActivityAdapter: session.getProviderTaskRuntimeActivityAdapter(),
             providerActivityLedger: session.getProviderTaskActivityLedger() ?? undefined,
@@ -245,11 +227,6 @@ export async function claudeLocalLauncher(
         onRawJsonlValue: (value, observation) => {
             transcriptProjector.observeRaw(value, observation);
         },
-        onMainTranscriptMaterialized: ({ sessionId, transcriptPath }) => {
-            if (sessionId === session.sessionId) {
-                session.onSessionFound(sessionId, { transcript_path: transcriptPath });
-            }
-        },
         onLiveJsonlValue: ({ sessionId, value }) => {
             lifecycleTracker.observeLiveProviderActivityRow(value, sessionId);
         },
@@ -274,20 +251,9 @@ export async function claudeLocalLauncher(
         scanner.onNewSession({ sessionId: info.sessionId, transcriptPath: info.transcriptPath });
     };
     session.addSessionFoundCallback(scannerSessionCallback);
-    const markFirstPromptAttempted = () => {
-        if (session.initialPrompt === undefined) return;
-        // The provider owns the argv now. Replaying it could repeat the first turn.
-        session.consumeInitialPrompt();
-        // A hook can arrive before native spawn confirmation over the launcher IPC channel.
-        if (firstPromptTurnStarted) releaseFirstPromptHandoff();
-    };
     const lifecycleHookCallback = (data: SessionHookData) => {
         transcriptProjector.observeRaw(data, { historicalReplay: false, authenticatedHook: true });
         lifecycleTracker.observeHook(data);
-        // A shell wrapper's spawn does not prove that Claude itself started.
-        if (session.initialPrompt !== undefined && readSessionHookEventName(data) === 'SessionStart' && !isSidechainSessionHook(data)) {
-            markFirstPromptAttempted();
-        }
     };
     session.addClaudeSessionHookCallback(lifecycleHookCallback);
 
@@ -311,8 +277,7 @@ export async function claudeLocalLauncher(
     } else {
         terminationSignal?.addEventListener('abort', onTermination, { once: true });
     }
-    const exitFuture = new Future<LauncherResult | undefined>();
-    let outcome: LauncherResult | undefined;
+    let exitFuture = new Future<void>();
     let syncLastPermissionModeFromMetadata: (() => void) | null = null;
     let deferredRemoteSwitch: { dispose: () => void } | null = null;
     let pendingQueueWatcher: { stop: () => void } | null = null;
@@ -351,41 +316,35 @@ export async function claudeLocalLauncher(
                 processAbortController.abort();
             }
 
-            // Await the confirmed launch outcome.
-            return await exitFuture.promise;
-        }
-
-        function canSwitchToLegacyRemote(): boolean {
-            if (!remoteSwitchingEnabled) return false;
-            if (!firstPromptHandoff) return true;
-            session.client.sendSessionEvent({
-                type: 'message',
-                message: 'Claude has not started with the first prompt. Wait for Claude to start locally, retry if startup failed, or enable Claude unified terminal to start remotely.',
-            });
-            return false;
+            // Await full exit
+            await exitFuture.promise;
         }
 
         async function doAbort() {
             logger.debug('[local]: doAbort');
             session.noteUserAbortRequested();
 
-            // Before the first turn starts, cancel the local process without a remote handoff.
-            const switchToRemote = remoteSwitchingEnabled && firstPromptHandoff === null;
+            // Legacy local mode aborts by handing off to remote mode. Unified terminal
+            // disables that handoff because remote writes are handled by host injection.
             if (!exitReason) {
-                exitReason = switchToRemote ? { type: 'switch' } : { type: 'exit', code: 0 };
+                exitReason = remoteSwitchingEnabled ? { type: 'switch' } : { type: 'exit', code: 0 };
             }
-            abortingForModeSwitch = switchToRemote;
-            terminationRequested ||= !switchToRemote;
+            abortingForModeSwitch = remoteSwitchingEnabled;
 
+            // Reset sent messages
             session.queue.reset();
-            if (switchToRemote) await ensureSessionInfoBeforeSwitch({ session });
-            const result = await abort();
-            return switchToRemote ? result?.type === 'switch' : result?.type === 'exit' && result.code === 0;
+
+            // Abort
+            await ensureSessionInfoBeforeSwitch({ session });
+            await abort();
+            return true;
         }
 
         async function doSwitch() {
             logger.debug('[local]: doSwitch');
-            if (!canSwitchToLegacyRemote()) return false;
+            if (!remoteSwitchingEnabled) {
+                return false;
+            }
 
             // Switching to remote mode
             if (!exitReason) {
@@ -395,25 +354,21 @@ export async function claudeLocalLauncher(
 
             // Abort
             await ensureSessionInfoBeforeSwitch({ session });
-            return (await abort())?.type === 'switch';
+            await abort();
+            return true;
         }
 
-        const remoteSwitchController = createDeferredRemoteSwitchController({
+        const remoteSwitchController = createDeferredRemoteSwitchController<EnhancedMode>({
             lifecycle: turnLifecycle,
             providerLabel: 'Claude',
-            requestSwitchToRemote: doSwitch,
+            requestSwitchToRemote: async () => {
+                return await doSwitch();
+            },
+            onQueuedMessageMode: (mode) => {
+                session.setLastPermissionMode(mode.permissionMode);
+            },
         });
         deferredRemoteSwitch = remoteSwitchController;
-
-        async function requestRemoteSwitch(source: 'queued_message' | 'server_pending_queue' | 'rpc_switch'): Promise<boolean> {
-            if (firstPromptHandoff) {
-                // Receiving argv does not start a turn. Wait for Claude's user-turn evidence so
-                // the shared controller can defer the handoff until that turn has settled.
-                await firstPromptHandoff.promise;
-                if (exitReason || firstPromptHandoff) return false;
-            }
-            return await remoteSwitchController.requestRemoteSwitch(source);
-        }
 
         // When to abort
         session.client.rpcHandlerManager.registerHandler('abort', doAbort); // Abort current process, clean queue and switch to remote mode
@@ -422,12 +377,15 @@ export async function claudeLocalLauncher(
             // Local launcher is already in local mode, so {to:'local'} is a no-op.
             const to = resolveSwitchRequestTarget(params);
             if (to === 'local') return true;
-            if (!remoteSwitchingEnabled || (session.initialPrompt !== undefined && !canSwitchToLegacyRemote())) return false;
-            return await requestRemoteSwitch('rpc_switch');
+            if (!remoteSwitchingEnabled) return false;
+            return await remoteSwitchController.requestRemoteSwitch('rpc_switch');
         }); // When user wants to switch to remote mode
-        session.queue.setOnMessage((_message, mode) => {
-            session.setLastPermissionMode(mode.permissionMode);
-            if (remoteSwitchingEnabled) void requestRemoteSwitch('queued_message').catch(() => undefined);
+        session.queue.setOnMessage((message: string, mode) => {
+            if (!remoteSwitchingEnabled) {
+                session.setLastPermissionMode(mode.permissionMode);
+                return;
+            }
+            remoteSwitchController.onQueuedMessage(message, mode);
         }); // When any message is received, wait for a safe local-turn boundary, then switch to remote mode
 
         if (remoteSwitchingEnabled && entry === 'switch') {
@@ -461,8 +419,7 @@ export async function claudeLocalLauncher(
             }
 
             if (discardResult !== 'proceed') {
-                outcome = exitReason ?? { type: 'switch' };
-                return outcome;
+                return exitReason ?? { type: 'switch' };
             }
         }
 
@@ -474,7 +431,7 @@ export async function claudeLocalLauncher(
                 }
                 return session.client.peekPendingMessageQueueV2Count({ reconcileWhenEmpty: 'skip', reason: 'passive-wait' });
             },
-            requestRemoteSwitch: () => requestRemoteSwitch('server_pending_queue'),
+            requestRemoteSwitch: () => remoteSwitchController.requestRemoteSwitch('server_pending_queue'),
             waitForPendingQueueUpdate: (signal) => session.client.waitForPendingEligibilityUpdate(signal),
         }) : null;
 
@@ -488,7 +445,10 @@ export async function claudeLocalLauncher(
         let errorCount = 0;
         const maxRetries = 5;
         while (true) {
-            if (exitReason) break;
+            // If we already have an exit reason, return it
+            if (exitReason) {
+                return exitReason;
+            }
 
             const resumeIdentity = session.getResumableSessionIdentity();
             const resumeFromSessionId = resumeIdentity?.sessionId ?? null;
@@ -531,15 +491,6 @@ export async function claudeLocalLauncher(
                     permissionMode: session.lastPermissionMode,
                     agentModeId: resolvedAgentMode ? resolvedAgentMode.modeId : null,
                 });
-                // The session model (seeded at startup, then changed from the app) lives in metadata.
-                // Add it to this spawn only: session.claudeArgs is reused by remote launches, where a
-                // `--model` would pin the model and ignore later changes from the app.
-                const localClaudeArgs = withClaudeSessionModelArgs(
-                    session.claudeArgs,
-                    metadataSnapshot
-                        ? resolveModelOverrideFromMetadataSnapshot({ metadata: metadataSnapshot })?.modelId
-                        : opts?.startupModelId,
-                );
 
                 const { mcpConfigJson: baseMcpConfigJson } = await session.getOrCreateHappierMcpBridge();
                 try {
@@ -552,16 +503,13 @@ export async function claudeLocalLauncher(
                         path: session.path,
                         sessionId: resumeFromSessionId,
                         onSessionFound: handleSessionStart,
-                        onProviderStarted: markFirstPromptAttempted,
-                        onProcessExit: result => {
-                            providerStopped = result.providerStopped;
-                            if (providerStopped) markFirstPromptAttempted();
-                        },
+                        onProcessExit: result => { providerStopped = result.providerStopped; },
                         onThinkingChange: applyFd3ThinkingFallback,
                         onLifecycleGapDetected: (event) => emitClaudeUnifiedLifecycleGapDetected(unifiedTelemetry, event),
                         abort: processAbortController.signal,
-                        claudeArgs: localClaudeArgs,
-                        initialPrompt: session.initialPrompt,
+                        claudeArgs: opts?.modelFallback
+                            ? ['--model', opts.modelFallback, ...(session.claudeArgs ?? [])]
+                            : session.claudeArgs,
                         happierSessionId: session.client.sessionId,
                         systemPromptText: session.defaultSystemPromptText,
                         envOverlay: {
@@ -584,7 +532,7 @@ export async function claudeLocalLauncher(
                     restoreUnconfirmedFork();
                     break;
                 }
-                if (providerStopped === false && (abortingForModeSwitch || terminationRequested)) {
+                if (providerStopped === false && abortingForModeSwitch) {
                     throw new ClaudeNativeProviderExitUnverifiedError();
                 }
 
@@ -592,12 +540,18 @@ export async function claudeLocalLauncher(
                 // For example we don't want to pass --resume flag after first spawn
                 session.consumeOneTimeFlags();
                 errorCount = 0;
+
+                // Normal exit
+                if (!exitReason) {
+                    exitReason = { type: 'exit', code: 0 };
+                    break;
+                }
             } catch (e) {
                 logger.debug('[local]: launch error', e);
-                const requiresVerifiedProviderExit = abortingForModeSwitch || terminationRequested || (!exitReason && !(e instanceof ExitCodeError));
-                const launchError = providerStopped === false && requiresVerifiedProviderExit && !hasUnverifiedProviderTermination(e)
+                const replacingInvocation = abortingForModeSwitch || (!exitReason && !(e instanceof ExitCodeError));
+                const launchError = providerStopped === false && replacingInvocation && !hasUnverifiedProviderTermination(e)
                     ? new AggregateError([e, new ClaudeNativeProviderExitUnverifiedError()],
-                        'Claude local launcher could not verify provider termination', { cause: e })
+                        'Claude local replacement refused with unverified provider termination', { cause: e })
                     : e;
                 if (hasUnverifiedProviderTermination(launchError)) {
                     restoreUnconfirmedFork();
@@ -617,19 +571,12 @@ export async function claudeLocalLauncher(
                         logger.debug('[local]: Claude exited due to runner termination', { exitCode: e.exitCode });
                         break;
                     }
-                    reportFirstPromptUnconfirmed();
                     exitReason = { type: 'exit', code: e.exitCode };
                     break;
                 }
                 // A launch that never proved its fork must preserve the previous resume identity.
                 restoreUnconfirmedFork();
                 if (!exitReason) {
-                    // The provider had the first prompt, but no turn started. Stop without
-                    // replaying the input or letting a waiting switch drop it.
-                    if (reportFirstPromptUnconfirmed()) {
-                        exitReason = { type: 'exit', code: 1 };
-                        break;
-                    }
                     transcriptProjector.reset();
                     errorCount += 1;
                     session.client.sendSessionEvent({
@@ -638,14 +585,13 @@ export async function claudeLocalLauncher(
                     });
 
                     if (errorCount >= maxRetries) {
-                        const switchToRemote = canSwitchToLegacyRemote();
                         session.client.sendSessionEvent({
                             type: 'message',
-                            message: switchToRemote
+                            message: remoteSwitchingEnabled
                                 ? `Claude process failed ${maxRetries} times. Switching back to remote mode.`
                                 : `Claude process failed ${maxRetries} times.`,
                         });
-                        exitReason = switchToRemote ? { type: 'switch' } : { type: 'exit', code: 1 };
+                        exitReason = remoteSwitchingEnabled ? { type: 'switch' } : { type: 'exit', code: 1 };
                         break;
                     }
 
@@ -657,52 +603,38 @@ export async function claudeLocalLauncher(
                     break;
                 }
             }
-            if (!exitReason) {
-                reportFirstPromptUnconfirmed();
-                exitReason = { type: 'exit', code: 0 };
-                break;
-            }
             logger.debug('[local]: launch done');
-        }
-        outcome = exitReason ?? { type: 'exit', code: 0 };
-    } finally {
-        try {
-            terminationSignal?.removeEventListener('abort', onTermination);
-            const clientEmitter = session.client as unknown as {
-                off?: (event: string, listener: () => void) => void;
-            };
-            if (clientEmitter && typeof clientEmitter.off === 'function' && syncLastPermissionModeFromMetadata) {
-                // Best-effort: some test stubs don't implement EventEmitter.
-                clientEmitter.off('metadata-updated', syncLastPermissionModeFromMetadata);
-            }
-
-            firstPromptHandoff?.resolve(undefined);
-
-            // Set handlers to no-op
-            session.client.rpcHandlerManager.registerHandler('abort', async () => { });
-            session.client.rpcHandlerManager.registerHandler('switch', async () => false);
-            session.queue.setOnMessage(null);
-
-            // Remove session found callback
-            session.removeSessionFoundCallback(scannerSessionCallback);
-            session.removeClaudeSessionHookCallback(lifecycleHookCallback);
-            pendingQueueWatcher?.stop();
-            deferredRemoteSwitch?.dispose();
-            turnLifecycle.dispose();
-
-            // This teardown is the OBSERVATION that the provider process is gone: resolve every
-            // shutdown-sensitive source the projector owns before the sources are drained and disposed.
-            // G-6 marks an active-but-unmet goal interrupted; RULING-14 resolves live workflow runs and
-            // their agents so they stop reading as "Working" forever.
-            transcriptProjector.finalizeInterruptedWorkOnShutdown();
-        } catch (error) {
-            outcome = undefined;
-            throw error;
-        } finally {
-            // Abort and switch acknowledge the process outcome before any network drain.
-            exitFuture.resolve(outcome);
+	        }
+	    } finally {
+        terminationSignal?.removeEventListener('abort', onTermination);
+	        const clientEmitter = session.client as unknown as {
+	            off?: (event: string, listener: () => void) => void;
+	        };
+        if (clientEmitter && typeof clientEmitter.off === 'function' && syncLastPermissionModeFromMetadata) {
+            // Best-effort: some test stubs don't implement EventEmitter.
+            clientEmitter.off('metadata-updated', syncLastPermissionModeFromMetadata);
         }
 
+        // Resolve future
+        exitFuture.resolve(undefined);
+
+        // Set handlers to no-op
+        session.client.rpcHandlerManager.registerHandler('abort', async () => { });
+        session.client.rpcHandlerManager.registerHandler('switch', async () => false);
+        session.queue.setOnMessage(null);
+        
+        // Remove session found callback
+        session.removeSessionFoundCallback(scannerSessionCallback);
+        session.removeClaudeSessionHookCallback(lifecycleHookCallback);
+        pendingQueueWatcher?.stop();
+        deferredRemoteSwitch?.dispose();
+        turnLifecycle.dispose();
+
+        // This teardown is the OBSERVATION that the provider process is gone: resolve every
+        // shutdown-sensitive source the projector owns before the sources are drained and disposed.
+        // G-6 marks an active-but-unmet goal interrupted; RULING-14 resolves live workflow runs and
+        // their agents so they stop reading as "Working" forever.
+        transcriptProjector.finalizeInterruptedWorkOnShutdown();
         // Drain any pending workflow-activity writes, then stop scheduling (dispose via reset()).
         await transcriptProjector.flushWorkflowActivity();
         transcriptProjector.reset();
@@ -713,5 +645,6 @@ export async function claudeLocalLauncher(
         await scanner.cleanup();
     }
 
-    return outcome;
+    // Return
+    return exitReason || { type: 'exit', code: 0 };
 }

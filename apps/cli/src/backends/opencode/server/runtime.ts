@@ -19,6 +19,11 @@ import { TurnChangeSetCollector } from '@/agent/tools/diff/turnChangeSetCollecto
 import { emitCanonicalTurnDiffTool } from '@/agent/runtime/emitCanonicalTurnDiffTool';
 import { isAbortLikeError } from '@/agent/executionRuns/runtime/turnDelivery';
 import { surfacePrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
+import { resolveModelOverridePrecedence } from '@/agent/runtime/modelOverridePrecedence';
+import {
+  notifyUnavailableSessionModel,
+  resolveUnavailableSessionModel,
+} from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
 import {
   ProviderPromptSubmissionRejectedBeforeEffectError,
   ProviderPromptSubmissionUnconfirmedError,
@@ -51,13 +56,16 @@ import {
   projectOpenCodeSessionMcpServers,
 } from './openCodeMcpToolNames';
 import {
+  getKnownUnavailableOpenCodeModel,
   isOpenCodeModelSelectable,
   modelSupportsReasoningVariants,
   parseOpenCodeModelId,
+  readOpenCodeLastUserModel,
+  readOpenCodeRecordedModel,
   resolveOpenCodeDefaultProviderIdFromModelId,
 } from './openCodeModelParsing';
 import { parsePermissionRequest } from './openCodePermissionParsing';
-import { readOpenCodeUsageModelId, readOpenCodeUsageTelemetryFromMessageInfo } from './openCodeUsageTelemetry';
+import { readOpenCodeUsageTelemetryFromMessageInfo } from './openCodeUsageTelemetry';
 import { mapOpenCodeCompactionEventToAgentMessage, type OpenCodeCompactionAgentMessage } from './openCodeCompactionEvents';
 import {
   buildQuestionAnswersArray,
@@ -132,7 +140,7 @@ type RequiredMcpServerReadinessOutcome = Readonly<
 >;
 
 type OpenCodeToolObservationProvenance = Readonly<
-  | { source: 'provider-live-subscription'; inputComplete?: boolean }
+  | { source: 'provider-live-subscription' }
   | { source: 'control-plane-history' }
 >;
 
@@ -160,30 +168,25 @@ function normalizeNonNegativeInteger(value: unknown): number | null {
   return normalized >= 0 ? normalized : null;
 }
 
+function openCodeRetryStatusLooksLikeRateLimit(message: string): boolean {
+  return /\brate\s+limit\b/iu.test(message);
+}
+
 function openCodeRetryStatusLooksLikeUsageLimit(message: string): boolean {
   return /\b(usage\s+limit|quota|limit\s+reached|insufficient\s+credits|billing)\b/iu.test(message);
 }
 
-/**
- * OpenCode v1.19.6 `session/retry.ts:99-144` marks native allowance retries with a structured
- * `action.reason`: `account_rate_limit` for the Go allowance and `free_tier_limit` for the Zen free
- * tier. A retry whose text only says "rate limit" is a throttle OpenCode is already waiting out.
- */
-function readOpenCodeRetryAllowanceErrorName(status: Record<string, unknown>, message: string): string {
-  const action = status.action && typeof status.action === 'object' ? status.action as Record<string, unknown> : null;
-  const reason = normalizeString(action?.reason);
-  if (reason === 'account_rate_limit') return 'GoUsageLimitError';
-  if (reason === 'free_tier_limit') return 'FreeUsageLimitError';
-  return openCodeRetryStatusLooksLikeUsageLimit(message) ? 'FreeUsageLimitError' : 'OpenCodeRetryStatusError';
-}
-
-export function buildOpenCodeRetryStatusError(status: Record<string, unknown>): Error {
+function buildOpenCodeRetryStatusError(status: Record<string, unknown>): Error {
   const message = normalizeString(status.message) || 'OpenCode session is waiting before retrying';
   const retryNextAt = normalizeNonNegativeInteger(status.next);
   const retryAfterMs = retryNextAt === null ? null : Math.max(0, retryNextAt - Date.now());
   const attempt = normalizeNonNegativeInteger(status.attempt);
   const error = new Error(message);
-  error.name = readOpenCodeRetryAllowanceErrorName(status, message);
+  error.name = openCodeRetryStatusLooksLikeRateLimit(message)
+    ? 'GoUsageLimitError'
+    : openCodeRetryStatusLooksLikeUsageLimit(message)
+    ? 'FreeUsageLimitError'
+    : 'OpenCodeRetryStatusError';
   return Object.assign(error, {
     code: 'opencode_session_retry',
     type: 'opencode_session_retry',
@@ -252,6 +255,7 @@ export function createOpenCodeServerRuntime(params: {
   pendingQueue?: Readonly<{
     drainPending: (opts?: DrainPendingOptions) => Promise<DrainPendingResult>;
     shouldDrainPendingMessages?: () => boolean;
+    maxPopPerWake?: number;
     drainAfterStartOrLoad?: boolean;
   }>;
 }, deps: OpenCodeServerRuntimeDeps = {}) {
@@ -338,10 +342,7 @@ export function createOpenCodeServerRuntime(params: {
   let subscriptionAbort: AbortController | null = null;
   let serverConnectedDeferred = createDeferred<void>();
   let serverConnectedGenerationKey: string | null = null;
-  let currentContextModelId: string | null = null;
-  const contextWindowTokensByModelId = new Map<string, number>();
-  let currentStep: { assistantMessageId: string; model: Record<string, unknown> } | null = null;
-  let pendingStepUsageRecovery: AbortController | null = null;
+  let currentContextWindowTokens: number | null = null;
   const observedCompactionLifecycleIds = new Set<string>();
   let manualCompactionSequence = 0;
   let activeManualCompaction: { lifecycleId: string; terminalObserved: boolean } | null = null;
@@ -366,7 +367,7 @@ export function createOpenCodeServerRuntime(params: {
 
   let selectedAgent: string | null = null;
   let selectedModel: OpenCodeModelRef | null = null;
-  let selectedModelWasQualifiedOverride = false;
+  let recordedModel: OpenCodeModelRef | null = null;
   const configOverrides: Record<string, unknown> = {};
   let omitCustomMessageIdForResumedSession = false;
   let ensuredMcpServersForDirectory = false;
@@ -478,7 +479,7 @@ export function createOpenCodeServerRuntime(params: {
   const partTypeByPartKey = new Map<string, string>();
   const suppressedLivePartKeys = new Set<string>();
   const liveMessageProjectionByKey = new Map<string, 'assistant' | 'user' | 'suppressed'>();
-  const toolCallForwardingByCallKey = new Map<string, Promise<void>>();
+  const toolCallSentByCallId = new Set<string>();
   const toolResultSentByCallId = new Set<string>();
   const observedToolPartByCallKey = new Map<string, NonNullable<ReturnType<typeof parseOpenCodeToolPart>>>();
 
@@ -845,19 +846,13 @@ export function createOpenCodeServerRuntime(params: {
       if (!sessionId) return;
       const c = await ensureClient();
 
-      const discoverySessionId = sessionId;
-      const isCurrentDiscovery = () => !resetInFlight && client === c && sessionId === discoverySessionId;
-      if (!isCurrentDiscovery()) return;
-
-      const [config, agents, discoveredModels, commands] = await Promise.all([
+      const [config, agents, providers, commands] = await Promise.all([
         c.globalConfigGet().catch(() => ({})),
         c.agentsList().catch(() => {
           logger.infoFile('[OpenCodeServer] Mode discovery failed; retaining the last available mode list');
           return null;
         }),
-        c.providersList().then((providers) => (
-          isCurrentDiscovery() ? observeAvailableModels(c, providers) : null
-        )).catch(() => {
+        c.providersList().catch(() => {
           logger.infoFile('[OpenCodeServer] Model discovery failed; retaining the last available model list');
           return null;
         }),
@@ -867,25 +862,45 @@ export function createOpenCodeServerRuntime(params: {
         }),
       ]);
 
-      if (!isCurrentDiscovery()) return;
       if (commands !== null) publishSlashCommandsToMetadata({ session: params.session, details: normalizeAvailableCommands(commands) });
 
       const defaultModelId = typeof (config as any)?.model === 'string' ? String((config as any).model).trim() : '';
-      const variantCandidate = typeof configOverrides.variant === 'string' ? configOverrides.variant.trim() : null;
-      const availableModels: SessionModelEntry[] = (discoveredModels ?? []).map(({ id, modelID, model }) => {
-        const description = normalizeString(model?.family);
-        const contextWindowTokens = contextWindowTokensByModelId.get(id);
-        const modelOptions = modelSupportsReasoningVariants(model)
-          ? buildOpenCodeThinkingModelOptionsFromVariants(model?.variants, variantCandidate)
-          : null;
-        return {
-          id,
-          name: normalizeString(model?.name) || modelID,
-          ...(description ? { description } : {}),
-          ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
-          ...(modelOptions ? { modelOptions } : {}),
-        };
+      const includedProviders = (Array.isArray(providers) ? providers : []).filter((p) => {
+        const id = normalizeString((p as any)?.id);
+        if (!id) return false;
+        return asRecord((p as any)?.models) !== null;
       });
+
+      type SessionModelEntry = NonNullable<NonNullable<Metadata['sessionModelsV1']>['availableModels']>[number];
+      const variantCandidate = typeof configOverrides.variant === 'string' ? String(configOverrides.variant).trim() : null;
+      const availableModels: SessionModelEntry[] = [];
+      for (const p of includedProviders) {
+        const providerId = normalizeString((p as any)?.id);
+        if (!providerId) continue;
+        const modelsRec = asRecord((p as any)?.models);
+        if (!modelsRec) continue;
+        const keys = Object.keys(modelsRec).sort();
+        for (const key of keys) {
+          const modelRec = modelsRec[key];
+          const modelId = normalizeString(asRecord(modelRec)?.id) || key;
+          if (!isOpenCodeModelSelectable({ providerID: providerId, modelID: modelId, modelRecord: modelRec })) continue;
+          const fullId = `${providerId}/${modelId}`;
+          const name = normalizeString(asRecord(modelRec)?.name) || modelId;
+          const description = normalizeString(asRecord(modelRec)?.family) || '';
+          const supportsReasoning = modelSupportsReasoningVariants(modelRec);
+          const contextWindowTokens = readContextWindowTokensFromModelRecord(asRecord(modelRec) ?? {});
+          const modelOptions: SessionModelEntry['modelOptions'] | null = supportsReasoning
+            ? (buildOpenCodeThinkingModelOptionsFromVariants((asRecord(modelRec) as any)?.variants, variantCandidate) as SessionModelEntry['modelOptions'])
+            : null;
+          availableModels.push({
+            id: fullId,
+            name,
+            ...(description ? { description } : {}),
+            ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
+            ...(modelOptions ? { modelOptions } : {}),
+          });
+        }
+      }
 
       // Released `Agent.Info` separates the switchable `id` from the display `name`; V1 published
       // only `name`, so it remains the fallback identity.
@@ -901,15 +916,19 @@ export function createOpenCodeServerRuntime(params: {
       const currentModeId = selectedAgent
         ?? (availableModes.find((m) => m.id === 'build')?.id ?? availableModes[0]?.id ?? 'build');
       const availableModelIds = new Set(availableModels.map((model) => model.id));
-      const selectedModelId = selectedModel ? `${selectedModel.providerID}/${selectedModel.modelID}` : '';
+      const currentModel = selectedModel ?? recordedModel;
+      const selectedModelId = currentModel ? `${currentModel.providerID}/${currentModel.modelID}` : '';
       const currentModelId =
         (selectedModelId && availableModelIds.has(selectedModelId) ? selectedModelId : '')
         || (defaultModelId && availableModelIds.has(defaultModelId) ? defaultModelId : '')
         || availableModels[0]?.id
         || selectedModelId || defaultModelId || 'default';
-      if (discoveredModels !== null) currentContextModelId = currentModelId;
+      if (providers !== null) {
+        currentContextWindowTokens =
+          availableModels.find((model) => model.id === currentModelId)?.contextWindowTokens ?? null;
+      }
       const snapshot = await params.session.ensureMetadataSnapshot({ timeoutMs: 60_000 }).catch(() => null);
-      if (!snapshot || !isCurrentDiscovery()) return;
+      if (!snapshot) return;
 
       const updatedAt = Date.now();
       await params.session.updateMetadata((prev) => ({
@@ -930,7 +949,7 @@ export function createOpenCodeServerRuntime(params: {
             availableModes,
           },
         } : {}),
-        ...(discoveredModels !== null ? {
+        ...(providers !== null ? {
           sessionModelsV1: {
             v: 1 as const,
             provider,
@@ -1001,48 +1020,8 @@ export function createOpenCodeServerRuntime(params: {
     throw new Error('OpenCode server compactContext requires an active model');
   };
 
-  type OpenCodeProviderInventory = Awaited<ReturnType<OpenCodeServerRuntimeClient['providersList']>>;
-  type SessionModelEntry = NonNullable<NonNullable<Metadata['sessionModelsV1']>['availableModels']>[number];
-
-  const observeModel = (
-    inventoryClient: OpenCodeServerRuntimeClient,
-    providerID: string,
-    modelKey: string,
-    rawModel: unknown,
-  ) => {
-    const model = asRecord(rawModel);
-    const modelID = normalizeString(model?.id) || modelKey;
-    if (!isOpenCodeModelSelectable({ providerID, modelID, modelRecord: model })) return null;
-    const id = `${providerID}/${modelID}`;
-    const contextWindowTokens = readContextWindowTokensFromModelRecord(model ?? {});
-    // A missing limit does not supersede a concrete observation for the same model.
-    if (contextWindowTokens !== undefined && !resetInFlight && client === inventoryClient) {
-      contextWindowTokensByModelId.set(id, contextWindowTokens);
-    }
-    return { id, modelID, model };
-  };
-
-  const observeAvailableModels = (
-    inventoryClient: OpenCodeServerRuntimeClient,
-    providers: OpenCodeProviderInventory,
-  ) => {
-    const availableModels: NonNullable<ReturnType<typeof observeModel>>[] = [];
-    // Observe the inventory before unrelated discovery waits.
-    for (const providerInfo of providers) {
-      const providerID = normalizeString(providerInfo.id);
-      const models = asRecord(providerInfo.models);
-      if (!providerID || !models) continue;
-      for (const key of Object.keys(models).sort()) {
-        const observed = observeModel(inventoryClient, providerID, key, models[key]);
-        if (observed) availableModels.push(observed);
-      }
-    }
-    return availableModels;
-  };
-
   const findModelForProvider = (
-    inventoryClient: OpenCodeServerRuntimeClient,
-    providers: OpenCodeProviderInventory,
+    providers: ReadonlyArray<{ id: string; models?: Record<string, unknown> }>,
     providerID: string,
     modelID: string,
   ): OpenCodeModelRef | null => {
@@ -1061,57 +1040,65 @@ export function createOpenCodeServerRuntime(params: {
     const modelRecord = models[normalizedModelId]
       ?? Object.values(models).find((candidate) => normalizeString(asRecord(candidate)?.id) === normalizedModelId);
     if (!modelRecord) return null;
-    const observed = observeModel(inventoryClient, normalizedProviderId, normalizedModelId, modelRecord);
-    return observed ? { providerID: normalizedProviderId, modelID: observed.modelID } : null;
+    const resolvedModelId = normalizeString(asRecord(modelRecord)?.id) || normalizedModelId;
+    return isOpenCodeModelSelectable({ providerID: normalizedProviderId, modelID: resolvedModelId, modelRecord })
+      ? { providerID: normalizedProviderId, modelID: resolvedModelId }
+      : null;
   };
 
-  const validateQualifiedModelAgainstProviderInventory = async (
+  const resolveQualifiedModelAgainstProviderInventory = async (
     model: OpenCodeModelRef,
-  ): Promise<OpenCodeModelRef> => {
+    allowFallback: boolean,
+  ): Promise<{
+    model: OpenCodeModelRef;
+    fallback?: NonNullable<ReturnType<typeof resolveUnavailableSessionModel>>;
+  } | null> => {
     const c = await ensureClient();
-    let providers: OpenCodeProviderInventory;
+    let providers: Awaited<ReturnType<OpenCodeServerRuntimeClient['providersList']>>;
     try {
       providers = await c.providersList();
     } catch {
       // Preserve OpenCode custom-model behavior when the provider inventory is unavailable. A
       // successful inventory response is authoritative; a transport/runtime failure is not.
-      return model;
+      return { model };
     }
 
     const providerInfo = providers.find(
       (providerRecord) => normalizeString(providerRecord.id) === model.providerID,
     );
-    if (asRecord(providerInfo?.models)) {
-      const inventoryMatch = findModelForProvider(
-        c,
-        providers,
-        model.providerID,
-        model.modelID,
-      );
-      if (inventoryMatch) return inventoryMatch;
-    }
+    const models = asRecord(providerInfo?.models);
+    if (providerInfo && !models) return { model };
+    if (!models) return null;
+    const inventoryMatch = findModelForProvider(providers, model.providerID, model.modelID);
+    if (inventoryMatch) return { model: inventoryMatch };
+    if (!allowFallback) return null;
 
-    const modelId = `${model.providerID}/${model.modelID}`;
-    throw new ProviderPromptSubmissionRejectedBeforeEffectError(
-      'provider_rejected_before_acceptance',
-      new Error(`OpenCode model is not available from the current provider inventory: ${modelId}`),
-    );
+    // A different OpenCode upstream provider could change the session's selected credential.
+    const offeredModels = Object.keys(models).sort().flatMap((key) => {
+      const candidate = findModelForProvider(providers, model.providerID, key);
+      return candidate ? [{ id: `${candidate.providerID}/${candidate.modelID}` }] : [];
+    });
+    if (!offeredModels.length) return null;
+    const replacement = getKnownUnavailableOpenCodeModel(model)?.replacementModelId;
+    const preferredReplacementId = replacement ? `${model.providerID}/${replacement}` : null;
+    const config = offeredModels.some(({ id }) => id === preferredReplacementId)
+      ? null
+      : await c.globalConfigGet().catch(() => null);
+    const fallback = resolveUnavailableSessionModel({
+      requestedModelId: `${model.providerID}/${model.modelID}`,
+      offeredModels,
+      preferredModelId: config?.model ?? preferredReplacementId,
+    });
+    const replacementModel = fallback ? parseOpenCodeModelId(fallback.modelId) : null;
+    return fallback && replacementModel ? { model: replacementModel, fallback } : null;
   };
 
-  const resolveModelOverride = async (
-    rawModelId: string,
-    options: Readonly<{ validateQualifiedModel?: boolean }> = {},
-  ): Promise<OpenCodeModelRef | null> => {
+  const resolveModelOverride = async (rawModelId: string): Promise<OpenCodeModelRef | null> => {
     const trimmed = rawModelId.trim();
     if (!trimmed) return null;
 
     const parsed = parseOpenCodeModelId(trimmed);
-    if (parsed) {
-      if (!isOpenCodeModelSelectable(parsed)) return null;
-      return options.validateQualifiedModel === true
-        ? await validateQualifiedModelAgainstProviderInventory(parsed)
-        : parsed;
-    }
+    if (parsed) return parsed;
 
     const c = await ensureClient();
     const [config, providers] = await Promise.all([
@@ -1122,33 +1109,63 @@ export function createOpenCodeServerRuntime(params: {
       normalizeString((config as Record<string, unknown>).model),
     );
     const defaultProviderMatch = defaultProviderId
-      ? findModelForProvider(c, providers, defaultProviderId, trimmed)
+      ? findModelForProvider(providers, defaultProviderId, trimmed)
       : null;
     if (defaultProviderMatch) return defaultProviderMatch;
 
     const matches = providers
-      .map((providerInfo) => findModelForProvider(c, providers, providerInfo.id, trimmed))
+      .map((providerInfo) => findModelForProvider(providers, providerInfo.id, trimmed))
       .filter((candidate): candidate is OpenCodeModelRef => candidate !== null);
     if (matches.length === 1) return matches[0];
 
     if (defaultProviderId) {
-      return isOpenCodeModelSelectable({ providerID: defaultProviderId, modelID: trimmed })
-        ? { providerID: defaultProviderId, modelID: trimmed }
-        : null;
+      return { providerID: defaultProviderId, modelID: trimmed };
     }
 
     throw new Error(`Invalid OpenCode model id: ${rawModelId}`);
   };
 
-  const resolvePromptModelOverride = async (meta: unknown): Promise<OpenCodeModelRef | undefined> => {
+  const resolvePromptModelOverride = async (
+    meta: unknown,
+    historyModel: OpenCodeModelRef | null,
+    targetSessionId: string,
+  ): Promise<{
+    model?: OpenCodeModelRef;
+    fallback?: NonNullable<ReturnType<typeof resolveUnavailableSessionModel>>;
+  }> => {
     const rawModelId = normalizeString(asRecord(meta)?.model).trim();
-    if (rawModelId) {
-      return (await resolveModelOverride(rawModelId, { validateQualifiedModel: true })) ?? undefined;
+    const inheritedNativeModel = !rawModelId && !selectedModel ? recordedModel : null;
+    let model = rawModelId
+      ? await resolveModelOverride(rawModelId)
+      : selectedModel ?? recordedModel ?? historyModel;
+    if (!model) return {};
+    // Bare per-message overrides retain the provider-resolution behavior above.
+    if (rawModelId && !parseOpenCodeModelId(rawModelId)) return { model };
+    let resolution = await resolveQualifiedModelAgainstProviderInventory(model, !rawModelId);
+    if (inheritedNativeModel && (!resolution || resolution.fallback)) {
+      // An attached native client can change its own selection after Happier loads the session.
+      // Confirm current native intent before replacing or rejecting the inherited model.
+      const c = await ensureClient();
+      const latest = await c.sessionGet({ sessionId: targetSessionId }).catch(() => null);
+      const latestModel = readOpenCodeRecordedModel(latest?.model);
+      if (!latestModel) return {};
+      if (latestModel.providerID !== model.providerID || latestModel.modelID !== model.modelID) {
+        model = latestModel;
+        resolution = await resolveQualifiedModelAgainstProviderInventory(model, true);
+      }
     }
-    if (!selectedModel) return undefined;
-    return selectedModelWasQualifiedOverride
-      ? await validateQualifiedModelAgainstProviderInventory(selectedModel)
-      : selectedModel;
+    if (!resolution) {
+      throw new ProviderPromptSubmissionRejectedBeforeEffectError(
+        'provider_rejected_before_acceptance',
+        new Error(`Model not found: ${model.providerID}/${model.modelID}`),
+      );
+    }
+    // OpenCode itself inherits the current model unless Happier has a selection or a replacement.
+    return rawModelId || selectedModel || resolution.fallback ? resolution : {};
+  };
+
+  const notifyModelFallback = (fallback: NonNullable<ReturnType<typeof resolveUnavailableSessionModel>>): void => {
+    notifyUnavailableSessionModel({ provider, fallback, sendSessionEvent: (event) => params.session.sendSessionEvent(event) });
   };
 
   const isPrePromptMessageId = (messageId: string): boolean => {
@@ -1389,7 +1406,7 @@ export function createOpenCodeServerRuntime(params: {
     clearForegroundEntries(partTypeByPartKey);
     clearForegroundEntries(suppressedLivePartKeys);
     clearForegroundEntries(liveMessageProjectionByKey);
-    clearForegroundEntries(toolCallForwardingByCallKey);
+    clearForegroundEntries(toolCallSentByCallId);
     clearForegroundEntries(toolResultSentByCallId);
     if (turnControlAbort) {
       try {
@@ -2499,7 +2516,6 @@ export function createOpenCodeServerRuntime(params: {
       providerError: unknown | null;
       providerErrorFingerprint: string | null;
       text: string;
-      createdAtMs: number;
     }>>();
     for (const rawMessage of rawMessages) {
       const message = asRecord(rawMessage);
@@ -2551,35 +2567,11 @@ export function createOpenCodeServerRuntime(params: {
         providerError,
         providerErrorFingerprint,
         text,
-        createdAtMs: projection.createdAtMs,
       });
     }
-    if (candidatesByMessageId.size === 0) return false;
+    if (candidatesByMessageId.size !== 1) return false;
 
-    // A recovered provider attempt records a completed assistant message carrying `error` before the
-    // retry produces the terminal completion. Order the candidates by provider creation time (the sort
-    // is stable, so equal timestamps keep authoritative inventory order) and decide from the last
-    // completed attempt: a terminal completion after recovered errors is a success, while an error
-    // after the only terminal completion means the turn did not actually finish.
-    const orderedCandidates = [...candidatesByMessageId.entries()]
-      .sort((left, right) => left[1].createdAtMs - right[1].createdAtMs);
-    const terminalCandidates = orderedCandidates.filter(([, candidate]) => candidate.providerError === null);
-    if (terminalCandidates.length > 1) return false;
-    let chosenCandidate: (typeof orderedCandidates)[number] | null = null;
-    if (terminalCandidates.length === 0) {
-      // Ambiguous provider-error history is not a completion; keep failing closed through the
-      // stuck-idle fallback instead of picking one error.
-      const onlyCandidate = orderedCandidates.length === 1 ? orderedCandidates[0] : undefined;
-      if (onlyCandidate) chosenCandidate = onlyCandidate;
-    } else {
-      // The last qualifying attempt decides between success and fail-closed: with exactly one
-      // terminal completion, a newer provider error means the turn did not actually finish.
-      const latest = orderedCandidates[orderedCandidates.length - 1];
-      if (latest) chosenCandidate = latest;
-    }
-    if (!chosenCandidate) return false;
-
-    const [messageId, candidate] = chosenCandidate;
+    const [messageId, candidate] = candidatesByMessageId.entries().next().value ?? [];
     if (!messageId || !candidate) return false;
     if (candidate.providerError !== null) {
       const failureText = extractOpenCodeErrorText(candidate.providerError);
@@ -3089,29 +3081,28 @@ export function createOpenCodeServerRuntime(params: {
     const hasMeaningfulInput = hasAnyMeaningfulInputFields(rawInput);
     const isBashLike = part.tool === 'bash' || part.tool === 'Bash' || part.tool === 'execute' || part.tool === 'Terminal';
     const commandHint = isBashLike ? extractBashCommandHint(rawInput) : '';
-    let callForwarding = toolCallForwardingByCallKey.get(callKey);
-    if (!callForwarding && (provenance.inputComplete || hasMeaningfulInput || commandHint || isTerminalStatus)) {
-      // SSE handlers can overlap. Register the call before awaiting the stream flush so
-      // further observations share its publication and a terminal result follows it.
-      callForwarding = flushStreamWritersForSidechainBoundary(sidechainId)
-        .catch((error) => {
-          logger.debug('[OpenCodeServer] tool-call boundary transcript flush failed (non-fatal)', {
-            error,
-            sessionId: part.sessionID,
-            messageId: messageID,
-            callId,
-          });
-        })
-        .then(() => {
-          params.session.sendAgentMessage(
-            provider,
-            { type: 'tool-call', callId, name: toolNameForAcp, input: rawInput, id: randomUUID(), ...(sidechainId ? { sidechainId } : null) },
-            { meta },
-          );
+    const shouldEmitToolCallNow =
+      !toolCallSentByCallId.has(callKey) &&
+      (hasMeaningfulInput || Boolean(commandHint) || isTerminalStatus);
+
+    if (shouldEmitToolCallNow) {
+      try {
+        await flushStreamWritersForSidechainBoundary(sidechainId);
+      } catch (error) {
+        logger.debug('[OpenCodeServer] tool-call boundary transcript flush failed (non-fatal)', {
+          error,
+          sessionId: part.sessionID,
+          messageId: messageID,
+          callId,
         });
-      toolCallForwardingByCallKey.set(callKey, callForwarding);
+      }
+      toolCallSentByCallId.add(callKey);
+      params.session.sendAgentMessage(
+        provider,
+        { type: 'tool-call', callId, name: toolNameForAcp, input: rawInput, id: randomUUID(), ...(sidechainId ? { sidechainId } : null) },
+        { meta },
+      );
     }
-    if (callForwarding) await callForwarding;
 
     const isBackgroundLaunch = (toolLower === 'task' || toolLower === 'subagent') && status === 'completed'
       && (asRecord(part.state.metadata)?.background === true || asRecord(part.state.metadata)?.status === 'running')
@@ -3206,25 +3197,6 @@ export function createOpenCodeServerRuntime(params: {
     return work.finally(() => {
       pendingWorkForObservedTurn.delete(work);
     });
-  };
-
-  const forwardLiveToolPart = (
-    part: NonNullable<ReturnType<typeof parseOpenCodeToolPart>>,
-    sidechainId: string | null,
-    inputComplete = false,
-  ): Promise<void> => {
-    const observedEpoch = turnChangeCollectorEpoch;
-    const work = sendToolFromPart(part, sidechainId, observedEpoch, { source: 'provider-live-subscription', inputComplete })
-      .catch((error) => {
-        logger.infoFile('[OpenCodeServer] opencode_live_tool_forwarding_failed');
-        logger.debug('[OpenCodeServer] live tool forwarding failed', error);
-      });
-    void trackPendingTurnToolForwardingWork(work).finally(() => {
-      if (observedEpoch === turnChangeCollectorEpoch && idleSignalSeen && turnPromptActive) {
-        void maybeResolveTurnOnIdleSignal();
-      }
-    });
-    return work;
   };
 
   const handleQuestionAsked = async (req: OpenCodeQuestionRequest) => {
@@ -3567,67 +3539,7 @@ export function createOpenCodeServerRuntime(params: {
       });
   };
 
-  const publishUsageTelemetry = (info: unknown, remoteSessionId: string): void => {
-    const modelId = readOpenCodeUsageModelId(info);
-    const usageTelemetry = readOpenCodeUsageTelemetryFromMessageInfo({
-      info,
-      fallbackContextWindowTokens: contextWindowTokensByModelId.get(modelId ?? currentContextModelId ?? '') ?? null,
-    });
-    if (!usageTelemetry) return;
-
-    params.session.sendAgentMessage(provider, {
-      type: 'token_count',
-      id: randomUUID(),
-      key: `opencode-session:${remoteSessionId}`,
-      used: usageTelemetry.used,
-      size: usageTelemetry.size,
-      ...(usageTelemetry.model ? { model: usageTelemetry.model } : {}),
-      ...(usageTelemetry.cost ? { cost: usageTelemetry.cost } : {}),
-    });
-  };
-
-  const publishNativeStepUsage = (
-    record: Record<string, unknown>,
-    remoteSessionId: string,
-    assistantMessageId: string,
-  ): void => {
-    const step = currentStep?.assistantMessageId === assistantMessageId ? currentStep : null;
-    if (step) currentStep = null;
-    if (!assistantMessageId || !asRecord(record.tokens)) return;
-
-    pendingStepUsageRecovery?.abort();
-    pendingStepUsageRecovery = null;
-    const publish = (model: unknown): boolean => {
-      const info = { ...record, role: 'assistant', model };
-      if (!readOpenCodeUsageModelId(info)) return false;
-      publishUsageTelemetry(info, remoteSessionId);
-      return true;
-    };
-    if (step && publish(step.model)) return;
-
-    // V2 does not replay a missed start. Recover its model without delaying turn events.
-    const c = client;
-    if (!c) return;
-    const generation = readCurrentServerConnectedGenerationKey();
-    const recovery = new AbortController();
-    pendingStepUsageRecovery = recovery;
-    const signal = subscriptionAbort ? AbortSignal.any([recovery.signal, subscriptionAbort.signal]) : recovery.signal;
-    void c.sessionMessageGet({ sessionId: remoteSessionId, messageId: assistantMessageId, signal }).then((message) => {
-      if (resetInFlight || signal.aborted || c !== client || remoteSessionId !== sessionId
-        || generation !== readCurrentServerConnectedGenerationKey()) return;
-      const info = asRecord(asRecord(message)?.info);
-      if (info?.role === 'assistant' && info.id === assistantMessageId) publish(info.model);
-    }).catch((error: unknown) => {
-      if (!signal.aborted) logger.infoFile('[OpenCodeServer] Could not recover the model for native step usage', error);
-    }).finally(() => {
-      if (pendingStepUsageRecovery === recovery) pendingStepUsageRecovery = null;
-    });
-  };
-
-  const handleSessionNextGuardEvent = (
-    type: string,
-    identity: OpenCodeEventIdentity | null,
-  ): boolean => {
+  const handleSessionNextGuardEvent = (type: string, identity: OpenCodeEventIdentity | null): boolean => {
     if (!type.startsWith('session.next.')) return false;
     if (!identity) return false;
     const rec = identity.record;
@@ -3652,31 +3564,31 @@ export function createOpenCodeServerRuntime(params: {
     }
 
     if (type.startsWith('session.next.tool.')) {
-      const phase = type.slice('session.next.tool.'.length);
-      const terminalStatus = phase === 'success' ? 'completed' : phase === 'failed' ? 'error' : phase;
-      const terminal = isTerminalOpenCodeToolPartStatus(terminalStatus);
-      // Released V2 sends the name on input.started. Later frames carry only the call ID.
+      // Released V2 subagent calls use native tool frames, not V1 message.part frames.
+      // Feed their state into the same ToolPart owner before the foreground-only guard.
       const nativeCallId = normalizeString(rec.id);
       const existing = nativeCallId ? observedToolPartByCallKey.get(buildOpenCodeToolCallKey(eventSessionId, nativeCallId)) : null;
       const nativeToolName = normalizeString(rec.name) || existing?.tool || '';
-      if (nativeCallId && nativeToolName) {
+      if (nativeCallId && nativeToolName && (nativeChildSidechainId || nativeToolName === 'subagent' || nativeToolName === 'task')) {
+        const status = type.endsWith('.success') ? 'completed' : type.endsWith('.failed') ? 'error' : 'running';
         const content = Array.isArray(rec.content) ? rec.content : [];
         const output = content.map((entry) => asRecord(entry)).filter((entry) => entry?.type === 'text')
           .map((entry) => typeof entry?.text === 'string' ? entry.text : '').join('\n');
         const part = parseOpenCodeToolPart({
           type: 'tool', sessionID: eventSessionId, messageID: rec.assistantMessageID,
           callID: nativeCallId, tool: nativeToolName,
-          state: { status: terminal ? terminalStatus : 'running', input: rec.input ?? existing?.state.input ?? {},
+          state: { status, input: rec.input ?? existing?.state.input ?? {},
             metadata: rec.metadata ?? existing?.state.metadata,
             output, ...(rec.error ? { error: extractOpenCodeErrorText(rec.error) } : {}) },
         });
         if (part) {
-          void forwardLiveToolPart(part, nativeChildSidechainId ?? null, phase === 'called' && asRecord(rec.input) !== null);
-          return true;
+          const work = sendToolFromPart(part, nativeChildSidechainId ?? null, turnChangeCollectorEpoch, { source: 'provider-live-subscription' });
+          void trackPendingTurnToolForwardingWork(work).catch((error) => {
+            logger.infoFile('[OpenCodeServer] opencode_native_subagent_tool_forwarding_failed');
+            logger.debug('[OpenCodeServer] native subagent tool forwarding failed', error);
+          });
         }
       }
-      // Older or incomplete frames can still establish foreground activity by call ID.
-      // Their missing tool identity prevents transcript publication.
       if (nativeChildSidechainId || !turnPromptActive) return true;
       const callId = normalizeString(rec.callID)
         || normalizeString(rec.callId)
@@ -3684,6 +3596,14 @@ export function createOpenCodeServerRuntime(params: {
         || normalizeString(rec.toolCallId)
         || normalizeString(rec.id);
       if (callId) {
+        const terminal = (
+          type === 'session.next.tool.success'
+          || type === 'session.next.tool.completed'
+          || type === 'session.next.tool.failed'
+          || type === 'session.next.tool.cancelled'
+          || type === 'session.next.tool.canceled'
+          || type === 'session.next.tool.aborted'
+        );
         foregroundToolTracker.observeSessionNextTool({
           sessionId: eventSessionId,
           callId,
@@ -3725,13 +3645,6 @@ export function createOpenCodeServerRuntime(params: {
         );
       }
       markTurnActivity();
-      if (type === 'session.next.step.started') {
-        const model = asRecord(rec.model);
-        currentStep = assistantMessageId && model ? { assistantMessageId, model } : null;
-      }
-      if (type === 'session.next.step.ended' || type === 'session.next.step.failed') {
-        publishNativeStepUsage(rec, eventSessionId, assistantMessageId);
-      }
       return true;
     }
 
@@ -3879,7 +3792,21 @@ export function createOpenCodeServerRuntime(params: {
         }
       }
 
-      publishUsageTelemetry(info, infoSessionId);
+      const usageTelemetry = readOpenCodeUsageTelemetryFromMessageInfo({
+        info,
+        fallbackContextWindowTokens: currentContextWindowTokens,
+      });
+      if (!usageTelemetry) return;
+
+      params.session.sendAgentMessage(provider, {
+        type: 'token_count',
+        id: randomUUID(),
+        key: `opencode-session:${infoSessionId}`,
+        used: usageTelemetry.used,
+        size: usageTelemetry.size,
+        ...(usageTelemetry.model ? { model: usageTelemetry.model } : {}),
+        ...(usageTelemetry.cost ? { cost: usageTelemetry.cost } : {}),
+      });
       return;
     }
 
@@ -3900,7 +3827,21 @@ export function createOpenCodeServerRuntime(params: {
           idleSignalSeen = false;
           idleSignalSeenViaControlPlane = false;
         }
-        return forwardLiveToolPart(maybeTool, sidechainId);
+        const observedTurnChangeCollectorEpoch = turnChangeCollectorEpoch;
+        const toolWork = sendToolFromPart(
+          maybeTool,
+          sidechainId,
+          observedTurnChangeCollectorEpoch,
+          { source: 'provider-live-subscription' },
+        ).catch((error) => {
+          logger.debug('[OpenCodeServer] tool handler failed (non-fatal)', error);
+        });
+        void trackPendingTurnToolForwardingWork(toolWork).finally(() => {
+          if (observedTurnChangeCollectorEpoch === turnChangeCollectorEpoch && idleSignalSeen && turnPromptActive) {
+            void maybeResolveTurnOnIdleSignal();
+          }
+        });
+        return toolWork;
       }
       const messageID = normalizeString(part.messageID);
       if (projection.kind === 'ignored_internal' || (sessionID === sessionId && compactionInProgress && !sidechainId)) {
@@ -4330,6 +4271,9 @@ export function createOpenCodeServerRuntime(params: {
       logPrefix: '[OpenCodeServer]',
       reason: 'opencode_server_start_or_load',
     };
+    if (pendingQueue.maxPopPerWake !== undefined) {
+      drainOptions.maxPopPerWake = pendingQueue.maxPopPerWake;
+    }
     if (pendingQueue.shouldDrainPendingMessages) {
       drainOptions.shouldContinue = pendingQueue.shouldDrainPendingMessages;
     }
@@ -4387,6 +4331,7 @@ export function createOpenCodeServerRuntime(params: {
         const existing = await c.sessionGet({ sessionId: resumeId });
         assertCurrentClient();
         sessionId = existing.id ?? resumeId;
+        recordedModel = readOpenCodeRecordedModel(existing.model);
         foregroundToolTracker.resetForProviderSession(sessionId);
         omitCustomMessageIdForResumedSession = true;
         const sessionDirectory = normalizeString(existing.directory).trim();
@@ -4458,6 +4403,7 @@ export function createOpenCodeServerRuntime(params: {
       const created: OpenCodeSession = await c.sessionCreate({ permission: [...resolveSessionPermissionRuleset()] as unknown[] });
       assertCurrentClient();
       sessionId = created.id;
+      recordedModel = null;
       foregroundToolTracker.resetForProviderSession(sessionId);
       omitCustomMessageIdForResumedSession = false;
       const createdDirectory = normalizeString(created.directory).trim();
@@ -4600,30 +4546,60 @@ export function createOpenCodeServerRuntime(params: {
         );
       }
 
-      let model: OpenCodeModelRef | undefined;
-      try {
-        model = await resolvePromptModelOverride(paramsWithMeta.meta);
-      } catch (error) {
-        setThinking(false);
-        await flushAndClearStreamWriters({
-          reason: 'abort',
-          interruptedReason: 'provider_session_error',
-        });
-        surfaceOpenCodeRuntimeFailure('session_error', error);
-        rejectTurn(error);
-        throw error;
-      }
+      const readPrePromptMessages = async (): Promise<unknown[]> => {
+        const raw = c.sessionMessagesListRaw
+          ? await c.sessionMessagesListRaw({ sessionId: promptSessionId })
+          : await c.sessionMessagesList({ sessionId: promptSessionId });
+        if (!Array.isArray(raw)) throw new Error('OpenCode session message inventory was malformed');
+        return raw;
+      };
+      const resolveModelForDispatch = async (historyModel: OpenCodeModelRef | null) => {
+        const priorSelection = selectedModel;
+        const priorRecordedModel = recordedModel;
+        try {
+          const { model, fallback } = await Promise.race([
+            resolvePromptModelOverride(paramsWithMeta.meta, historyModel, promptSessionId),
+            awaitPreDispatchTurnSettlement(thisTurnDeferred, 'active turn ended before model selection'),
+          ]);
+          return {
+            model,
+            promptOptions: fallback ? { ...(promptOptions.config ? { config: promptOptions.config } : {}) } : promptOptions,
+            confirmModelFallback: () => {
+              if (!fallback || !model || sessionId !== promptSessionId) return;
+              if (priorSelection && selectedModel === priorSelection) selectedModel = model;
+              if (priorRecordedModel && recordedModel === priorRecordedModel) recordedModel = model;
+              notifyModelFallback(fallback);
+            },
+          };
+        } catch (error) {
+          if (turnDeferred === thisTurnDeferred) {
+            setThinking(false);
+            await flushAndClearStreamWriters({ reason: 'abort', interruptedReason: 'provider_session_error' });
+            surfaceOpenCodeRuntimeFailure('session_error', error);
+            rejectTurn(error);
+          }
+          throw error;
+        }
+      };
 
       if (nativeCommand) {
+        const historyModel = omitCustomMessageIdForResumedSession && !recordedModel && !selectedModel && !asRecord(paramsWithMeta.meta)?.model
+          ? readOpenCodeLastUserModel(await readPrePromptMessages().catch(() => []))
+          : null;
+        const { model, promptOptions: resolvedOptions, confirmModelFallback } = await resolveModelForDispatch(historyModel);
+        if (turnDeferred !== thisTurnDeferred || sessionId !== promptSessionId) {
+          await awaitPreDispatchTurnSettlement(thisTurnDeferred, 'active command turn ended before dispatch');
+        }
         try {
-          if (promptOptions.config) {
+          if (resolvedOptions.config) {
             throw new ProviderPromptSubmissionRejectedBeforeEffectError('provider_rejected_before_acceptance', new Error('OpenCode native commands do not support legacy prompt config fields'));
           }
           const parts = await buildOpenCodePromptParts({ cwd: params.directory, text: '', metadata: paramsWithMeta.meta });
           await Promise.race([
-            c.sessionCommand({ sessionId: promptSessionId, ...nativeCommand, agent, model, ...(promptOptions.variant ? { variant: promptOptions.variant } : {}), parts: [...parts] }),
+            c.sessionCommand({ sessionId: promptSessionId, ...nativeCommand, agent, model, ...(resolvedOptions.variant ? { variant: resolvedOptions.variant } : {}), parts: [...parts] }),
             thisTurnDeferred.promise,
           ]);
+          confirmModelFallback();
           await paramsWithMeta.onProviderPromptSubmitted?.();
           paramsWithMeta.onProviderPromptAccepted?.();
           // V2 acknowledges callback completion, which can start a child session or no prompt.
@@ -4657,6 +4633,7 @@ export function createOpenCodeServerRuntime(params: {
         logger.debug('[OpenCodeServer] turn deadlock guard failed (non-fatal)', error);
       });
       let prePromptMessageIdsForBackfill: Set<string> | null = null;
+      let historyModel: OpenCodeModelRef | null = null;
 
       if (controlAbort.signal.aborted) {
         // Abort handling (runtime.cancel) will reject the turn; do not attempt to send another prompt.
@@ -4667,11 +4644,10 @@ export function createOpenCodeServerRuntime(params: {
       }
 
       try {
-        const raw = c.sessionMessagesListRaw
-          ? await c.sessionMessagesListRaw({ sessionId: promptSessionId })
-          : await c.sessionMessagesList({ sessionId: promptSessionId });
-        if (!Array.isArray(raw)) throw new Error('OpenCode session message inventory was malformed');
-        const items = raw;
+        const items = await readPrePromptMessages();
+        if (omitCustomMessageIdForResumedSession && !recordedModel && !selectedModel) {
+          historyModel = readOpenCodeLastUserModel(items);
+        }
         const ids: string[] = [];
         for (const row of items) {
           const id = extractOpenCodeSessionMessageId(row);
@@ -4691,6 +4667,11 @@ export function createOpenCodeServerRuntime(params: {
         await awaitPreDispatchTurnSettlement(thisTurnDeferred, 'active prompt turn ended before prompt_async');
       }
 
+      const { model, promptOptions: resolvedOptions, confirmModelFallback } = await resolveModelForDispatch(historyModel);
+      if (!isActiveSubmission(thisTurnDeferred, promptSessionId)) {
+        await awaitPreDispatchTurnSettlement(thisTurnDeferred, 'active prompt turn ended before prompt_async');
+      }
+
       try {
         const promptProjection = buildOpenCodePromptParts({
           cwd: params.directory,
@@ -4705,7 +4686,7 @@ export function createOpenCodeServerRuntime(params: {
           messageId: messageID,
           agent,
           model,
-          ...promptOptions,
+          ...resolvedOptions,
           parts: [...promptParts],
         });
         const promptAsyncOutcome = await Promise.race([
@@ -4746,6 +4727,7 @@ export function createOpenCodeServerRuntime(params: {
         rejectTurn(error);
         throw error;
       }
+      confirmModelFallback();
       void publishDynamicSessionOptionsBestEffort();
       await paramsWithMeta.onProviderPromptSubmitted?.();
       paramsWithMeta.onProviderPromptAccepted?.();
@@ -4995,12 +4977,8 @@ export function createOpenCodeServerRuntime(params: {
         foregroundToolTracker.resetForProviderSession(null);
         selectedAgent = null;
         selectedModel = null;
-        selectedModelWasQualifiedOverride = false;
-        currentContextModelId = null;
-        contextWindowTokensByModelId.clear();
-        currentStep = null;
-        pendingStepUsageRecovery?.abort();
-        pendingStepUsageRecovery = null;
+        recordedModel = null;
+        currentContextWindowTokens = null;
         omitCustomMessageIdForResumedSession = false;
         suppressSessionErrorAbortNotificationForSessionId = null;
         for (const key of Object.keys(configOverrides)) delete configOverrides[key];
@@ -5091,18 +5069,27 @@ export function createOpenCodeServerRuntime(params: {
       const trimmed = typeof modelId === 'string' ? modelId.trim() : '';
       if (!trimmed) {
         selectedModel = null;
-        selectedModelWasQualifiedOverride = false;
         publishDynamicSessionOptionsBestEffort();
         return;
       }
       const nextModel = await resolveModelOverride(trimmed);
-      if (sessionId && nextModel) {
+      const storedModelId = resolveModelOverridePrecedence({
+        metadata: params.session.getMetadataSnapshot(),
+        latestUserMessage: null,
+      })?.modelId;
+      const resolution = nextModel && (storedModelId === trimmed || getKnownUnavailableOpenCodeModel(nextModel))
+        ? await resolveQualifiedModelAgainstProviderInventory(nextModel, true)
+        : nextModel ? { model: nextModel } : null;
+      if (sessionId && resolution) {
         const c = await ensureClient();
-        const variant = typeof configOverrides.variant === 'string' ? configOverrides.variant.trim() : '';
-        await c.sessionSetModel({ sessionId, model: nextModel, ...(variant ? { variant } : {}) });
+        const variant = !resolution.fallback && typeof configOverrides.variant === 'string' ? configOverrides.variant.trim() : '';
+        await c.sessionSetModel({ sessionId, model: resolution.model, ...(variant ? { variant } : {}) });
       }
-      selectedModel = nextModel;
-      selectedModelWasQualifiedOverride = parseOpenCodeModelId(trimmed) !== null;
+      selectedModel = resolution?.model ?? nextModel;
+      if (resolution?.fallback) {
+        delete configOverrides.variant;
+        notifyModelFallback(resolution.fallback);
+      }
       publishDynamicSessionOptionsBestEffort();
     },
   };

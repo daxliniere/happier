@@ -47,6 +47,24 @@ export function parseOpenCodeModelId(raw: string): OpenCodeModelRef | null {
   return { providerID: trimmed.slice(0, idx), modelID: trimmed.slice(idx + 1) };
 }
 
+export function readOpenCodeRecordedModel(raw: unknown): OpenCodeModelRef | null {
+  const model = asRecord(raw);
+  const providerID = normalizeString(model?.providerID);
+  const modelID = normalizeString(model?.modelID ?? model?.id);
+  return providerID && modelID ? { providerID, modelID } : null;
+}
+
+export function readOpenCodeLastUserModel(messages: readonly unknown[]): OpenCodeModelRef | null {
+  // OpenCode's message list is chronological. Only user messages supply the inherited model.
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const info = asRecord(asRecord(messages[index])?.info);
+    if (info?.role !== 'user') continue;
+    const model = readOpenCodeRecordedModel(info.model);
+    if (model) return model;
+  }
+  return null;
+}
+
 export function resolveOpenCodeDefaultProviderIdFromModelId(modelId: string): string {
   const trimmed = modelId.trim();
   const idx = trimmed.indexOf('/');

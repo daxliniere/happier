@@ -9,6 +9,7 @@ export type OpenCodeGlobalEvent = Readonly<{
 export type OpenCodeSession = Readonly<{
   id: string;
   directory?: string;
+  model?: unknown;
 }>;
 
 export type OpenCodeModelRef = Readonly<{

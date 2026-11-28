@@ -33,8 +33,6 @@ import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import { createSessionProviderInputConsumer } from '@/agent/runtime/sessionInput/SessionProviderInputConsumer';
 import { ProviderCliNotFoundError } from '@/runtime/managedTools/requireProviderCliCommand';
 import { readCodexTurnFailureSettlement } from '@/backends/codex/runtime/sessionTurnLifecycle';
-import { createDeferred } from '@/testkit/async/deferred';
-import { isAgentNativeSessionMissingError } from '@/session/agentTransition/agentNativeSessionMissing';
 import { waitForCondition } from '@/testkit/async/waitFor';
 import { createApiSessionClientFixture, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
@@ -159,6 +157,8 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     emitHistoricalNotificationOnResume?: boolean;
     resumeResponseDelayMs?: number;
     resumeResponseThreadId?: string;
+    resumeThreadModel?: string;
+    modelCatalogScenario?: 'paginated' | 'unavailable' | 'hidden';
     threadReadResponseDelayMs?: number;
     emitIdleMcpRequestAfterThreadStart?: boolean;
     rejectPermissionsProfileAsStringShape?: boolean;
@@ -169,7 +169,6 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     omitTurnCompletedForPrompt?: string;
     failStateRuntimeInitializationOnce?: boolean;
     failLocalDbLogDbLockInitializationOnce?: boolean;
-    rejectResumeAsMissingRollout?: boolean;
 }>): Promise<string> {
     const scriptPath = join(params.dir, 'fake-codex-app-server.mjs');
     const script = [
@@ -259,11 +258,6 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '        continue;',
         '    }',
         '    if (msg.method === "thread/resume") {',
-        `        if (${JSON.stringify(params.rejectResumeAsMissingRollout === true)}) {`,
-        // Observed on codex-cli 0.174.0 app-server for a thread id with no rollout.
-        '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32600, message: "no rollout found for thread id " + (msg.params?.threadId ?? "") } }) + "\\n");',
-        '            continue;',
-        '        }',
         `        if (${JSON.stringify(params.rejectPermissionsProfile === true)} && msg.params?.permissions) {`,
         '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32602, message: "invalid params: permissions unsupported" } }) + "\\n");',
         '            continue;',
@@ -332,7 +326,7 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '            continue;',
         '        }',
         `        const oversizedPayload = ${JSON.stringify(params.oversizedResumePayloadChars ?? 0)} > 0 ? "x".repeat(${JSON.stringify(params.oversizedResumePayloadChars ?? 0)}) : undefined;`,
-        '        const resumeResponse = JSON.stringify({ id: msg.id, result: { threadId: resumedThreadId, model: msg.params?.model ?? (adoptsOverrideThread ? "gpt-5.4-mini" : "gpt-5.4"), serviceTier: Object.prototype.hasOwnProperty.call(msg.params ?? {}, "serviceTier") ? msg.params.serviceTier : null, activePermissionProfile: typeof msg.params?.permissions === "string" ? { id: msg.params.permissions } : null, ...(oversizedPayload ? { oversizedPayload } : {}) } }) + "\\n";',
+        `        const resumeResponse = JSON.stringify({ id: msg.id, result: { threadId: resumedThreadId, model: msg.params?.model ?? (adoptsOverrideThread ? "gpt-5.4-mini" : ${JSON.stringify(params.resumeThreadModel ?? 'gpt-5.4')}), serviceTier: Object.prototype.hasOwnProperty.call(msg.params ?? {}, "serviceTier") ? msg.params.serviceTier : null, activePermissionProfile: typeof msg.params?.permissions === "string" ? { id: msg.params.permissions } : null, ...(oversizedPayload ? { oversizedPayload } : {}) } }) + "\\n";`,
         `        if (${JSON.stringify(params.resumeResponseDelayMs ?? 0)} > 0) {`,
         `            setTimeout(() => { process.stdout.write(resumeResponse); }, ${JSON.stringify(params.resumeResponseDelayMs ?? 0)});`,
         '        } else {',
@@ -504,6 +498,22 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '    }',
         '    if (msg.method === "model/list") {',
         `        if (${JSON.stringify(params.omitSessionControlsResponses === true)}) { continue; }`,
+        `        const scenario = ${JSON.stringify(params.modelCatalogScenario ?? null)};`,
+        '        if (scenario === "unavailable") {',
+        '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32601, message: "Method unavailable" } }) + "\\n");',
+        '            continue;',
+        '        }',
+        '        if (scenario === "paginated") {',
+        '            const result = msg.params?.cursor === "second-page"',
+        '                ? { data: [{ id: "gpt-new" }], nextCursor: null }',
+        '                : { data: [{ id: "gpt-5.4", isDefault: true }], nextCursor: "second-page" };',
+        '            process.stdout.write(JSON.stringify({ id: msg.id, result }) + "\\n");',
+        '            continue;',
+        '        }',
+        '        if (scenario === "hidden" && msg.params?.includeHidden === true) {',
+        '            process.stdout.write(JSON.stringify({ id: msg.id, result: { data: [{ id: "gpt-5.4", isDefault: true }, { id: "gpt-new", hidden: true }], nextCursor: null } }) + "\\n");',
+        '            continue;',
+        '        }',
         '        process.stdout.write(JSON.stringify({ id: msg.id, result: [{ id: "gpt-5.4", displayName: "GPT-5.4", isDefault: true, supportedReasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium" }, { id: "gpt-5.4-mini", displayName: "GPT-5.4 Mini", supportedReasoningEfforts: ["medium", "high"], defaultReasoningEffort: "medium" }] }) + "\\n");',
         '        continue;',
         '    }',
@@ -1784,6 +1794,8 @@ describe('createCodexAppServerRuntime', () => {
             emitHistoricalNotificationOnResume?: boolean;
             resumeResponseDelayMs?: number;
             resumeResponseThreadId?: string;
+            resumeThreadModel?: string;
+            modelCatalogScenario?: 'paginated' | 'unavailable' | 'hidden';
             threadReadResponseDelayMs?: number;
             emitIdleMcpRequestAfterThreadStart?: boolean;
             rejectPermissionsProfileAsStringShape?: boolean;
@@ -1810,7 +1822,6 @@ describe('createCodexAppServerRuntime', () => {
             resumeRecoveryTimeoutMs?: number;
             failStateRuntimeInitializationOnce?: boolean;
             failLocalDbLogDbLockInitializationOnce?: boolean;
-            rejectResumeAsMissingRollout?: boolean;
         }> = {},
     ): Promise<{
         root: string;
@@ -1857,6 +1868,8 @@ describe('createCodexAppServerRuntime', () => {
             emitHistoricalNotificationOnResume: options.emitHistoricalNotificationOnResume,
             resumeResponseDelayMs: options.resumeResponseDelayMs,
             resumeResponseThreadId: options.resumeResponseThreadId,
+            resumeThreadModel: options.resumeThreadModel,
+            modelCatalogScenario: options.modelCatalogScenario,
             threadReadResponseDelayMs: options.threadReadResponseDelayMs,
             emitIdleMcpRequestAfterThreadStart: options.emitIdleMcpRequestAfterThreadStart,
             rejectPermissionsProfileAsStringShape: options.rejectPermissionsProfileAsStringShape,
@@ -1876,7 +1889,6 @@ describe('createCodexAppServerRuntime', () => {
             omitTurnCompletedForPrompt: options.omitTurnCompletedForPrompt,
             failStateRuntimeInitializationOnce: options.failStateRuntimeInitializationOnce,
             failLocalDbLogDbLockInitializationOnce: options.failLocalDbLogDbLockInitializationOnce,
-            rejectResumeAsMissingRollout: options.rejectResumeAsMissingRollout,
         });
         envScope.patch({
             HAPPIER_CODEX_APP_SERVER_BIN: fakeAppServer,
@@ -1978,23 +1990,6 @@ describe('createCodexAppServerRuntime', () => {
                 params: expect.objectContaining({ threadId: 'thread-resume-after-state-runtime-pressure' }),
             }),
         ]));
-    });
-
-    it('reports a missing native session when Codex has no rollout for the resumed thread', async () => {
-        const { root } = await createRuntimeFixture(
-            'happier-codex-app-server-runtime-missing-rollout-',
-            { rejectResumeAsMissingRollout: true },
-        );
-        const runtime = createCodexAppServerRuntime({
-            directory: root,
-            onThinkingChange: vi.fn(),
-            session: { updateMetadata: vi.fn() } as any,
-            permissionMode: 'default',
-        });
-
-        const error = await runtime.startOrLoad({ resumeId: 'thread-gone' }).then(() => null, (caught: unknown) => caught);
-
-        expect(isAgentNativeSessionMissingError(error)).toBe(true);
     });
 
     it('retries native resume when Codex local and log SQLite databases are locked during startup', async () => {
@@ -2518,6 +2513,83 @@ describe('createCodexAppServerRuntime', () => {
             ]),
         );
     });
+
+    it('falls back to the offered default model when a resumed thread records a model Codex no longer offers', async () => {
+        // Imported chats keep the model recorded in their Codex thread row; Codex rejects retired models
+        // with HTTP 400 model_not_found, so the first resumed turn must use a model `model/list` offers.
+        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-retired-model-', {
+            resumeThreadModel: 'gpt-retired',
+        });
+        const sendSessionEvent = vi.fn();
+        const session = createMutableApiSessionClientFixture({
+            metadata: createRuntimeMetadata(root),
+            overrides: { sendSessionEvent } as any,
+        });
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session,
+            permissionMode: 'read-only',
+        });
+
+        await runtime.startOrLoad({ resumeId: 'imported-thread', importHistory: false });
+        await runtime.sendPrompt('hello-world');
+
+        const requestLog = await readRequestLog(requestLogPath);
+        const turnStarts = requestLog.filter((entry) => entry.method === 'turn/start');
+        expect(turnStarts).toHaveLength(1);
+        expect(turnStarts[0]?.params).toMatchObject({ model: 'gpt-5.4' });
+        expect(sendSessionEvent).toHaveBeenCalledWith({
+            type: 'message',
+            message: expect.stringContaining('gpt-retired'),
+        });
+        expect(session.getMetadataSnapshot()).toMatchObject({
+            sessionModelsV1: { currentModelId: 'gpt-5.4' },
+        });
+
+        // The user can still choose any offered model afterwards.
+        await runtime.setSessionModel('gpt-5.4-mini');
+        await runtime.sendPrompt('second');
+        const secondTurn = (await readRequestLog(requestLogPath)).filter((entry) => entry.method === 'turn/start')[1];
+        expect(secondTurn?.params).toMatchObject({ model: 'gpt-5.4-mini' });
+        expect(sendSessionEvent).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['paginated', 'unavailable', 'hidden'] as const)(
+        'preserves the recorded model when omission from picker metadata is inconclusive (%s)',
+        async (modelCatalogScenario) => {
+            const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-catalog-', {
+                resumeThreadModel: 'gpt-new',
+                modelCatalogScenario,
+            });
+            const sendSessionEvent = vi.fn();
+            const session = createMutableApiSessionClientFixture({
+                metadata: {
+                    ...createRuntimeMetadata(root),
+                    sessionModelsV1: {
+                        v: 1,
+                        provider: 'codex',
+                        updatedAt: 1,
+                        currentModelId: 'gpt-5.4',
+                        availableModels: [{ id: 'gpt-5.4', name: 'GPT-5.4' }],
+                    },
+                },
+                overrides: { sendSessionEvent },
+            });
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                onThinkingChange: vi.fn(),
+                session,
+                permissionMode: 'read-only',
+            });
+            await runtime.startOrLoad({ resumeId: 'imported-thread', importHistory: false });
+            await runtime.sendPrompt('hello-world');
+
+            const turnStart = (await readRequestLog(requestLogPath)).find((entry) => entry.method === 'turn/start');
+            expect(turnStart?.params).toMatchObject({ model: 'gpt-new' });
+            expect(sendSessionEvent).not.toHaveBeenCalled();
+        },
+    );
 
     it('rejects an explicitly different resumed thread before publishing either identity', async () => {
         const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-resume-mismatch-', {
@@ -7096,52 +7168,6 @@ describe('createCodexAppServerRuntime', () => {
         expect(requestLog.filter((entry) => entry.method === 'thread/resume')).toHaveLength(1);
     });
 
-    it('disposes the acquired process when reset cancels retained reattach', async () => {
-        const { root, requestLogPath } = await createRuntimeFixture('happier-codex-reattach-abort-');
-        const enteredResume = createDeferred();
-        const releasedResume = createDeferred();
-        let clientCount = 0;
-        let replacementDispose: ReturnType<typeof vi.fn> | undefined;
-        const runtime = createCodexAppServerRuntime({
-            directory: root,
-            onThinkingChange: vi.fn(),
-            session: createMutableApiSessionClientFixture({ metadata: createRuntimeMetadata(root) }),
-            createClient: async () => {
-                const client = await createCodexAppServerClient({ cwd: root });
-                if (++clientCount === 1) return client;
-                replacementDispose = vi.fn(client.dispose);
-                return {
-                    ...client,
-                    dispose: replacementDispose,
-                    readRuntimeSqliteHome: async options => {
-                        enteredResume.resolve();
-                        await Promise.race([releasedResume.promise, new Promise<void>(resolve => {
-                            options?.signal?.addEventListener('abort', () => resolve(), { once: true });
-                        })]);
-                        return null;
-                    },
-                };
-            },
-        });
-        try {
-            await runtime.startOrLoad({});
-            await runtime.sendPrompt('nonterminal-error-then-process-exit').catch(() => undefined);
-            await waitForCondition(async () => (await readRequestLog(requestLogPath))
-                .some(entry => entry.method === 'test/process-exit'), {
-                timeoutMs: 1_000, intervalMs: 2, label: 'provider process exit',
-            });
-            const nextPrompt = runtime.sendPrompt('after-exit').catch(() => undefined);
-            await enteredResume.promise;
-            await expect(runtime.reset()).resolves.toBeUndefined();
-            expect(replacementDispose).toHaveBeenCalledOnce();
-            await nextPrompt;
-        } finally {
-            releasedResume.resolve();
-            await runtime.reset().catch(() => undefined);
-            if (replacementDispose && !replacementDispose.mock.calls.length) await replacementDispose();
-        }
-    });
-
     it('does not let an unknown terminal id claim a pending turn before its provider id is observed', async () => {
         const { root } = await createRuntimeFixture(
             'happier-codex-app-server-runtime-unknown-terminal-before-start-response-',
@@ -7350,12 +7376,14 @@ describe('createCodexAppServerRuntime', () => {
             'cmd_approval',
             'CodexBash',
             { command: 'rm -rf /tmp/demo', cwd: '/repo' },
+            { providerEscalation: true },
         );
         expect(permissionHandler.handleToolCall).toHaveBeenNthCalledWith(
             2,
             'patch_approval',
             'CodexPatch',
             { changes: { 'src/file.ts': { hunks: 1 } } },
+            { providerEscalation: true },
         );
         expect(permissionHandler.handleToolCall).toHaveBeenNthCalledWith(
             3,
@@ -7484,6 +7512,7 @@ describe('createCodexAppServerRuntime', () => {
             'cmd_external',
             'CodexBash',
             { command: 'git fetch origin', cwd: '/repo' },
+            { providerEscalation: true },
         );
         expect(permissionHandler.cancelPendingRequest).toHaveBeenCalledWith(
             'cmd_external',

@@ -50,6 +50,7 @@ import {
     recordSessionTurnInProgress,
     surfacePrimarySessionRuntimeIssue,
 } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
+import { notifyUnavailableSessionModel } from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
 import {
     resolveRecoverableTurnFailureRetryDecision,
     resolveRecoverableTurnFailureSecondFailure,
@@ -115,9 +116,7 @@ import {
     isCodexAppServerMethodNotFoundError,
     isCodexAppServerNoActiveTurnToSteerError,
     isCodexAppServerManagedGranularApprovalRejection,
-    isCodexAppServerThreadRolloutMissingError,
 } from './appServerCompatibility';
-import { markAgentNativeSessionMissing } from '@/session/agentTransition/agentNativeSessionMissing';
 import { readCodexRateLimitsSnapshot } from './readCodexRateLimitsSnapshot';
 import {
     buildCodexAppServerLegacyPermissionParams,
@@ -154,7 +153,7 @@ import {
 import type { CodexChatGptTokensRefreshBridgeResponse } from '../connectedServices/refreshCodexChatGptTokensForBridge';
 import type { CodexConnectedServiceAppliedIdentity } from '../connectedServices/runtimeAppliedIdentity';
 import { applyCodexConnectedServiceAuthGeneration } from '../connectedServices/applyCodexConnectedServiceAuthGeneration';
-import { reconcileCodexResumeRolloutPath } from '../connectedServices/reconcileCodexResumeRolloutPath';
+import { reconcileNativeCodexResumeRolloutPath } from '../connectedServices/reconcileCodexResumeRolloutPath';
 import { applyCodexAppServerChatGptAuthTokens } from '../connectedServices/authApplication/liveAppServerApply';
 import { isCodexAuthStoreProjectionCurrent } from '../connectedServices/writeCodexAuthStoreFile';
 import { resolveConnectedServiceSelectionHomeDir } from '@/daemon/connectedServices/homes/resolveConnectedServiceHomeDir';
@@ -478,7 +477,12 @@ export type CodexAppServerReviewStartRequest = Readonly<{
 }>;
 
 type PermissionHandlerSubset = Readonly<{
-    handleToolCall: (toolCallId: string, toolName: string, input: unknown) => Promise<PermissionResult>;
+    handleToolCall: (
+        toolCallId: string,
+        toolName: string,
+        input: unknown,
+        context?: Readonly<{ providerEscalation?: boolean }>,
+    ) => Promise<PermissionResult>;
     cancelPendingRequest?: (requestId: string, reason: string) => boolean;
 }>;
 
@@ -1078,6 +1082,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         drainPending: (opts?: DrainPendingOptions) => Promise<DrainPendingResult>;
         pumpPendingWhileActive?: (opts: ActiveTurnPendingPumpOptions) => Promise<void>;
         shouldDrainPendingMessages?: () => boolean;
+        maxPopPerWake?: number;
         drainAfterStartOrLoad?: boolean;
     }>;
     onInFlightSteerAvailabilityChange?: (available: boolean) => void;
@@ -1206,6 +1211,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let currentModeId: string | null = null;
     let currentCollaborationMode: NonNullable<ReturnType<typeof resolveCodexAppServerCollaborationModeSelection>>['payload'] | null = null;
     let currentModelId: string | null = null;
+    // Attach-time controls publication; the next turn waits for it so turn/start uses an offered model.
+    let attachSessionControlsPublication: Promise<void> | null = null;
     let currentReasoningEffort: string | null = null;
     let currentServiceTier: string | null = null;
     let hasServiceTierOverride = false;
@@ -1601,6 +1608,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         activeTurnPendingPumpController = controller;
         void params.pendingQueue.pumpPendingWhileActive({
             abortSignal: controller.signal,
+            maxPopPerWake: params.pendingQueue.maxPopPerWake,
             // Once the native turn exists, keep the consumer armed through terminal-settling
             // windows too. The server remains the sole owner of whether a row is eligible and
             // whether it resolves to steer or interrupt-and-send.
@@ -1682,10 +1690,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
         onRequestIssued?: () => void,
     ): Promise<unknown> => {
         const approvalPolicy = requestParams.approvalPolicy;
-        if (normalizePermissionModeToIntent(getCurrentPermissionMode()) !== 'safe-yolo'
+        const permissionIntent = normalizePermissionModeToIntent(getCurrentPermissionMode());
+        if ((permissionIntent !== 'safe-yolo' && permissionIntent !== 'yolo')
             || !approvalPolicy || typeof approvalPolicy !== 'object' || Array.isArray(approvalPolicy)
             || !Object.prototype.hasOwnProperty.call(approvalPolicy, 'granular')
-            || requestParams.approvalsReviewer !== 'auto_review') {
+            || (permissionIntent === 'safe-yolo' && requestParams.approvalsReviewer !== 'auto_review')) {
             onRequestIssued?.();
             return client.request(method, requestParams, options);
         }
@@ -1693,7 +1702,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
         return client.request(method, requestParams, options).catch(async (error: unknown) => {
             if (!isCodexAppServerManagedGranularApprovalRejection(error, method)) throw error;
             managedScalarFallback = true;
-            logger.warn('[codex-app-server] Managed policy rejected Auto granular approvals; using on-request with user review for this session');
+            logger.warn(permissionIntent === 'yolo'
+                ? '[codex-app-server] Managed policy rejected YOLO rule approvals; using never for this session, so prompt rules are rejected without asking'
+                : '[codex-app-server] Managed policy rejected Auto granular approvals; using on-request with user review for this session');
             onRequestIssued?.();
             return await client.request(method, {
                 ...requestParams,
@@ -1834,7 +1845,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
         shouldPublish?: () => boolean,
     ): Promise<void> => {
         const environmentAuth = readCodexEnvironmentAuthState(runtimeEnv);
-        await publishCodexAppServerSessionControlsMetadata({
+        const requestedModelId = currentModelId;
+        const snapshot = await publishCodexAppServerSessionControlsMetadata({
             client,
             session: params.session,
             provider: 'codex',
@@ -1844,7 +1856,18 @@ export function createCodexAppServerRuntime(params: Readonly<{
             currentReasoningEffort,
             currentServiceTier,
             shouldPublish,
-        }).catch(() => undefined);
+        }).catch(() => null);
+        // A resumed thread keeps the model recorded in its Codex thread row, which Codex may have
+        // retired (turns then fail with model_not_found). The published controls already resolve an
+        // unoffered model to the offered default; adopt that same resolution for turn/start so the
+        // picker and the runtime cannot disagree. Skip when the model changed meanwhile.
+        if (!snapshot?.modelFallback || currentModelId !== requestedModelId || shouldPublish?.() === false) return;
+        currentModelId = snapshot.modelFallback.modelId;
+        notifyUnavailableSessionModel({
+            provider: 'codex-app-server',
+            fallback: snapshot.modelFallback,
+            sendSessionEvent: (event) => params.session.sendSessionEvent?.(event),
+        });
     };
 
     const publishRuntimeContextWindow = async (contextWindowTokens: number | null): Promise<void> => {
@@ -2938,8 +2961,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
             if (update.type === 'approval-request') {
                 associatePendingProviderRequest(options?.providerRequestKey, update.callId);
                 return async () => {
+                    // Codex asked even though YOLO disables sandbox approvals, so this is its own
+                    // escalation (a "prompt" rule); the handler must not auto-approve it.
                     const result = params.permissionHandler
-                        ? await params.permissionHandler.handleToolCall(update.callId, update.toolName, update.input)
+                        ? await params.permissionHandler.handleToolCall(update.callId, update.toolName, update.input, { providerEscalation: true })
                         : { decision: 'denied' as const };
                     return mapApprovalDecision(update.requestKind, result);
                 };
@@ -3780,13 +3805,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
         });
     };
 
-    let clientLifecycle: AbortController | undefined;
     const ensureClient = async (options: Readonly<{
         reattachRetainedThread?: boolean;
     }> = {}): Promise<DisposableCodexAppServerClient> => {
         if (!clientPromise) {
-            const lifecycle = new AbortController();
-            clientLifecycle = lifecycle;
             const retainedThreadId = options.reattachRetainedThread === false ? null : threadId;
             historyBoundary.beginHydration();
             clientPromise = (params.createClient
@@ -4142,24 +4164,21 @@ export function createCodexAppServerRuntime(params: Readonly<{
                         }
                     }
                     if (retainedThreadId) {
-                        try {
-                            const resumedThread = await resumeThread(client, retainedThreadId, {
-                                signal: lifecycle.signal,
-                                preserveRequestedThreadId: true,
-                            });
-                            lifecycle.signal.throwIfAborted();
-                            await applyStartOrLoadResponse(client, resumedThread.nextThreadId, resumedThread.response);
-                        } catch (error) {
-                            await client.dispose().catch(cleanupError => {
-                                logger.debug('[codex-app-server] Retained reattach cleanup failed', cleanupError);
-                            });
-                            throw error;
-                        }
+                        return resumeThread(client, retainedThreadId, {
+                            preserveRequestedThreadId: true,
+                        }).then(async (resumedThread) => {
+                            await applyStartOrLoadResponse(
+                                client,
+                                resumedThread.nextThreadId,
+                                resumedThread.response,
+                            );
+                            return client;
+                        });
                     }
                     return client;
                 })
                 .catch((error) => {
-                    if (clientLifecycle === lifecycle) clientPromise = null;
+                    clientPromise = null;
                     throw error;
                 });
         }
@@ -4176,9 +4195,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         if (options?.emitUndeliverablePrompts !== false) {
             emitAllPendingProviderPromptsAsUndeliverable();
         }
-        const lifecycle = clientLifecycle;
-        lifecycle?.abort();
-        clientLifecycle = undefined;
         const activeClientPromise = clientPromise;
         clientPromise = null;
         if (!activeClientPromise) {
@@ -4192,11 +4208,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
             return;
         }
         try {
-            const client = await activeClientPromise.catch(error => {
-                if (lifecycle?.signal.aborted && error instanceof Error && error.name === 'AbortError') return null;
-                throw error;
-            });
-            await client?.dispose(options?.pendingTurnError
+            const client = await activeClientPromise;
+            await client.dispose(options?.pendingTurnError
                 ? { pendingRequestError: options.pendingTurnError }
                 : undefined);
         } finally {
@@ -4216,14 +4229,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
             strictNativeResumeIdentity?: boolean;
             allowOversizedResponseRecovery?: boolean;
             includeTurns?: boolean;
-            signal?: AbortSignal;
         }>,
     ): Promise<Readonly<{ nextThreadId: string; response: unknown }>> => {
         historyBoundary.beginHydration();
-        const signalOptions = options.signal ? { signal: options.signal } : {};
-        const resumeRequestOptions = { timeoutMs: null, ...signalOptions } as const;
+        const resumeRequestOptions = { timeoutMs: null } as const;
         const recoveryReadRequestOptions = options.allowOversizedResponseRecovery
-            ? { timeoutMs: readCodexAppServerResumeRecoveryTimeoutMs(runtimeEnv), ...signalOptions }
+            ? { timeoutMs: readCodexAppServerResumeRecoveryTimeoutMs(runtimeEnv) }
             : undefined;
         const readResumedThreadHistory = async (): Promise<unknown> => {
             const startedAt = Date.now();
@@ -4270,11 +4281,13 @@ export function createCodexAppServerRuntime(params: Readonly<{
             persistExtendedHistory: true,
             excludeTurns: options.includeTurns === true ? false : true,
         };
-        await reconcileCodexResumeRolloutPath({
-            env: runtimeEnv, vendorResumeId: requestedThreadId, cwd: params.directory,
-            sqliteHome: await client.readRuntimeSqliteHome?.(signalOptions) ?? null,
-        });
-        options.signal?.throwIfAborted();
+        // Codex resolves thread/resume through its state row; history copied from another machine
+        // keeps that machine's rollout path there, so point it at this home's identical rollout first.
+        if (!await reconcileNativeCodexResumeRolloutPath({ env: runtimeEnv, vendorResumeId: requestedThreadId, cwd: params.directory })) {
+            logger.warn('[codex-app-server] Codex thread row names a missing rollout and no local rollout replaces it', {
+                threadId: requestedThreadId,
+            });
+        }
         let response: unknown;
         try {
             response = await requestWithManagedPermissionFallback(client, 'thread/resume', 'thread', requestParams, resumeRequestOptions);
@@ -4282,9 +4295,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 permissionSupport = 'supported';
             }
         } catch (error) {
-            if (isCodexAppServerThreadRolloutMissingError(error) && typeof error === 'object' && error !== null) {
-                throw markAgentNativeSessionMissing(error);
-            }
             const recoveredResponse = await recoverOversizedResumeResponse(error);
             if (recoveredResponse) {
                 if (Object.prototype.hasOwnProperty.call(requestParams, 'permissions')) {
@@ -4393,7 +4403,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 error,
             });
         });
-        void publishSessionControls(client, shouldPublishControlsProjection);
+        attachSessionControlsPublication = publishSessionControls(client, shouldPublishControlsProjection);
     };
 
     const startOrLoad = async (options: CodexAppServerStartOrLoadOptions = {}): Promise<void> => {
@@ -4509,6 +4519,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (params.pendingQueue?.drainAfterStartOrLoad === true) {
             await params.pendingQueue.drainPending({
+                maxPopPerWake: params.pendingQueue.maxPopPerWake,
                 shouldContinue: params.pendingQueue.shouldDrainPendingMessages,
                 logPrefix: '[CodexAppServer]',
                 reason: 'startOrLoad',
@@ -4923,6 +4934,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             currentModeId = null;
             currentCollaborationMode = null;
             currentModelId = null;
+            attachSessionControlsPublication = null;
             currentReasoningEffort = null;
             currentServiceTier = null;
             permissionSupport = 'unknown';
@@ -5111,6 +5123,11 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 }
                 assertConnectedServiceAuthGroupAvailable();
                 const client = await ensureClient();
+                if (attachSessionControlsPublication) {
+                    const publication = attachSessionControlsPublication;
+                    attachSessionControlsPublication = null;
+                    await publication;
+                }
                 const pendingProviderPrompt = trackPendingProviderPrompt(promptForAttempt, optionsForAttempt);
                 const clientUserMessageId = pendingProviderPrompt.localIds?.length === 1
                     ? pendingProviderPrompt.localIds[0]

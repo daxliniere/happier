@@ -135,6 +135,26 @@ describe('readClaudeTranscriptTurnSignal', () => {
     });
   });
 
+  it('retains the model-not-found reason on a failed native turn', () => {
+    const event = readClaudeTranscriptTurnSignal({
+      type: 'assistant',
+      uuid: 'api-error-model-not-found',
+      isApiErrorMessage: true,
+      error: 'model_not_found',
+      message: {
+        role: 'assistant',
+        content: [{ type: 'text', text: 'API Error: model not found' }],
+      },
+    } satisfies RawJSONLines);
+    expect(event).toEqual({
+      type: 'turn_terminal',
+      providerTurnId: null,
+      reason: 'failed',
+      detail: 'model_not_found',
+      source: 'claude_transcript_api_error',
+    });
+  });
+
   it('detects Claude Code transcript authentication_failed rows as failed terminal events', () => {
     expect(
       readClaudeTranscriptTurnSignal({
