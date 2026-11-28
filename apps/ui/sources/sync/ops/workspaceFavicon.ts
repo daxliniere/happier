@@ -15,6 +15,7 @@ export type WorkspaceFaviconResult =
 export type ResolveWorkspaceFaviconInput = Readonly<{
     machineId: string;
     workspacePath: string;
+    relativePath?: string;
     serverId?: string | null;
     enabled?: boolean;
     timeoutMs?: number | null;
@@ -32,7 +33,7 @@ export function resolveWorkspaceFavicon(input: ResolveWorkspaceFaviconInput): Pr
     const cached = faviconCache.get(cacheKey);
     if (cached) return cached;
 
-    const promise = resolveWorkspaceFaviconUncached(input).catch((error) => {
+    const promise = resolveWorkspaceFaviconUncached(input).then(null, (error: unknown) => {
         faviconCache.delete(cacheKey);
         throw error;
     });
@@ -43,6 +44,7 @@ export function resolveWorkspaceFavicon(input: ResolveWorkspaceFaviconInput): Pr
 async function resolveWorkspaceFaviconUncached(input: ResolveWorkspaceFaviconInput): Promise<WorkspaceFaviconResult> {
     const payload = WorkspaceFaviconResolveRequestV1Schema.parse({
         workspacePath: input.workspacePath,
+        ...(input.relativePath ? { relativePath: input.relativePath } : {}),
     } satisfies WorkspaceFaviconResolveRequestV1);
 
     const response = await machineRpcWithServerScope<unknown, WorkspaceFaviconResolveRequestV1>({
@@ -57,6 +59,8 @@ async function resolveWorkspaceFaviconUncached(input: ResolveWorkspaceFaviconInp
     if (!parsed.success || !parsed.data.success || !parsed.data.found) {
         return { status: 'missing' };
     }
+    // Older daemons ignore the optional path and may return their auto-detected icon.
+    if (input.relativePath && parsed.data.relativePath !== input.relativePath) return { status: 'missing' };
 
     return {
         status: 'found',
@@ -70,5 +74,6 @@ function buildWorkspaceFaviconCacheKey(input: ResolveWorkspaceFaviconInput): str
         input.serverId ?? '',
         input.machineId,
         input.workspacePath,
+        input.relativePath ?? '',
     ].join('\0');
 }

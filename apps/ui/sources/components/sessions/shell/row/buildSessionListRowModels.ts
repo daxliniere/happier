@@ -70,6 +70,7 @@ type StablePresentationSettingsRefs = Readonly<{
     hasMultipleMachines: SessionListRowPresentationSettings['hasMultipleMachines'];
     reachableSessionDisplayByKey: SessionListRowPresentationSettings['reachableSessionDisplayByKey'];
     folderViewEnabled: SessionListRowPresentationSettings['folderViewEnabled'];
+    workspaceFaviconsEnabled: SessionListRowPresentationSettings['workspaceFaviconsEnabled'];
     statusColors: SessionListRowPresentationSettings['statusColors'];
 }>;
 
@@ -138,6 +139,7 @@ function buildStablePresentationSettingsRefs(
         hasMultipleMachines: settings.hasMultipleMachines,
         reachableSessionDisplayByKey: settings.reachableSessionDisplayByKey,
         folderViewEnabled: settings.folderViewEnabled,
+        workspaceFaviconsEnabled: settings.workspaceFaviconsEnabled,
         statusColors: settings.statusColors,
     };
 }
@@ -169,6 +171,7 @@ function areStablePresentationSettingsRefsEqual(
         && previous.hasMultipleMachines === next.hasMultipleMachines
         && previous.reachableSessionDisplayByKey === next.reachableSessionDisplayByKey
         && previous.folderViewEnabled === next.folderViewEnabled
+        && previous.workspaceFaviconsEnabled === next.workspaceFaviconsEnabled
         && previous.statusColors === next.statusColors;
 }
 
@@ -236,8 +239,12 @@ function buildInputSignature(input: Readonly<{
     appendSignaturePart(parts, settings.hasMultipleMachines ? 1 : 0);
     appendSignaturePart(parts, reachableDisplay?.workspaceSubtitle);
     appendSignaturePart(parts, reachableDisplay?.machineLabel);
+    appendSignaturePart(parts, reachableDisplay?.machineId);
+    appendSignaturePart(parts, reachableDisplay?.workspaceRootPath);
+    appendSignaturePart(parts, reachableDisplay?.workspaceIconPath);
     appendSignaturePart(parts, reachableDisplay?.workspaceSubtitleEllipsizeMode);
     appendSignaturePart(parts, settings.folderViewEnabled ? 1 : 0);
+    appendSignaturePart(parts, settings.workspaceFaviconsEnabled ? 1 : 0);
     appendSignaturePart(parts, settings.statusColors.connected);
     appendSignaturePart(parts, settings.statusColors.connecting);
     appendSignaturePart(parts, settings.statusColors.actionRequired);

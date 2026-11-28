@@ -34,6 +34,7 @@ export type SessionListViewItem =
         workspaceKey?: string;
         appearanceColor?: SessionAppearanceColor | null;
         workspaceLabel?: string | null;
+        workspaceIconPath?: string | null;
         workspace?: SessionFolderWorkspaceRefV1;
         renderWorkspaceKey?: string;
         folderId?: string;

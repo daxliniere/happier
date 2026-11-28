@@ -170,6 +170,63 @@ function createSettings(
 }
 
 describe('buildSessionListRowModel', () => {
+    it('carries workspace icon resolution data only for the workspace-icon identity mode', () => {
+        const reachableSessionDisplayByKey = {
+            'server-a:icon-session': {
+                machineId: 'machine-1',
+                machineLabel: 'Machine',
+                workspaceRootPath: '/repo/icon-session',
+                workspaceIconPath: 'assets/project.svg',
+                workspaceSubtitle: 'icon-session',
+                workspaceSubtitleEllipsizeMode: 'head' as const,
+            },
+        };
+        const item = createSessionItem(createRenderable('icon-session'));
+        const model = buildSessionListRowModel({
+            item,
+            state: {},
+            isFirst: true,
+            isLast: true,
+            isSingle: true,
+            settings: createSettings({
+                identityDisplay: 'workspaceIcon',
+                reachableSessionDisplayByKey,
+            }),
+        });
+        const avatarModel = buildSessionListRowModel({
+            item,
+            state: {},
+            isFirst: true,
+            isLast: true,
+            isSingle: true,
+            settings: createSettings({
+                identityDisplay: 'avatar',
+                reachableSessionDisplayByKey,
+            }),
+        });
+        const disabledModel = buildSessionListRowModel({
+            item,
+            state: {},
+            isFirst: true,
+            isLast: true,
+            isSingle: true,
+            settings: createSettings({
+                identityDisplay: 'workspaceIcon',
+                workspaceFaviconsEnabled: false,
+                reachableSessionDisplayByKey,
+            }),
+        });
+
+        expect(model.workspaceIcon).toEqual({
+            serverId: 'server-a',
+            machineId: 'machine-1',
+            workspacePath: '/repo/icon-session',
+            relativePath: 'assets/project.svg',
+        });
+        expect(avatarModel.workspaceIcon).toBeNull();
+        expect(disabledModel.workspaceIcon).toBeNull();
+    });
+
     it('uses the maintained unread watermark in a row without a store renderable', () => {
         let historicalVisits = 0;
         const message: Message = {

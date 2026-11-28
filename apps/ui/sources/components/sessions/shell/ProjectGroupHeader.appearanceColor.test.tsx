@@ -10,6 +10,8 @@ import { installSessionShellCommonModuleMocks } from './sessionShellTestHelpers'
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
+const modalPromptMock = vi.hoisted(() => vi.fn(async () => null));
+
 installSessionShellCommonModuleMocks({
     reactNative: async () => {
         const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
@@ -21,7 +23,7 @@ installSessionShellCommonModuleMocks({
     },
     modal: async () => {
         const { createModalModuleMock } = await import('@/dev/testkit/mocks/modal');
-        return createModalModuleMock().module;
+        return createModalModuleMock({ spies: { prompt: modalPromptMock } }).module;
     },
 });
 vi.mock('@/components/ui/forms/dropdown/DropdownMenu', () => ({
@@ -32,10 +34,12 @@ vi.mock('react-native-gesture-handler', () => ({
 }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
 vi.mock('./useWorkspaceFavicon', () => ({ useWorkspaceFavicon: () => null }));
+const resolveWorkspaceFaviconMock = vi.hoisted(() => vi.fn());
+vi.mock('@/sync/ops/workspaceFavicon', () => ({ resolveWorkspaceFavicon: resolveWorkspaceFaviconMock }));
 
 type ProjectHeaderItem = Extract<SessionListViewItem, { type: 'header' }>;
 
-function createProjectHeader(appearanceColor: SessionAppearanceColor | null): ProjectHeaderItem {
+function createProjectHeader(appearanceColor: SessionAppearanceColor | null, overrides: Partial<ProjectHeaderItem> = {}): ProjectHeaderItem {
     return {
         type: 'header',
         title: '~/code/happier',
@@ -44,10 +48,11 @@ function createProjectHeader(appearanceColor: SessionAppearanceColor | null): Pr
         workspaceKey: 'ws1',
         serverId: 'server_a',
         appearanceColor,
+        ...overrides,
     } as ProjectHeaderItem;
 }
 
-async function renderHeader(item: ProjectHeaderItem, onSetWorkspaceColor = vi.fn()) {
+async function renderHeader(item: ProjectHeaderItem, onSetWorkspaceColor = vi.fn(), onSetWorkspaceIcon = vi.fn()) {
     const { ProjectGroupHeader } = await import('./ProjectGroupHeader');
     const screen = await renderScreen(
         <ProjectGroupHeader
@@ -57,12 +62,13 @@ async function renderHeader(item: ProjectHeaderItem, onSetWorkspaceColor = vi.fn
             onResetWorkspaceName={vi.fn()}
             onCreateSession={vi.fn()}
             onSetWorkspaceColor={onSetWorkspaceColor}
+            onSetWorkspaceIcon={onSetWorkspaceIcon}
             collapsed={false}
             onToggleCollapse={vi.fn()}
             headerTestId="project-header"
         />,
     );
-    return { screen, onSetWorkspaceColor };
+    return { screen, onSetWorkspaceColor, onSetWorkspaceIcon };
 }
 
 function findWorkspaceMenu(screen: Awaited<ReturnType<typeof renderHeader>>['screen']) {
@@ -107,4 +113,39 @@ describe('ProjectGroupHeader colour', () => {
         ]);
         await screen.unmount();
     });
+
+    it('sets and removes the project icon from the header menu', async () => {
+        resolveWorkspaceFaviconMock.mockReset();
+        resolveWorkspaceFaviconMock.mockResolvedValue({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
+        modalPromptMock.mockResolvedValueOnce('assets/icon.svg');
+        const scoped = {
+            workspaceScopeHint: { serverId: 'server_a', machineId: 'machine_a', rootPath: '/repo' },
+        } satisfies Partial<ProjectHeaderItem>;
+        const { screen, onSetWorkspaceIcon } = await renderHeader(createProjectHeader(null, scoped));
+        const menu = findWorkspaceMenu(screen);
+        expect((menu.props.items as any[]).some((item) => item.id === 'set-icon')).toBe(true);
+
+        await act(async () => {
+            await menu.props.onSelect('set-icon');
+        });
+
+        expect(resolveWorkspaceFaviconMock).toHaveBeenCalledWith(expect.objectContaining({
+            serverId: 'server_a',
+            machineId: 'machine_a',
+            workspacePath: '/repo',
+            relativePath: 'assets/icon.svg',
+        }));
+        expect(onSetWorkspaceIcon).toHaveBeenCalledWith('ws1', 'assets/icon.svg', { serverId: 'server_a' });
+        await screen.unmount();
+
+        const removal = await renderHeader(createProjectHeader(null, { ...scoped, workspaceIconPath: 'assets/icon.svg' }));
+        const removalMenu = findWorkspaceMenu(removal.screen);
+        expect((removalMenu.props.items as any[]).some((item) => item.id === 'reset-icon')).toBe(true);
+        await act(async () => {
+            await removalMenu.props.onSelect('reset-icon');
+        });
+        expect(removal.onSetWorkspaceIcon).toHaveBeenCalledWith('ws1', null, { serverId: 'server_a' });
+        await removal.screen.unmount();
+    });
+
 });

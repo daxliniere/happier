@@ -10,10 +10,10 @@ import type { SessionListRenderableSession } from '@/sync/domains/session/listin
 import type { Session } from '@/sync/domains/state/storageTypes';
 import { getSessionAvatarId } from '@/utils/sessions/sessionUtils';
 
-export type SessionListIdentityDisplay = 'avatar' | 'agentLogo' | 'none';
+export type SessionListIdentityDisplay = 'avatar' | 'agentLogo' | 'workspaceIcon' | 'none';
 
 export function normalizeSessionListIdentityDisplay(value: unknown): SessionListIdentityDisplay {
-    return value === 'agentLogo' || value === 'none' ? value : 'avatar';
+    return value === 'agentLogo' || value === 'workspaceIcon' || value === 'none' ? value : 'avatar';
 }
 
 /** The single reader/normalizer for the person's Session-list identity preference. */

@@ -13,6 +13,7 @@ export type WorkspaceFaviconMimeTypeV1 = z.infer<typeof WorkspaceFaviconMimeType
 
 export const WorkspaceFaviconResolveRequestV1Schema = lazySchema(() => z.object({
   workspacePath: z.string().min(1),
+  relativePath: z.string().min(1).optional(),
 }));
 export type WorkspaceFaviconResolveRequestV1 = z.infer<typeof WorkspaceFaviconResolveRequestV1Schema>;
 
