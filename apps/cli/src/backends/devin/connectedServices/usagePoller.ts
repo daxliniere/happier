@@ -3,6 +3,7 @@ import { buildNativeProviderAccountUsageSourceProfileId } from '@/daemon/connect
 import { buildConnectedServiceCredentialRecord, type ConnectedServiceCredentialRecordV1 } from '@happier-dev/protocol';
 
 import { recordProviderAccountUsageSnapshotForSession } from '@/daemon/connectedServices/accountUsage/record';
+import { logger } from '@/ui/logger';
 import type { ProviderAccountUsagePersistenceScheduler } from '@/daemon/connectedServices/accountUsage/persistence';
 import type { ProviderAccountUsageStore } from '@/daemon/connectedServices/accountUsage/store';
 import { buildProviderAccountUsageSnapshotFromConnectedServiceQuotaObservation } from '@/daemon/connectedServices/accountUsage/fromConnectedServiceQuotaObservation';
@@ -10,7 +11,17 @@ import { createDevinQuotaFetcher, readDevinLocalCredentials } from './quotaFetch
 
 const POLL_INTERVAL_MS = 5 * 60_000;
 
-export type DevinUsagePollSession = Readonly<{ sessionId: string; directory: string }>;
+export type DevinUsagePollSession = Readonly<{ sessionId: string }>;
+
+export function selectDevinUsagePollSessions<T extends Readonly<{ happySessionId?: unknown }>>(params: Readonly<{
+  children: readonly T[];
+  isDevinSession: (child: T) => boolean;
+}>): readonly DevinUsagePollSession[] {
+  return params.children.flatMap((child) => {
+    const sessionId = typeof child.happySessionId === 'string' ? child.happySessionId.trim() : '';
+    return sessionId && params.isDevinSession(child) ? [{ sessionId }] : [];
+  });
+}
 
 export async function fetchCurrentDevinUsageSnapshot(input: Readonly<{
   env: NodeJS.ProcessEnv;
@@ -64,21 +75,38 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
     now: input.now,
     signal: input.signal,
   }));
-  const lastAttemptAt = new Map<string, number>();
-  const inFlight = new Map<string, Promise<void>>();
+  let lastFetchAt: number | null = null;
+  let lastSnapshot: ProviderAccountUsageSnapshotV1 | null = null;
+  let inFlight: Promise<void> | null = null;
+  const recordedSnapshotKeyBySessionId = new Map<string, string>();
 
   return async () => {
-    const currentTime = now();
-    await Promise.all(params.getSessions().map(async (session) => {
-      const sessionId = session.sessionId.trim();
-      if (!sessionId || currentTime - (lastAttemptAt.get(sessionId) ?? 0) < POLL_INTERVAL_MS) return;
-      const active = inFlight.get(sessionId);
-      if (active) return await active;
-      lastAttemptAt.set(sessionId, currentTime);
-      const work = (async () => {
-        const snapshot = await fetchSnapshot({ now: currentTime, signal: AbortSignal.timeout(15_000) });
-        if (!snapshot) return;
-        await recordProviderAccountUsageSnapshotForSession({
+    const active = inFlight;
+    if (active) return await active;
+    const work = (async () => {
+      const currentTime = now();
+      const sessionIds = [...new Set(params.getSessions().map((session) => session.sessionId.trim()).filter(Boolean))];
+      if (sessionIds.length === 0) return;
+
+      let snapshot = lastSnapshot;
+      if (lastFetchAt === null || currentTime - lastFetchAt >= POLL_INTERVAL_MS) {
+        lastFetchAt = currentTime;
+        const fetched = await fetchSnapshot({ now: currentTime, signal: AbortSignal.timeout(15_000) });
+        if (fetched) {
+          snapshot = fetched;
+          lastSnapshot = fetched;
+        }
+      }
+      if (!snapshot) return;
+
+      const activeSessionIds = new Set(sessionIds);
+      for (const sessionId of recordedSnapshotKeyBySessionId.keys()) {
+        if (!activeSessionIds.has(sessionId)) recordedSnapshotKeyBySessionId.delete(sessionId);
+      }
+      const snapshotKey = `${snapshot.recordId}\u0000${snapshot.fetchedAtMs}`;
+      await Promise.all(sessionIds.map(async (sessionId) => {
+        if (recordedSnapshotKeyBySessionId.get(sessionId) === snapshotKey) return;
+        const result = await recordProviderAccountUsageSnapshotForSession({
           getChildren: params.getChildren,
           store: params.store,
           persistence: params.persistence,
@@ -87,13 +115,17 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
           sessionId,
           snapshot,
         });
-      })().catch(() => {
-        // Quota telemetry must never interfere with daemon or provider-session work.
-      }).finally(() => {
-        inFlight.delete(sessionId);
-      });
-      inFlight.set(sessionId, work);
-      await work;
-    }));
+        if (result.status !== 'session_not_found' && result.status !== 'credential_fingerprint_mismatch') {
+          recordedSnapshotKeyBySessionId.set(sessionId, snapshotKey);
+        }
+      }));
+    })().catch((error) => {
+      // Quota telemetry must never interfere with daemon or provider-session work.
+      logger.debug('[Devin] Provider usage polling failed (non-fatal)', error);
+    }).finally(() => {
+      inFlight = null;
+    });
+    inFlight = work;
+    await work;
   };
 }

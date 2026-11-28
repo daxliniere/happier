@@ -80,7 +80,10 @@ describe('createDevinQuotaFetcher', () => {
       ].join('\n'));
       const fetchMock = vi.fn(async () => new Response(JSON.stringify(userStatusResponse()), { status: 200 }));
       vi.stubGlobal('fetch', fetchMock);
-      const fetcher = createDevinQuotaFetcher({ env: { XDG_DATA_HOME: root } as NodeJS.ProcessEnv, staleAfterMs: 60_000 });
+      const fetcher = createDevinQuotaFetcher({
+        env: { HAPPIER_DEVIN_CREDENTIALS_PATH: join(root, 'devin', 'credentials.toml') } as NodeJS.ProcessEnv,
+        staleAfterMs: 60_000,
+      });
       const storedSnapshot = {
         providerId: 'devin',
         recordKey: { subjectKind: 'account', accountSubjectId: 'user-123' },

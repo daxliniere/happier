@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createProviderAccountUsageStore } from '@/daemon/connectedServices/accountUsage/store';
 
-import { createDevinUsageLimitsPoller } from './usagePoller';
+import { createDevinUsageLimitsPoller, selectDevinUsagePollSessions } from './usagePoller';
 
 function snapshot(): ProviderAccountUsageSnapshotV1 {
   const recordKey = {
@@ -33,8 +33,17 @@ function snapshot(): ProviderAccountUsageSnapshotV1 {
   });
 }
 
+describe('selectDevinUsagePollSessions', () => {
+  it('includes a reported terminal-started Devin session without spawn options', () => {
+    expect(selectDevinUsagePollSessions({
+      children: [{ happySessionId: 'session-1' }],
+      isDevinSession: () => true,
+    })).toEqual([{ sessionId: 'session-1' }]);
+  });
+});
+
 describe('createDevinUsageLimitsPoller', () => {
-  it('records and publishes usage for an active Devin session once per poll interval', async () => {
+  it('records and publishes one account snapshot for active Devin sessions once per poll interval', async () => {
     const usage = snapshot();
     const publishRecordId = vi.fn(async () => {});
     const store = createProviderAccountUsageStore();
@@ -42,8 +51,8 @@ describe('createDevinUsageLimitsPoller', () => {
     const fetchSnapshot = vi.fn(async () => usage);
     let now = 10_000_000;
     const poll = createDevinUsageLimitsPoller({
-      getSessions: () => [{ sessionId: 'session-1', directory: '/workspace' }],
-      getChildren: () => [{ happySessionId: 'session-1' }],
+      getSessions: () => [{ sessionId: 'session-1' }, { sessionId: 'session-2' }],
+      getChildren: () => [{ happySessionId: 'session-1' }, { happySessionId: 'session-2' }],
       store,
       persistence: { recordInBandSnapshot },
       publishRecordId,
@@ -53,10 +62,13 @@ describe('createDevinUsageLimitsPoller', () => {
 
     await poll();
     expect(store.resolveRecordId(usage.recordId)).toMatchObject({ recordId: usage.recordId, providerId: 'devin' });
+    expect(fetchSnapshot).toHaveBeenCalledTimes(1);
     expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-1', recordId: usage.recordId });
+    expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-2', recordId: usage.recordId });
 
     await poll();
     expect(fetchSnapshot).toHaveBeenCalledTimes(1);
+    expect(publishRecordId).toHaveBeenCalledTimes(2);
     now += 5 * 60_000;
     await poll();
     expect(fetchSnapshot).toHaveBeenCalledTimes(2);

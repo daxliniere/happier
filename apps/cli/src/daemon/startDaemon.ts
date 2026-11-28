@@ -346,7 +346,7 @@ import { activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydrati
 import { createProviderAccountUsagePersistenceScheduler } from './connectedServices/accountUsage/persistence';
 import { createProviderAccountUsageStore } from './connectedServices/accountUsage/store';
 import { createOpenCodeUsageLimitsPoller } from '@/backends/opencode/connectedServices/usageLimitsPoller';
-import { createDevinUsageLimitsPoller } from '@/backends/devin/connectedServices/usagePoller';
+import { createDevinUsageLimitsPoller, selectDevinUsagePollSessions } from '@/backends/devin/connectedServices/usagePoller';
 import { createDaemonConnectedServiceAuthGroupSwitchCoordinator } from './connectedServices/runtimeAuth/createDaemonConnectedServiceAuthGroupSwitchCoordinator';
 import { resolveConnectedServiceAuthGroupRequiredModelIds } from './connectedServices/runtimeAuth/resolveConnectedServiceAuthGroupRequiredModelIds';
 import { createExecutionRunRuntimeAuthFailureReportIntake } from './connectedServices/runtimeAuth/executionRunReportIntake';
@@ -2459,12 +2459,9 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           }),
         });
         refreshDevinUsageForCurrentSessions = createDevinUsageLimitsPoller({
-          getSessions: () => getCurrentChildren().flatMap((tracked) => {
-            const sessionId = tracked.happySessionId?.trim();
-            const directory = tracked.spawnOptions?.directory?.trim();
-            return sessionId && directory && resolveTrackedSessionCatalogAgentId(tracked) === 'devin'
-              ? [{ sessionId, directory }]
-              : [];
+          getSessions: () => selectDevinUsagePollSessions({
+            children: getCurrentChildren(),
+            isDevinSession: (tracked) => resolveTrackedSessionCatalogAgentId(tracked) === 'devin',
           }),
           getChildren: getCurrentChildren,
           store: providerAccountUsageStore,
@@ -2475,6 +2472,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             recordId,
           }),
         });
+        const refreshProviderUsageForCurrentSessions = (): void => {
+          void Promise.all([
+            refreshOpenCodeUsageForCurrentSessions(),
+            refreshDevinUsageForCurrentSessions(),
+          ]).catch((error) => {
+            logger.debug('[DAEMON RUN] Provider account usage refresh failed (non-fatal)', error);
+          });
+        };
         // Single switch-outcome surfacing choke point: every applied connected-service account
         // switch (pre-turn/preemptive, automatic group-apply, recovery, manual, quota-driven) routes
         // here so the transcript switch event and the user notification can never drift apart again.
@@ -2660,8 +2665,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           for (const tracked of getCurrentChildren()) {
             registerConnectedServiceTrackedSessionTargets(tracked);
           }
-          void refreshOpenCodeUsageForCurrentSessions();
-          void refreshDevinUsageForCurrentSessions();
+          refreshProviderUsageForCurrentSessions();
         };
         const connectedServiceContinuationProviderActivityTimeoutMs = resolvePositiveIntEnv(
           process.env.HAPPIER_CONNECTED_SERVICES_CONTINUATION_PROVIDER_ACTIVITY_TIMEOUT_MS,
@@ -2957,6 +2961,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               }
             }
             if (!target || target.pid !== tracked.pid || target.sessionId !== sessionId) return;
+            refreshProviderUsageForCurrentSessions();
             await enqueueConnectedServiceRuntimeTargetRegistrationReconciliation({
               key: { kind: 'session', pid: tracked.pid },
               target,
@@ -2968,6 +2973,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               // runtimes. Index them through the same registry owner used by daemon spawns and
               // reattachment before serving broker-backed provider requests.
               registerConnectedServiceTrackedSessionTargets(tracked);
+              refreshProviderUsageForCurrentSessions();
             }
             await publishTrackedTerminalControlServiceability(tracked);
           },
@@ -8151,7 +8157,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   enabled: true,
                   tickMs: quotasTickMs,
                   tickJitterMs: loopJitterMs,
-                  coordinator,
+                  coordinator: {
+                    tickOnce: async () => {
+                      try {
+                        await coordinator.tickOnce();
+                      } finally {
+                        refreshProviderUsageForCurrentSessions();
+                      }
+                    },
+                    scheduleCurrentSourceRefresh: (sources) => coordinator.scheduleCurrentSourceRefresh(sources),
+                  },
                   onTickError: (error) => {
                     logger.debug('[DAEMON RUN] Connected services quotas tick failed (non-fatal)', error);
                   },
