@@ -94,6 +94,7 @@ export interface EnhancedMode {
 interface LoopOptions {
     path: string
     model?: string
+    initialLocalModelFallback?: string
     permissionMode?: PermissionMode
     permissionModeUpdatedAt?: number
     startingMode?: 'local' | 'remote'
@@ -250,6 +251,7 @@ export async function loop(opts: LoopOptions): Promise<number> {
                 logger.infoFile('[CLAUDE_STARTUP] stage=provider_launcher_entered', { runtime: 'local' });
                 const result = await claudeLocalLauncher(session, {
                     entry: localEntry,
+                    modelFallback: localEntry === 'initial' ? opts.initialLocalModelFallback : undefined,
                     remoteSwitchingEnabled: true,
                     signal: opts.signal,
                 });

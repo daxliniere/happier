@@ -193,6 +193,19 @@ describe('claudeRemote', () => {
     expect(call?.options?.resume).toBe('sess_should_resume');
   });
 
+  it('propagates model-not-found results as errors instead of completing the turn', async () => {
+    mockQuery.mockReturnValue(messageStream({
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      errors: [{ type: 'not_found_error', message: 'model: claude-sonnet-4-20250514' }],
+    }));
+    const { claudeRemote } = await import('./claudeRemote');
+    const onReady = vi.fn();
+    await expect(claudeRemote(createBaseOptions({ onReady }))).rejects.toThrow(/requested model is not available/u);
+    expect(onReady).not.toHaveBeenCalled();
+  });
+
   it('bootstraps the managed JavaScript runtime before starting the SDK query', async () => {
     mockQuery.mockReturnValue(messageStream(resultMessage()));
 

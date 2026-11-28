@@ -106,6 +106,7 @@ import {
 import {
     createClaudeModelEffortLevelsTracker,
 } from '@/backends/claude/models/claudeModelEffortLevelsTracker';
+import { createClaudeSessionModelResolver } from './models/createClaudeSessionModelResolver';
 import { prepareClaudeUnifiedTerminalInitialMode } from './startup/prepareUnifiedTerminalInitialMode';
 import { buildClaudeAgentState } from '@/backends/claude/localControl/buildClaudeAgentState';
 import { serializeAxiosErrorForLog } from '@/api/client/serializeAxiosErrorForLog';
@@ -865,6 +866,14 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             resolveTimeoutMs: () => resolveClaudeHelpProbeTimeoutMs(),
             accountSettings: options.accountSettings ?? null,
         });
+        const resolveSessionModel = createClaudeSessionModelResolver({
+            cwd: workingDirectory,
+            resolveTimeoutMs: resolveClaudeHelpProbeTimeoutMs,
+            accountSettings,
+            claudeArgs: options.claudeArgs,
+        });
+        const resolveLaunchModel = (modelId: string | undefined) =>
+            resolveSessionModel(modelId, (event) => session.sendSessionEvent(event));
         let currentUltracode: boolean | undefined = undefined;
         let currentUltracodeUpdatedAt = 0;
         let currentFallbackModel: string | undefined = undefined; // Track current fallback model
@@ -1042,8 +1051,10 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         // Resolve the selected model's effort tiers before the mode is built. Leaving this to a
         // fire-and-forget refresh dropped `--effort` and ultracode for the first turn after any
         // model change. Bounded, because SessionClient awaits this callback as part of the pending
-        // queue handoff: a cold catalog must not hold the queue behind a network fetch.
-        await modelEffortTracker.refreshWithin(currentModel);
+        // queue handoff. Fallback uses the catalog probe's deadline, and effort has its own
+        // existing best-effort wait.
+        const launchModel = await resolveLaunchModel(messageModel);
+        await modelEffortTracker.refreshWithin(launchModel);
 
         // Push with resolved permission mode, model, system prompts, and tools
         const enhancedMode: EnhancedMode = resolveClaudeInstalledRuntimeSessionMode({
@@ -1051,7 +1062,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
             agentModeId: currentAgentModeId,
             replaySeedAllowed: structuredRouting ? true : parseSpecialCommand(message.content.text).type === null,
             localId: message.localId ?? null,
-            model: messageModel,
+            model: launchModel,
             fallbackModel: messageFallbackModel,
             customSystemPrompt: messageCustomSystemPrompt,
             appendSystemPrompt: messageAppendSystemPrompt,
@@ -1252,10 +1263,12 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
     })();
     logger.infoFile('[CLAUDE_STARTUP] stage=mcp_resolution_completed');
     const resolvedMcpPort = parsePortFromUrl(resolvedMcp.happierMcpServer.url);
+    const requestedInitialModel = currentModel;
+    const initialLaunchModel = await resolveLaunchModel(requestedInitialModel);
     const initialClaudeUnifiedTerminalMode = pinClaudeRemoteModeToActiveRuntime(resolveClaudeInstalledRuntimeSessionMode({
         permissionMode: options.permissionMode ?? 'default',
         agentModeId: currentAgentModeId,
-        model: currentModel,
+        model: initialLaunchModel,
         fallbackModel: currentFallbackModel,
         customSystemPrompt: currentCustomSystemPrompt,
         appendSystemPrompt: currentAppendSystemPrompt,
@@ -1278,7 +1291,8 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
         logger.infoFile('[CLAUDE_STARTUP] stage=provider_loop_started');
         activeLoopPromise = loop({
             path: workingDirectory,
-            model: options.model,
+            model: initialLaunchModel,
+            initialLocalModelFallback: initialLaunchModel !== requestedInitialModel ? initialLaunchModel : undefined,
             permissionMode: options.permissionMode,
             permissionModeUpdatedAt: options.permissionModeUpdatedAt,
             startingMode: options.startingMode,
@@ -1325,7 +1339,7 @@ export async function runClaude(credentials: Credentials, options: StartOptions 
                 const initialState = await prepareClaudeUnifiedTerminalInitialMode({
                     initialMode: initialClaudeUnifiedTerminalMode,
                     modelEffortTracker,
-                    modelId: currentModel,
+                    modelId: await resolveLaunchModel(currentModel),
                     getMetadataSnapshot: () => session.getMetadataSnapshot(),
                     readReasoningEffortState: () => ({ value: currentReasoningEffort, updatedAt: currentReasoningEffortUpdatedAt }),
                     installedRuntimeCapabilities,
@@ -1546,6 +1560,14 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
         resolveTimeoutMs: () => resolveClaudeHelpProbeTimeoutMs(),
         accountSettings: options.accountSettings ?? null,
     });
+    const resolveSessionModel = createClaudeSessionModelResolver({
+        cwd: workingDirectory,
+        resolveTimeoutMs: () => resolveClaudeHelpProbeTimeoutMs(),
+        accountSettings,
+        claudeArgs: options.claudeArgs,
+    });
+    const resolveLaunchModel = (modelId: string | undefined, session: Pick<ApiSessionClient, 'sendSessionEvent'>) =>
+        resolveSessionModel(modelId, (event) => session.sendSessionEvent(event));
     let currentUltracode: boolean | undefined = undefined;
     let currentUltracodeUpdatedAt = 0;
     let currentFallbackModel: string | undefined = undefined;
@@ -1976,13 +1998,14 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                         meta: message.meta,
                     });
                     // See the sibling path: bounded resolve before the mode is built, not after.
-                    await modelEffortTracker.refreshWithin(currentModel);
+                    const launchModel = await resolveLaunchModel(messageModel, session);
+                    await modelEffortTracker.refreshWithin(launchModel);
                     const enhancedMode: EnhancedMode = resolveClaudeInstalledRuntimeSessionMode({
                         permissionMode: messagePermissionMode || 'default',
                         agentModeId: currentAgentModeId,
                         replaySeedAllowed: structuredRouting ? true : parseSpecialCommand(message.content.text).type === null,
                         localId: message.localId ?? null,
-                        model: messageModel,
+                        model: launchModel,
                         fallbackModel: messageFallbackModel,
                         customSystemPrompt: messageCustomSystemPrompt,
                         appendSystemPrompt: messageAppendSystemPrompt,
@@ -2122,10 +2145,12 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                     });
                     seedInitialAppendSystemPrompt(defaultSystemPromptText);
 
+                    const requestedInitialModel = currentModel;
+                    const initialLaunchModel = await resolveLaunchModel(requestedInitialModel, artifacts.deferredSession);
                     const initialClaudeUnifiedTerminalMode = pinClaudeRemoteModeToActiveRuntime(resolveClaudeInstalledRuntimeSessionMode({
                         permissionMode: options.permissionMode ?? 'default',
                         agentModeId: currentAgentModeId,
-                        model: currentModel,
+                        model: initialLaunchModel,
                         fallbackModel: currentFallbackModel,
                         customSystemPrompt: currentCustomSystemPrompt,
                         appendSystemPrompt: currentAppendSystemPrompt,
@@ -2139,7 +2164,8 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                     loopPromise = loop({
                         observeClaudePermissionTranscript: (value) => localPermissionBridge?.observeTranscript(value),
                         path: workingDirectory,
-                        model: options.model,
+                        model: initialLaunchModel,
+                        initialLocalModelFallback: initialLaunchModel !== requestedInitialModel ? initialLaunchModel : undefined,
                         permissionMode: options.permissionMode,
                         permissionModeUpdatedAt: options.permissionModeUpdatedAt,
                         startingMode: options.startingMode,
@@ -2174,7 +2200,7 @@ async function runClaudeLocalFastStart(credentials: Credentials, options: StartO
                             const initialState = await prepareClaudeUnifiedTerminalInitialMode({
                                 initialMode: initialClaudeUnifiedTerminalMode,
                                 modelEffortTracker,
-                                modelId: currentModel,
+                                modelId: await resolveLaunchModel(currentModel, artifacts.deferredSession),
                                 getMetadataSnapshot: () => artifacts.deferredSession.getMetadataSnapshot(),
                                 readReasoningEffortState: () => ({ value: currentReasoningEffort, updatedAt: currentReasoningEffortUpdatedAt }),
                                 installedRuntimeCapabilities,

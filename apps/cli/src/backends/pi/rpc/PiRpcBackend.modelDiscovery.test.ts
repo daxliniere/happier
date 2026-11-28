@@ -5,6 +5,10 @@ import { join } from 'node:path';
 
 import { probeModelsFromAcpBackend } from '@/capabilities/probes/agentModelsProbe';
 import type { AgentMessage } from '@/agent/core';
+import { createTestAcpRuntime } from '@/testkit/backends/acpRuntime';
+import { createApprovedPermissionHandler } from '@/testkit/backends/permissionHandler';
+import { createBasicSessionClientWithOverrides } from '@/testkit/backends/sessionFixtures';
+import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import { PiRpcBackend } from './PiRpcBackend';
 
 describe('Pi model discovery through the generic probe', () => {
@@ -14,7 +18,7 @@ describe('Pi model discovery through the generic probe', () => {
     for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
   });
 
-  function createBackend(result: 'models' | 'empty' | 'failure' | 'legacy' | 'never' | 'early') {
+  function createBackend(result: 'models' | 'empty' | 'failure' | 'legacy' | 'never' | 'early', currentModelId = 'fresh') {
     const directory = mkdtempSync(join(tmpdir(), 'happier-pi-model-discovery-'));
     directories.push(directory);
     const script = join(directory, 'fake-pi.cjs');
@@ -22,9 +26,10 @@ describe('Pi model discovery through the generic probe', () => {
     writeFileSync(script, `
       const readline = require('node:readline');
       const { pathToFileURL } = require('node:url');
-      const { writeFileSync } = require('node:fs');
+      const { appendFileSync, writeFileSync } = require('node:fs');
       let releaseRefresh;
       const released = new Promise(resolve => { releaseRefresh = resolve; });
+      let currentModelId = ${JSON.stringify(currentModelId)};
       let models = [{ provider: 'example', id: 'stale', name: 'Stale' }];
       const registry = {
         getAvailable: () => models,
@@ -54,16 +59,58 @@ describe('Pi model discovery through the generic probe', () => {
             id: command.id, type: 'response', command: command.type, success: true, data,
           }) + '\\n');
           if (command.type === 'get_state') {
-            setTimeout(() => reply({ sessionId: 'model-discovery', model: { provider: 'example', id: 'fresh' } }), ${result === 'early' ? 100 : 0});
+            setTimeout(() => reply({ sessionId: 'model-discovery', model: { provider: 'example', id: currentModelId } }), ${result === 'early' ? 100 : 0});
             if (${JSON.stringify(result)} !== 'never') setTimeout(releaseRefresh, 80);
           } else if (command.type === 'get_available_models') {
             reply({ models: [{ provider: 'example', id: 'stale', name: 'Stale' }] });
+          } else if (command.type === 'set_model') {
+            appendFileSync(${JSON.stringify(join(directory, 'set-model.txt'))}, command.provider + '/' + command.modelId + '\\n');
+            currentModelId = command.modelId;
+            reply({});
+          } else if (command.type === 'prompt') {
+            reply({});
+            process.stdout.write(JSON.stringify({ type: 'agent_end' }) + '\\n');
           } else reply({ commands: [] });
         });
       })().catch(error => { console.error(error); process.exit(1); });
     `);
     return new PiRpcBackend({ cwd: directory, command: process.execPath, args: [script], env: {} });
   }
+
+  it.each(['early', 'models', 'legacy'] as const)('recovers a recorded model only from authoritative Pi discovery (%s)', async (result) => {
+    const backend = createBackend(result, 'retired');
+    const notices: string[] = [];
+    const runtime = createTestAcpRuntime({
+      provider: 'pi',
+      directory: directories[directories.length - 1]!,
+      session: createBasicSessionClientWithOverrides({
+        sendSessionEvent: (event) => {
+          if (event.type === 'message') notices.push(event.message);
+        },
+      }),
+      messageBuffer: new MessageBuffer(),
+      mcpServers: {},
+      permissionHandler: createApprovedPermissionHandler(),
+      onThinkingChange: () => {},
+      ensureBackend: async () => backend,
+    });
+    try {
+      await runtime.startOrLoad({ resumeId: null });
+      if (result === 'models') {
+        await expect(backend.waitForSessionModels()).resolves.toBe(true);
+        await runtime.sendPrompt('continue');
+      }
+      const selected = join(directories[directories.length - 1]!, 'set-model.txt');
+      if (result !== 'legacy') {
+        expect(existsSync(selected) ? readFileSync(selected, 'utf8').trim() : null).toBe('example/fresh');
+        expect(notices).toHaveLength(1);
+        expect(notices[0]).toMatch(/example\/retired.*example\/fresh/i);
+      } else {
+        expect(existsSync(selected)).toBe(false);
+        expect(notices).toEqual([]);
+      }
+    } finally { await runtime.reset(); }
+  });
 
   it('waits for model discovery without publishing its initial pending list as empty success', async () => {
     const backend = createBackend('models');

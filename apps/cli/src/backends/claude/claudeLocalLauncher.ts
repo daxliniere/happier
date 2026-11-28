@@ -95,6 +95,8 @@ export async function claudeLocalLauncher(
          * - `switch`: switching from remote → local (must enforce discard/pending safety before switching)
          */
         entry?: 'initial' | 'switch';
+        /** An effective replacement selected before the first native local spawn. */
+        modelFallback?: string;
         /**
          * Enables the legacy local→remote takeover path. Claude unified terminal owns
          * UI input through terminal-host injection and must not enter legacy remote mode.
@@ -505,7 +507,9 @@ export async function claudeLocalLauncher(
                         onThinkingChange: applyFd3ThinkingFallback,
                         onLifecycleGapDetected: (event) => emitClaudeUnifiedLifecycleGapDetected(unifiedTelemetry, event),
                         abort: processAbortController.signal,
-                        claudeArgs: session.claudeArgs,
+                        claudeArgs: opts?.modelFallback
+                            ? ['--model', opts.modelFallback, ...(session.claudeArgs ?? [])]
+                            : session.claudeArgs,
                         happierSessionId: session.client.sessionId,
                         systemPromptText: session.defaultSystemPromptText,
                         envOverlay: {

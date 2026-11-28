@@ -709,6 +709,7 @@ export class PiRpcBackend implements AgentBackend {
   private sessionModelsRefresh: Deferred<boolean> | null = null;
   private pendingModelObservation: { models: unknown[]; observedAt: number } | null = null;
   private modelRuntimeStateReady = false;
+  private modelCatalogObservedForProcess = false;
   private currentThinkingLevel = 'medium';
   private sessionModelsObservedAt: number | null = null;
   private lastPublishedUsageKey: string | null = null;
@@ -979,6 +980,16 @@ export class PiRpcBackend implements AgentBackend {
    */
   getSessionModelState(): { currentModelId: string; availableModels: Array<{ id: string; name: string; description?: string }> } | null {
     return this.sessionModelState;
+  }
+
+  getFreshSessionModelCatalog(): ReturnType<PiRpcBackend['getSessionModelState']> {
+    return this.process && this.modelCatalogObservedForProcess ? this.getSessionModelState() : null;
+  }
+
+  resolveSessionModelCatalogId(modelId: string): string {
+    if (modelId === 'default' || modelId.includes('/')) return modelId;
+    const provider = this.modelProviderById.get(modelId) ?? this.currentModelProvider;
+    return (provider && qualifyPiModelId(provider, modelId)) || modelId;
   }
 
   /** Optional introspection readiness; normal session opening remains nonblocking. */
@@ -1601,6 +1612,7 @@ export class PiRpcBackend implements AgentBackend {
     this.sessionModelsRefresh = createDeferred<boolean>();
     this.pendingModelObservation = null;
     this.modelRuntimeStateReady = false;
+    this.modelCatalogObservedForProcess = false;
     this.process = spawnedChild;
     const stdoutLineReader = attachPiRpcJsonlLineReader(child.stdout, (line) => {
       if (this.process === spawnedChild) this.handleStdoutLine(line);
@@ -3315,6 +3327,7 @@ export class PiRpcBackend implements AgentBackend {
     for (const [id, provider] of nextModelProviderById) this.modelProviderById.set(id, provider);
     this.sessionModelState = { currentModelId: this.sessionModelState.currentModelId, availableModels: nextModels };
     this.sessionModelsObservedAt = observedAt;
+    this.modelCatalogObservedForProcess = models.length === nextModels.length;
     this.emitMessage({
       type: 'event', name: 'session_models_state',
       payload: { ...this.sessionModelState, observedAt: this.sessionModelsObservedAt },
