@@ -86,6 +86,7 @@ function SoundEffectsVolumeRow({ disabled }: Readonly<{ disabled: boolean }>) {
 export const SoundEffectsSettingsGroup = React.memo(function SoundEffectsSettingsGroup() {
     const { theme } = useUnistyles();
     const [enabled, setEnabled] = useLocalSettingMutable('soundEffectsEnabled');
+    const [suppressFocusedSession, setSuppressFocusedSession] = useLocalSettingMutable('soundEffectsSuppressFocusedSession');
     const noneTitle = t('settingsNotifications.soundEffects.none');
     const items = React.useMemo<readonly SoundMenuItem[]>(() => [
         { id: NO_SOUND_EFFECT, title: noneTitle },
@@ -104,6 +105,23 @@ export const SoundEffectsSettingsGroup = React.memo(function SoundEffectsSetting
                 icon={<Icon name="speaker-high" size={29} color={theme.colors.accent.blue} />}
                 rightElement={<Switch value={enabled} onValueChange={(value) => setEnabled(Boolean(value))} />}
                 showChevron={false}
+            />
+            <Item
+                testID="settings-notifications-sound-effects-suppress-focused-session"
+                title={t('settingsNotifications.soundEffects.suppressFocusedSession')}
+                titleLines={3}
+                accessibilityRole="checkbox"
+                accessibilityState={{ checked: suppressFocusedSession, disabled: !enabled }}
+                disabled={!enabled}
+                onPress={() => setSuppressFocusedSession(!suppressFocusedSession)}
+                showChevron={false}
+                rightElement={
+                    <Icon
+                        name={suppressFocusedSession ? 'check-square' : 'square'}
+                        size={22}
+                        color={suppressFocusedSession ? theme.colors.accent.blue : theme.colors.text.secondary}
+                    />
+                }
             />
             <SoundEffectsVolumeRow disabled={!enabled} />
             <SoundEffectPicker

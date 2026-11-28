@@ -60,7 +60,7 @@ function hasPendingRequest(record: SessionStatusRecord): boolean {
  * state, so failures that existed when the app started, or when a session was first loaded, are not
  * new; a usage limit seen that way still reports its resume, because limits often outlast an app run.
  */
-export function createSessionSoundWatcher(onEvent: (event: SessionSoundEvent) => void) {
+export function createSessionSoundWatcher(onEvent: (sessionId: string, event: SessionSoundEvent) => void) {
     const observed = new Map<string, ObservedSession>();
     let lastSessions: SessionSoundWatcherState['sessions'] | null = null;
     let lastRenderables: SessionSoundWatcherState['sessionListRenderables'] | null = null;
@@ -98,9 +98,9 @@ export function createSessionSoundWatcher(onEvent: (event: SessionSoundEvent) =>
             resumedFromUsageLimitAt: isUsageLimitResume ? blockedAt : previous?.resumedFromUsageLimitAt ?? null,
         });
         if (!notify) return;
-        if (isNewCompletion) onEvent('completed');
-        if (isNewFailure) onEvent('failed');
-        if (isUsageLimitResume) onEvent('resumedAfterUsageLimit');
+        if (isNewCompletion) onEvent(sessionId, 'completed');
+        if (isNewFailure) onEvent(sessionId, 'failed');
+        if (isUsageLimitResume) onEvent(sessionId, 'resumedAfterUsageLimit');
     };
 
     return {

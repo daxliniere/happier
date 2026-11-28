@@ -3619,6 +3619,7 @@ export const en = {
         },
         soundEffects: {
             title: "Sound effects",
+            suppressFocusedSession: "Don't play sounds for focused session",
             volumeTitle: "Volume",
             none: "(none)",
             footer: "Plays on this device only. On Android, stays silent while Do Not Disturb is on or the ringer is set to silent or vibrate. On iOS, the Ring/Silent switch mutes it.",

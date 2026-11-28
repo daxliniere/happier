@@ -3618,6 +3618,7 @@ export const de: TranslationStructure = {
         },
         soundEffects: {
             title: "Soundeffekte",
+            suppressFocusedSession: "Keine Töne für die aktive Sitzung abspielen",
             volumeTitle: "Lautstärke",
             none: "(kein Ton)",
             footer: "Nur auf diesem Gerät. Unter Android stumm, solange „Nicht stören“ aktiv ist oder der Klingelton auf lautlos oder Vibration steht. Unter iOS schaltet der Klingel-/Lautlos-Schalter ihn stumm.",

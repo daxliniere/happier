@@ -433,6 +433,12 @@ export const LOCAL_SETTING_DEFINITIONS = defineSettingDefinitions({
         description: 'App playback volume for all sound effects on this device, from 0 to 100',
         storageScope: 'local',
     },
+    soundEffectsSuppressFocusedSession: {
+        schema: z.boolean(),
+        default: false,
+        description: 'Skip session sound effects while actively viewing that session in Happier',
+        storageScope: 'local',
+    },
     soundEffectsErrorSound: {
         schema: soundEffectChoiceSchema('error'),
         default: DEFAULT_SOUND_EFFECT_IDS.error,

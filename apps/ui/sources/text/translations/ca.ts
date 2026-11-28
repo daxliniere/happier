@@ -3704,6 +3704,7 @@ export const ca: TranslationStructure = {
         },
         soundEffects: {
             title: "Efectes de so",
+            suppressFocusedSession: "No reprodueixis sons per a la sessió activa",
             volumeTitle: "Volum",
             none: "(cap)",
             footer: "Només en aquest dispositiu. A Android, silenciat amb No molestis activat o amb el timbre en silenci o vibració. A iOS, l'interruptor de so/silenci el silencia.",
