@@ -198,7 +198,7 @@ describe('prepareDevinMcpProcessLaunch', () => {
     await withTempDir('happier-devin-link-failure-', async (root) => {
       const paths = resolveDevinConfigPaths({ HOME: root, XDG_CONFIG_HOME: root });
       await mkdir(paths.devinConfigDir, { recursive: true });
-      await writeFile(paths.mainConfigPath, '{"theme":"dark"}', 'utf8');
+      await writeFile(join(paths.devinConfigDir, 'AGENTS.md'), '# Global rules\n', 'utf8');
       createAbsolutePathSymlinkMock.mockRejectedValueOnce(new Error('link unavailable'));
 
       await expect(prepareDevinMcpProcessLaunch({
