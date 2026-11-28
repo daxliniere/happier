@@ -23,7 +23,8 @@ const identity = {
   fingerprint: `session-references-${run.runId}`,
 };
 const authoredOption = 'Continue with happier-6e';
-const authoredText = `Ask happier-6e and Turing; happier-eb remains unknown.\n\n<options>\n<option>${authoredOption}</option>\n</options>`;
+const inlineUrl = 'https://example.com/console';
+const authoredText = `Ask happier-6e and Turing; happier-eb remains unknown.\n\nOpen \`${inlineUrl}\`.\n\n<options>\n<option>${authoredOption}</option>\n</options>`;
 
 type PlainMessage = { content: { t: 'plain'; v: unknown }; messageRole: string | null };
 
@@ -135,6 +136,14 @@ test.describe('ui e2e: historical native session references', () => {
       await page.getByTestId(`session-list-item-${sourceId}`).click();
       await expect(page.getByText('Ask happier-6e and Turing; happier-eb remains unknown.', { exact: true })).toBeVisible();
       await expect(page.getByRole('link', { name: 'Claude work', exact: true })).toHaveCount(0);
+
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      const inlineCode = page.getByTestId('markdown-enriched-run').locator('code').filter({ hasText: inlineUrl });
+      await inlineCode.dblclick();
+      const copiedToast = page.getByTestId('markdown-inline-code-copied');
+      await expect(copiedToast).toHaveText('Copied!');
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(inlineUrl);
+      await expect(copiedToast).toBeHidden();
 
       const observedAt = Date.now();
       for (const [id, providerId, providerSessionId, alias] of [
