@@ -79,9 +79,11 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
   let lastSnapshot: ProviderAccountUsageSnapshotV1 | null = null;
   let inFlight: Promise<void> | null = null;
   const recordedSnapshotKeyBySessionId = new Map<string, string>();
+  const publicationAttemptedRecordIdBySessionId = new Map<string, string>();
   const publishedRecordIdBySessionId = new Map<string, string>();
   const publishRecordId: typeof params.publishRecordId = async (input) => {
     if (publishedRecordIdBySessionId.get(input.sessionId) === input.recordId) return;
+    publicationAttemptedRecordIdBySessionId.set(input.sessionId, input.recordId);
     await params.publishRecordId(input);
     publishedRecordIdBySessionId.set(input.sessionId, input.recordId);
   };
@@ -109,12 +111,20 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
       for (const sessionId of recordedSnapshotKeyBySessionId.keys()) {
         if (!activeSessionIds.has(sessionId)) {
           recordedSnapshotKeyBySessionId.delete(sessionId);
+          publicationAttemptedRecordIdBySessionId.delete(sessionId);
           publishedRecordIdBySessionId.delete(sessionId);
         }
       }
       const snapshotKey = `${snapshot.recordId}\u0000${snapshot.fetchedAtMs}`;
       await Promise.all(sessionIds.map(async (sessionId) => {
-        if (recordedSnapshotKeyBySessionId.get(sessionId) === snapshotKey) return;
+        if (recordedSnapshotKeyBySessionId.get(sessionId) === snapshotKey) {
+          const publicationAttempted = publicationAttemptedRecordIdBySessionId.get(sessionId) === snapshot.recordId;
+          const publicationSucceeded = publishedRecordIdBySessionId.get(sessionId) === snapshot.recordId;
+          if (publicationAttempted && !publicationSucceeded) {
+            void publishRecordId({ sessionId, recordId: snapshot.recordId }).catch(() => {});
+          }
+          return;
+        }
         const result = await recordProviderAccountUsageSnapshotForSession({
           getChildren: params.getChildren,
           store: params.store,

@@ -78,7 +78,7 @@ describe('createDevinQuotaFetcher', () => {
         'windsurf_api_key = "devin-session-token$test-token"',
         'api_server_url = "https://server.example"',
       ].join('\n'));
-      const fetchMock = vi.fn(async () => new Response(JSON.stringify(userStatusResponse()), { status: 200 }));
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(userStatusResponse()), { status: 200 }));
       vi.stubGlobal('fetch', fetchMock);
       const fetcher = createDevinQuotaFetcher({
         env: { HAPPIER_DEVIN_CREDENTIALS_PATH: join(root, 'devin', 'credentials.toml') } as NodeJS.ProcessEnv,
@@ -129,5 +129,38 @@ describe('createDevinQuotaFetcher', () => {
     await expect(fetcher.fetch({ record, now: 1, signal: new AbortController().signal })).rejects.toMatchObject({
       quotaFetchErrorCode: 'auth_failure', reconnectRequired: true,
     });
+  });
+
+  it('refuses to send the Devin token to a non-HTTPS endpoint', async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchMock);
+    const fetcher = createDevinQuotaFetcher({ env: {} as NodeJS.ProcessEnv, staleAfterMs: 60_000 });
+    const record = buildConnectedServiceCredentialRecord({
+      now: 1, serviceId: 'devin', profileId: 'acct:test', kind: 'token',
+      token: { token: 'devin-session-token$test-token', providerAccountId: 'user-123', providerEmail: null },
+    });
+    const insecureRecord = {
+      ...record,
+      token: { ...record.token!, raw: { apiServerUrl: 'http://server.example' } },
+    } as typeof record;
+
+    await expect(fetcher.fetch({ record: insecureRecord, now: 1, signal: new AbortController().signal })).rejects.toMatchObject({
+      quotaFetchErrorCode: 'missing_auth', reconnectRequired: true,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not follow redirects while carrying the Devin token', async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(userStatusResponse()), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const fetcher = createDevinQuotaFetcher({ env: {} as NodeJS.ProcessEnv, staleAfterMs: 60_000 });
+    const record = buildConnectedServiceCredentialRecord({
+      now: 1, serviceId: 'devin', profileId: 'acct:test', kind: 'token',
+      token: { token: 'devin-session-token$test-token', providerAccountId: 'user-123', providerEmail: null },
+    });
+
+    await fetcher.fetch({ record, now: 1, signal: new AbortController().signal });
+
+    expect((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.redirect).toBe('error');
   });
 });

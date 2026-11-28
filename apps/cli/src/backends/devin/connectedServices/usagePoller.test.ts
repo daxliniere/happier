@@ -95,17 +95,39 @@ describe('createDevinUsageLimitsPoller', () => {
     expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-3', recordId: changedAccount.recordId });
   });
 
-  it('retries session metadata publication after a failed publish attempt', async () => {
+  it('does not publish an unchanged snapshot before its first persistence confirmation', async () => {
     const first = snapshot('user-123', 1_000);
-    const second = snapshot('user-123', 2_000);
-    const third = snapshot('user-123', 3_000);
+    const publishRecordId = vi.fn(async () => {});
+    const fetchSnapshot = vi.fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValue(null);
+    let now = 10_000_000;
+    const poll = createDevinUsageLimitsPoller({
+      getSessions: () => [{ sessionId: 'session-1' }],
+      getChildren: () => [{ happySessionId: 'session-1' }],
+      store: createProviderAccountUsageStore(),
+      persistence: { recordInBandSnapshot: vi.fn(async () => ({ status: 'enqueued' as const, enqueue: 'accepted' as const })) },
+      publishRecordId,
+      fetchSnapshot,
+      now: () => now,
+    });
+
+    await poll();
+    now += 5 * 60_000;
+    await poll();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(publishRecordId).not.toHaveBeenCalled();
+  });
+
+  it('retries session metadata publication after a failed publish attempt even when the snapshot is unchanged', async () => {
+    const first = snapshot('user-123', 1_000);
     const publishRecordId = vi.fn()
       .mockRejectedValueOnce(new Error('metadata write failed'))
       .mockResolvedValue(undefined);
     const fetchSnapshot = vi.fn()
       .mockResolvedValueOnce(first)
-      .mockResolvedValueOnce(second)
-      .mockResolvedValue(third);
+      .mockResolvedValue(null);
     let now = 10_000_000;
     const poll = createDevinUsageLimitsPoller({
       getSessions: () => [{ sessionId: 'session-1' }],
