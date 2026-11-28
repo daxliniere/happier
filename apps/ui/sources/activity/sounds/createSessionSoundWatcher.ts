@@ -1,3 +1,4 @@
+import { hasMeaningfulActivityAfterRuntimeIssue } from '@/components/sessions/usageLimitRecovery/sessionUsageLimitActivityStaleness';
 import { deriveSessionAttentionState } from '@/sync/domains/session/attention/deriveSessionAttentionState';
 import { derivePendingRequestFlagsFromSession } from '@/sync/domains/session/pending/listPendingSessionRequests';
 import type { Session } from '@/sync/domains/state/storageTypes';
@@ -12,7 +13,7 @@ type ObservedSession = Readonly<{
     failureAt: number | null;
     /** Occurrence time of the usage-limit failure blocking the session, while it is blocked. */
     usageLimitAt: number | null;
-    running: boolean;
+    usageLimitResumeProven: boolean;
     /** The usage-limit failure whose resume was already reported. */
     resumedFromUsageLimitAt: number | null;
 }>;
@@ -38,11 +39,13 @@ function readFailureAt(record: SessionStatusRecord | undefined): number | null {
 }
 
 function readUsageLimitAt(record: SessionStatusRecord | undefined): number | null {
-    return record?.lastRuntimeIssue?.source === 'usage_limit' ? readFailureAt(record) : null;
+    if (record?.lastRuntimeIssue?.source !== 'usage_limit') return null;
+    const occurredAt = record.lastRuntimeIssue.occurredAt;
+    return typeof occurredAt === 'number' && Number.isFinite(occurredAt) ? occurredAt : null;
 }
 
-function isRunning(record: SessionStatusRecord | undefined): boolean {
-    return record?.thinking === true || record?.latestTurnStatus === 'in_progress';
+function hasUsageLimitResumeProof(record: SessionStatusRecord | undefined): boolean {
+    return record?.latestTurnStatus === 'in_progress' && hasMeaningfulActivityAfterRuntimeIssue(record);
 }
 
 function hasPendingRequest(record: SessionStatusRecord): boolean {
@@ -72,7 +75,7 @@ export function createSessionSoundWatcher(onEvent: (sessionId: string, event: Se
 
         const failureAt = readFailureAt(record);
         const usageLimitAt = readUsageLimitAt(record);
-        const running = isRunning(record);
+        const usageLimitResumeProven = hasUsageLimitResumeProof(record);
         const previousRecord = previous?.record;
         const isNewCompletion = record?.latestTurnStatus === 'completed'
             && previousRecord?.latestTurnStatus === 'in_progress'
@@ -86,15 +89,15 @@ export function createSessionSoundWatcher(onEvent: (sessionId: string, event: Se
         const blockedAt = previous?.usageLimitAt ?? null;
         const isUsageLimitResume = previous !== undefined
             && blockedAt !== null
-            && !previous.running
-            && running
+            && !previous.usageLimitResumeProven
+            && usageLimitResumeProven
             && previous.resumedFromUsageLimitAt !== blockedAt;
 
         observed.set(sessionId, {
             record,
             failureAt: failureAt === null ? previous?.failureAt ?? null : Math.max(failureAt, previous?.failureAt ?? failureAt),
             usageLimitAt,
-            running,
+            usageLimitResumeProven,
             resumedFromUsageLimitAt: isUsageLimitResume ? blockedAt : previous?.resumedFromUsageLimitAt ?? null,
         });
         if (!notify) return;
