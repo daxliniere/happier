@@ -1,7 +1,10 @@
 import * as React from 'react';
+import { Platform } from 'react-native';
 
 import { subscribeActivityLocalNotifications } from '@/activity/notifications/runtime/activityLocalNotificationBus';
+import { getActiveViewingSessionId } from '@/sync/domains/session/activeViewingSession';
 import { storage, useLocalSetting } from '@/sync/domains/state/storage';
+import { isHostActivelyViewed, isRuntimeActive } from '@/utils/runtime/isRuntimeActive';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 
 import { createSessionSoundWatcher } from './createSessionSoundWatcher';
@@ -15,8 +18,14 @@ const SOUND_SETTING_KEYS = {
     resume: 'soundEffectsResumeSound',
 } as const;
 
-function play(event: SoundEffectEvent): void {
+function play(sessionId: string, event: SoundEffectEvent): void {
     const settings = storage.getState().localSettings;
+    if (
+        settings.soundEffectsSuppressFocusedSession
+        && getActiveViewingSessionId() === sessionId
+        && (Platform.OS === 'web' ? isHostActivelyViewed() : isRuntimeActive())
+    ) return;
+
     fireAndForget(playSoundEffect(settings[SOUND_SETTING_KEYS[event]], settings.soundEffectsVolumePercent), {
         tag: `SoundEffectsRuntime.${event}`,
     });
@@ -35,16 +44,16 @@ export function SoundEffectsRuntime(): null {
     React.useEffect(() => {
         if (!enabled) return undefined;
 
-        const watcher = createSessionSoundWatcher((event) => {
+        const watcher = createSessionSoundWatcher((sessionId, event) => {
             switch (event) {
                 case 'completed':
-                    play('success');
+                    play(sessionId, 'success');
                     break;
                 case 'failed':
-                    play('error');
+                    play(sessionId, 'error');
                     break;
                 case 'resumedAfterUsageLimit':
-                    play('resume');
+                    play(sessionId, 'resume');
                     break;
             }
         });
@@ -52,7 +61,7 @@ export function SoundEffectsRuntime(): null {
         const unsubscribeStore = storage.subscribe((state) => watcher.observe(state, true));
 
         const unsubscribeBus = subscribeActivityLocalNotifications((event) => {
-            if (event.kind === 'agent-request') play('attention');
+            if (event.kind === 'agent-request') play(event.sessionId, 'attention');
         });
 
         return () => {

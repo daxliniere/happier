@@ -5,9 +5,10 @@ import type { SessionRuntimeIssueV1 } from '@happier-dev/protocol';
 
 import { renderScreen } from '@/dev/testkit';
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
+import { clearActiveViewingSessionId, setActiveViewingSessionId } from '@/sync/domains/session/activeViewingSession';
 import { buildSessionListRenderableFromSession } from '@/sync/domains/session/listing/sessionListRenderable';
 import { getStorage } from '@/sync/domains/state/storage';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import { SOUND_EFFECT_SOURCES } from './soundEffectSources';
 
@@ -17,6 +18,7 @@ type ReactActEnvironmentGlobal = typeof globalThis & {
 (globalThis as ReactActEnvironmentGlobal).IS_REACT_ACT_ENVIRONMENT = true;
 
 const initialStorageState = getStorage().getState();
+const initialAppState = AppState.currentState;
 
 vi.mock('react-native', async () => {
     const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
@@ -86,10 +88,69 @@ describe('SoundEffectsRuntime', () => {
     });
 
     afterEach(async () => {
+        clearActiveViewingSessionId('focused');
+        AppState.currentState = initialAppState;
+        vi.unstubAllGlobals();
         getStorage().setState(initialStorageState, true);
         const { resetActivityLocalNotificationRuntimeForTests } = await import('@/activity/notifications/runtime/activityLocalNotificationBus');
         resetActivityLocalNotificationRuntimeForTests();
         vi.useRealTimers();
+    });
+
+    it.each(['android', 'web'] as const)('silences only the focused session while the app is active on %s', async (platform) => {
+        const running = createSessionFixture({ id: 'focused', latestTurnId: 'turn-1', latestTurnStatus: 'in_progress' });
+        putSession(running);
+        setActiveViewingSessionId(running.id);
+        Platform.OS = platform;
+        let windowFocused = true;
+        if (platform === 'web') vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => windowFocused });
+        AppState.currentState = 'active';
+        getStorage().getState().applyLocalSettings({ soundEffectsSuppressFocusedSession: true });
+        const { SoundEffectsRuntime } = await import('./SoundEffectsRuntime');
+        const { notifyActivityAgentRequest } = await import('@/activity/notifications/runtime/activityLocalNotificationBus');
+        const screen = await renderScreen(<SoundEffectsRuntime />);
+        const request = (sessionId: string, requestId: string) => notifyActivityAgentRequest({
+            sessionId, requestId, requestKind: 'permission', toolName: 'Bash', toolArgs: {},
+        });
+        const attention = SOUND_EFFECT_SOURCES['sound_electro_swell-taps'];
+
+        await act(async () => { request(running.id, 'focused-active'); });
+        await flushPlayback();
+        expect(audio.played).toEqual([]);
+
+        await act(async () => { putSession({ ...running, latestTurnStatus: 'completed' }); });
+        await flushPlayback();
+        expect(audio.played).toEqual([]);
+
+        await act(async () => { request('other', 'other-active'); });
+        await flushPlayback();
+        expect(audio.played).toEqual([attention]);
+
+        await act(async () => {
+            AppState.currentState = 'background';
+            windowFocused = false;
+            request(running.id, 'focused-background');
+        });
+        await flushPlayback();
+        expect(audio.played).toEqual([attention, attention]);
+
+        await act(async () => {
+            AppState.currentState = 'active';
+            windowFocused = true;
+            clearActiveViewingSessionId(running.id);
+            request(running.id, 'formerly-focused');
+        });
+        await flushPlayback();
+        expect(audio.played).toEqual([attention, attention, attention]);
+
+        await act(async () => {
+            setActiveViewingSessionId(running.id);
+            getStorage().getState().applyLocalSettings({ soundEffectsSuppressFocusedSession: false });
+            request(running.id, 'focused-opt-out');
+        });
+        await flushPlayback();
+        expect(audio.played).toEqual([attention, attention, attention, attention]);
+        await act(async () => { screen.tree.unmount(); });
     });
 
     it('stays silent until sound effects are switched on for this device', async () => {
