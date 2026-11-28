@@ -4008,6 +4008,7 @@ export const pt: TranslationStructure = {
     },
     soundEffects: {
       title: "Efeitos sonoros",
+      suppressFocusedSession: "Não reproduzir sons para a sessão em foco",
       volumeTitle: "Volume dos efeitos",
       none: "(nenhum)",
       footer: "Apenas neste dispositivo. No Android, fica em silêncio com Não perturbar ativado ou com o toque em silêncio ou vibração. No iOS, o botão de toque/silêncio silencia-o.",

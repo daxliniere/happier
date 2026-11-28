@@ -4187,6 +4187,7 @@ localTailscale: {
     },
     soundEffects: {
       title: "効果音",
+      suppressFocusedSession: "表示中のセッションの効果音を鳴らさない",
       volumeTitle: "音量",
       none: "（なし）",
       footer: "このデバイスのみ。Android ではおやすみモード中、または着信音がサイレントかバイブのときは鳴りません。iOS では着信/サイレントスイッチで消音されます。",

@@ -3788,6 +3788,7 @@ export const zhHans: TranslationStructure = {
     },
     soundEffects: {
       title: "音效",
+      suppressFocusedSession: "不播放当前会话的音效",
       volumeTitle: "音量",
       none: "（无）",
       footer: "仅在此设备上播放。在 Android 上，开启勿扰模式或铃声设为静音或振动时不会发声。在 iOS 上，响铃/静音开关可将其静音。",

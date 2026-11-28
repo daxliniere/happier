@@ -3610,6 +3610,7 @@ export const fr: TranslationStructure = {
         },
         soundEffects: {
             title: "Effets sonores",
+            suppressFocusedSession: "Couper les sons de la session active",
             volumeTitle: "Volume sonore",
             none: "(aucun)",
             footer: "Sur cet appareil uniquement. Sur Android, silencieux lorsque Ne pas déranger est activé ou que la sonnerie est en mode silencieux ou vibreur. Sur iOS, le bouton Sonnerie/Silencieux le coupe.",

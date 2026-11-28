@@ -3916,6 +3916,7 @@ export const pl: TranslationStructure = {
     },
     soundEffects: {
       title: "Efekty dźwiękowe",
+      suppressFocusedSession: "Nie odtwarzaj dźwięków aktywnej sesji",
       volumeTitle: "Głośność",
       none: "(brak)",
       footer: "Tylko na tym urządzeniu. Na Androidzie wyciszone, gdy włączony jest tryb Nie przeszkadzać lub dzwonek jest wyciszony albo ustawiony na wibracje. Na iOS wycisza go przełącznik dzwonka.",
