@@ -6,6 +6,7 @@ import { NO_SOUND_EFFECT, SOUND_EFFECT_IDS, type SoundEffectChoice } from '@/act
 import { DropdownMenu, type DropdownMenuItem } from '@/components/ui/forms/dropdown/DropdownMenu';
 import { Switch } from '@/components/ui/forms/Switch';
 import { Icon } from '@/components/ui/icons/Icon';
+import { PressableSurface } from '@/components/ui/interaction/PressableSurface';
 import { Item } from '@/components/ui/lists/Item';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { storage, useLocalSettingMutable } from '@/sync/domains/state/storage';
@@ -87,6 +88,7 @@ export const SoundEffectsSettingsGroup = React.memo(function SoundEffectsSetting
     const { theme } = useUnistyles();
     const [enabled, setEnabled] = useLocalSettingMutable('soundEffectsEnabled');
     const [suppressFocusedSession, setSuppressFocusedSession] = useLocalSettingMutable('soundEffectsSuppressFocusedSession');
+    const suppressFocusedSessionTitle = t('settingsNotifications.soundEffects.suppressFocusedSession');
     const noneTitle = t('settingsNotifications.soundEffects.none');
     const items = React.useMemo<readonly SoundMenuItem[]>(() => [
         { id: NO_SOUND_EFFECT, title: noneTitle },
@@ -106,23 +108,29 @@ export const SoundEffectsSettingsGroup = React.memo(function SoundEffectsSetting
                 rightElement={<Switch value={enabled} onValueChange={(value) => setEnabled(Boolean(value))} />}
                 showChevron={false}
             />
-            <Item
+            <PressableSurface
                 testID="settings-notifications-sound-effects-suppress-focused-session"
-                title={t('settingsNotifications.soundEffects.suppressFocusedSession')}
-                titleLines={3}
                 accessibilityRole="checkbox"
-                accessibilityState={{ checked: suppressFocusedSession, disabled: !enabled }}
+                accessibilityLabel={suppressFocusedSessionTitle}
+                accessibilityState={{ checked: suppressFocusedSession }}
                 disabled={!enabled}
                 onPress={() => setSuppressFocusedSession(!suppressFocusedSession)}
-                showChevron={false}
-                rightElement={
-                    <Icon
-                        name={suppressFocusedSession ? 'check-square' : 'square'}
-                        size={22}
-                        color={suppressFocusedSession ? theme.colors.accent.blue : theme.colors.text.secondary}
-                    />
-                }
-            />
+                tone="row"
+                style={!enabled ? { opacity: 0.5 } : undefined}
+            >
+                <Item
+                    mode="info"
+                    title={suppressFocusedSessionTitle}
+                    titleLines={3}
+                    rightElement={
+                        <Icon
+                            name={suppressFocusedSession ? 'check-square' : 'square'}
+                            size={22}
+                            color={suppressFocusedSession ? theme.colors.accent.blue : theme.colors.text.secondary}
+                        />
+                    }
+                />
+            </PressableSurface>
             <SoundEffectsVolumeRow disabled={!enabled} />
             <SoundEffectPicker
                 items={items}

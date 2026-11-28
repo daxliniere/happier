@@ -590,8 +590,6 @@ export const Item = React.memo<ItemProps>((props) => {
         if (!loading) return accessibilityState;
         return { ...(accessibilityState ?? {}), busy: true };
     }, [accessibilityState, loading]);
-    const checked = resolvedAccessibilityState?.checked;
-    const webCheckedProps = isWeb && checked !== undefined ? { 'aria-checked': checked } : undefined;
 
     const [isHovered, setIsHovered] = React.useState(false);
     React.useEffect(() => {
@@ -896,7 +894,6 @@ export const Item = React.memo<ItemProps>((props) => {
                         {...(isWeb ? { tabIndex: webTabIndex, 'aria-level': accessibilityLevel, 'aria-keyshortcuts': webKeyShortcuts, onKeyDown } : undefined)}
                         accessibilityRole={accessibilityRole ?? 'button'}
                         accessibilityState={resolvedAccessibilityState}
-                        {...webCheckedProps}
                         accessibilityActions={accessibilityActions}
                         onAccessibilityAction={onAccessibilityAction}
                         accessibilityLabel={accessibilityLabel}
@@ -968,7 +965,6 @@ export const Item = React.memo<ItemProps>((props) => {
                 {...(isWeb ? { tabIndex: webTabIndex, 'aria-level': accessibilityLevel, 'aria-keyshortcuts': webKeyShortcuts, onKeyDown } : undefined)}
                 accessibilityRole={accessibilityRole ?? 'button'}
                 accessibilityState={resolvedAccessibilityState}
-                {...webCheckedProps}
                 accessibilityActions={accessibilityActions}
                 onAccessibilityAction={onAccessibilityAction}
                 accessibilityLabel={accessibilityLabel}
