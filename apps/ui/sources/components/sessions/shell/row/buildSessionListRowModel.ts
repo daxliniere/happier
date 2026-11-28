@@ -363,6 +363,20 @@ export function buildSessionListRowModel(input: BuildSessionListRowModelInput): 
         settings,
         session: resolvedSession,
     });
+    const reachableDisplay = settings.reachableSessionDisplayByKey[rowKey];
+    const workspaceIconMachineId = typeof reachableDisplay?.machineId === 'string' ? reachableDisplay.machineId.trim() : '';
+    const workspaceIconRootPath = typeof reachableDisplay?.workspaceRootPath === 'string' ? reachableDisplay.workspaceRootPath.trim() : '';
+    const workspaceIcon = settings.workspaceFaviconsEnabled !== false
+        && settings.identityDisplay === 'workspaceIcon'
+        && workspaceIconMachineId
+        && workspaceIconRootPath
+        ? {
+            serverId,
+            machineId: workspaceIconMachineId,
+            workspacePath: workspaceIconRootPath,
+            ...(reachableDisplay?.workspaceIconPath ? { relativePath: reachableDisplay.workspaceIconPath } : {}),
+        }
+        : null;
     const presentation = resolveSessionRowPresentation({
         attentionState: rowAttentionState,
         density: settings.density,
@@ -432,6 +446,7 @@ export function buildSessionListRowModel(input: BuildSessionListRowModelInput): 
         title,
         subtitle,
         subtitleEllipsizeMode,
+        workspaceIcon,
         groupKey: String(item.groupKey ?? '').trim(),
         groupKind: item.groupKind ?? null,
         section: item.section ?? null,

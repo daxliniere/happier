@@ -12,6 +12,8 @@ import type { SessionListViewItem } from '@/sync/domains/state/storage';
 import { t } from '@/text';
 import { Modal } from '@/modal';
 import { useWorkspaceFavicon } from './useWorkspaceFavicon';
+import { resolveWorkspaceFavicon } from '@/sync/ops/workspaceFavicon';
+import { normalizeWorkspaceIconPathInput } from '@/sync/domains/session/organization/workspaceIconPath';
 import { Icon } from '@/components/ui/icons/Icon';
 import { useCustomSessionAppearanceColors } from '@/hooks/session/useSessionAppearance';
 import { resolveSessionAppearanceColor, type SessionAppearanceColor } from '@/sync/domains/session/organization/appearanceColor';
@@ -146,6 +148,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     onResetWorkspaceName: (workspaceKey: string) => void;
     /** The list's canonical workspace-colour writer; sessions in the project inherit this colour. */
     onSetWorkspaceColor?: (workspaceKey: string, color: SessionAppearanceColor | null, opts?: Readonly<{ serverId?: string | null }>) => void;
+    /** The list's canonical workspace-icon writer; the path stays relative to the workspace root. */
+    onSetWorkspaceIcon?: (workspaceKey: string, iconPath: string | null, opts?: Readonly<{ serverId?: string | null }>) => void;
     onCreateSession: () => void;
     onAddFolder?: () => void | Promise<void>;
     collapsed: boolean;
@@ -162,6 +166,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         onRenameWorkspace,
         onResetWorkspaceName,
         onSetWorkspaceColor,
+        onSetWorkspaceIcon,
         onCreateSession,
         onAddFolder,
         collapsed,
@@ -186,6 +191,11 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     const canAddFolder = typeof onAddFolder === 'function';
     const workspaceServerId = item.workspaceScopeHint?.serverId ?? item.serverId ?? null;
     const canSetColor = typeof onSetWorkspaceColor === 'function' && Boolean(workspaceKey);
+    const workspaceIconPath = item.workspaceIconPath ?? null;
+    const canSetIcon = typeof onSetWorkspaceIcon === 'function'
+        && Boolean(workspaceKey)
+        && Boolean(item.workspaceScopeHint?.machineId)
+        && Boolean(item.workspaceScopeHint?.rootPath);
     const workspaceColor = item.appearanceColor ?? null;
     const colorDotPaint = resolveSessionAppearanceColor(workspaceColor, theme);
     // Colours in use are detail data: read only while this header's menu is open.
@@ -196,6 +206,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         serverId: item.workspaceScopeHint?.serverId ?? item.serverId ?? null,
         machineId: item.workspaceScopeHint?.machineId ?? null,
         workspacePath: item.workspaceScopeHint?.rootPath ?? null,
+        relativePath: workspaceIconPath,
     });
 
     const menuItems = React.useMemo((): DropdownMenuItem[] => {
@@ -212,6 +223,20 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                 icon: <Icon name="pencil" size={16} color={actionIconColor} />,
             },
         ];
+        if (canSetIcon) {
+            items.push({
+                id: 'set-icon',
+                title: workspaceIconPath ? t('sessionsList.changeWorkspaceIcon') : t('sessionsList.setWorkspaceIcon'),
+                icon: <Icon name="image" size={16} color={actionIconColor} />,
+            });
+            if (workspaceIconPath) {
+                items.push({
+                    id: 'reset-icon',
+                    title: t('sessionsList.resetWorkspaceIcon'),
+                    icon: <Icon name="arrow-clockwise" size={16} color={actionIconColor} />,
+                });
+            }
+        }
         if (canSetColor) {
             items.push(buildSessionAppearanceColorMenuItem({
                 menuId: WORKSPACE_COLOR_MENU_ID,
@@ -237,12 +262,14 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         actionIconColor,
         canAddFolder,
         canSetColor,
+        canSetIcon,
         customColorPickerLoading,
         customColors,
         props.onMoveUp,
         props.onMoveDown,
         theme,
         workspaceColor,
+        workspaceIconPath,
     ]);
 
     const handleMenuSelect = React.useCallback(async (itemId: string) => {
@@ -260,6 +287,49 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
             } catch {
                 Modal.alert(t('common.error'), t('errors.unknownError'));
             }
+            return;
+        }
+        if (itemId === 'set-icon') {
+            const scope = item.workspaceScopeHint;
+            if (!scope?.machineId || !scope.rootPath) return;
+            const rawPath = await Modal.prompt(
+                t('sessionsList.setWorkspaceIconPromptTitle'),
+                t('sessionsList.setWorkspaceIconPromptMessage'),
+                {
+                    defaultValue: workspaceIconPath ?? '',
+                    placeholder: t('sessionsList.setWorkspaceIconPromptPlaceholder'),
+                    confirmText: t('common.save'),
+                    cancelText: t('common.cancel'),
+                },
+            );
+            if (rawPath === null) return;
+            const normalizedPath = normalizeWorkspaceIconPathInput(rawPath);
+            if (!normalizedPath) {
+                Modal.alert(t('common.error'), t('sessionsList.workspaceIconInvalidPath'));
+                return;
+            }
+            let resolved;
+            try {
+                resolved = await resolveWorkspaceFavicon({
+                    enabled: true,
+                    serverId: workspaceServerId,
+                    machineId: scope.machineId,
+                    workspacePath: scope.rootPath,
+                    relativePath: normalizedPath,
+                });
+            } catch {
+                Modal.alert(t('common.error'), t('errors.unknownError'));
+                return;
+            }
+            if (resolved.status !== 'found') {
+                Modal.alert(t('common.error'), t('sessionsList.workspaceIconNotFound'));
+                return;
+            }
+            onSetWorkspaceIcon?.(workspaceKey, normalizedPath, { serverId: workspaceServerId });
+            return;
+        }
+        if (itemId === 'reset-icon') {
+            onSetWorkspaceIcon?.(workspaceKey, null, { serverId: workspaceServerId });
             return;
         }
         if (itemId === 'add-folder') {
@@ -283,6 +353,9 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         onRenameWorkspace,
         onResetWorkspaceName,
         onSetWorkspaceColor,
+        onSetWorkspaceIcon,
+        item.workspaceScopeHint,
+        workspaceIconPath,
         props.onMoveUp,
         props.onMoveDown,
     ]);

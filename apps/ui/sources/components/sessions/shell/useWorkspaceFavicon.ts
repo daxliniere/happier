@@ -7,11 +7,13 @@ export function useWorkspaceFavicon(params: Readonly<{
     serverId?: string | null;
     machineId?: string | null;
     workspacePath?: string | null;
+    relativePath?: string | null;
 }>): Extract<WorkspaceFaviconResult, { status: 'found' }> | null {
     const [favicon, setFavicon] = React.useState<Extract<WorkspaceFaviconResult, { status: 'found' }> | null>(null);
     const serverId = params.serverId ?? null;
     const machineId = params.machineId ?? null;
     const workspacePath = params.workspacePath ?? null;
+    const relativePath = params.relativePath ?? undefined;
 
     React.useEffect(() => {
         let cancelled = false;
@@ -28,6 +30,7 @@ export function useWorkspaceFavicon(params: Readonly<{
             serverId,
             machineId,
             workspacePath,
+            relativePath,
         }).then((result) => {
             if (cancelled) return;
             setFavicon(result.status === 'found' ? result : null);
@@ -38,7 +41,7 @@ export function useWorkspaceFavicon(params: Readonly<{
         return () => {
             cancelled = true;
         };
-    }, [params.enabled, serverId, machineId, workspacePath]);
+    }, [params.enabled, serverId, machineId, workspacePath, relativePath]);
 
     return favicon;
 }

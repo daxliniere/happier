@@ -27,6 +27,8 @@ describe('appearance colours', () => {
         expect(mergeWorkspaceDisplay(initial, { color: null })).toEqual({ t: 'plain', v: { label: 'Before', extension: true } });
         expect(mergeWorkspaceDisplay(initial, { label: null })).toEqual({ t: 'plain', v: { color, extension: true } });
         expect(mergeWorkspaceDisplay({ t: 'plain', v: { color } }, { color: null })).toBeNull();
+        expect(mergeWorkspaceDisplay({ t: 'plain', v: { label: 'Before', iconPath: 'assets/icon.svg' } }, { iconPath: null })).toEqual({ t: 'plain', v: { label: 'Before' } });
+        expect(mergeWorkspaceDisplay({ t: 'plain', v: { iconPath: 'assets/old.svg' } }, { iconPath: 'assets/new.svg' })).toEqual({ t: 'plain', v: { iconPath: 'assets/new.svg' } });
         expect(() => mergeWorkspaceDisplay({ t: 'encrypted', c: 'unreadable' }, { label: 'After' })).toThrow();
     });
 });

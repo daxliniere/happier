@@ -332,6 +332,8 @@ function buildRowLabelSignature(labels: ReadonlyMap<string, string>): string {
 function buildReachableDisplaySignature(displayByKey: ReadonlyMap<string, Readonly<{
     machineId: string | null;
     machineLabel: string;
+    workspaceRootPath: string;
+    workspaceIconPath: string | null;
     workspaceSubtitle: string;
     workspaceSubtitleEllipsizeMode: 'head' | 'tail';
 }>>): string {
@@ -341,6 +343,8 @@ function buildReachableDisplaySignature(displayByKey: ReadonlyMap<string, Readon
             rowKey,
             display.machineId ?? '',
             display.machineLabel,
+            display.workspaceRootPath,
+            display.workspaceIconPath ?? '',
             display.workspaceSubtitle,
             display.workspaceSubtitleEllipsizeMode,
         ].join('\u0001'))
@@ -348,19 +352,21 @@ function buildReachableDisplaySignature(displayByKey: ReadonlyMap<string, Readon
 }
 
 function buildReachableDisplayRecord(displayByKey: ReadonlyMap<string, Readonly<{
+    machineId: string | null;
     machineLabel: string;
+    workspaceRootPath: string;
+    workspaceIconPath: string | null;
     workspaceSubtitle: string;
     workspaceSubtitleEllipsizeMode: 'head' | 'tail';
 }>>): SessionListRowPresentationSettings['reachableSessionDisplayByKey'] {
     if (displayByKey.size === 0) return EMPTY_REACHABLE_SESSION_DISPLAY_BY_KEY;
-    const record: Record<string, {
-        machineLabel: string;
-        workspaceSubtitle: string;
-        workspaceSubtitleEllipsizeMode: 'head' | 'tail';
-    }> = {};
+    const record: NonNullable<SessionListRowPresentationSettings['reachableSessionDisplayByKey']> = {};
     for (const [rowKey, display] of displayByKey.entries()) {
         record[rowKey] = {
+            machineId: display.machineId,
             machineLabel: display.machineLabel,
+            workspaceRootPath: display.workspaceRootPath,
+            workspaceIconPath: display.workspaceIconPath,
             workspaceSubtitle: display.workspaceSubtitle,
             workspaceSubtitleEllipsizeMode: display.workspaceSubtitleEllipsizeMode,
         };
@@ -594,6 +600,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         workspaceLabelsV1,
         setWorkspaceLabelsV1,
         setWorkspaceColor,
+        setWorkspaceIcon,
         setSessionAppearance,
         workspaceFaviconsEnabled,
         workspaceMachineSubtitlesEnabled,
@@ -932,6 +939,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             hasMultipleMachines,
             reachableSessionDisplayByKey: reachableSessionDisplayByKeyRecord,
             folderViewEnabled,
+            workspaceFaviconsEnabled: workspaceFaviconsEnabled !== false,
             // Placeholders: SessionListRowModelBoundary overlays the live
             // shared-clock values per row. Keeping them out of this memo's
             // identity avoids re-creating the settings object on every tick.
@@ -961,6 +969,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         showPinnedServerBadge,
         showServerBadge,
         theme.colors.status,
+        workspaceFaviconsEnabled,
     ]);
     const handleVirtualizedListLayout = React.useCallback((event: LayoutChangeEvent) => {
         handleTreeListLayout(event);
@@ -1946,6 +1955,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                         onRenameWorkspace={handleRenameWorkspace}
                         onResetWorkspaceName={handleResetWorkspaceName}
                         onSetWorkspaceColor={setWorkspaceColor}
+                        onSetWorkspaceIcon={setWorkspaceIcon}
                         onCreateSession={() => handleCreateSessionFromProject(item)}
                         onAddFolder={folderActionsEnabled && resolveDurableWorkspaceRefForSessionListHeader(item)
                             ? () => handleAddFolderToProject(item)
@@ -2000,6 +2010,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         handleRenameSessionFolder,
         handleResetWorkspaceName,
         setWorkspaceColor,
+        setWorkspaceIcon,
         handleToggleCollapse,
         hasMultipleMachines,
         getRowMoveActionHandlers,
