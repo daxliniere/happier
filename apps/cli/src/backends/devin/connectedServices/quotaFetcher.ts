@@ -1,6 +1,7 @@
 import { homedir, platform } from 'node:os';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 
 import {
   buildConnectedServiceCredentialRecord,
@@ -51,6 +52,44 @@ export function resolveDevinCredentialsPath(env: NodeJS.ProcessEnv): string {
     return join(readString(env.APPDATA) ?? join(homedir(), 'AppData', 'Roaming'), 'devin', 'credentials.toml');
   }
   return join(readString(env.XDG_DATA_HOME) ?? join(homedir(), '.local', 'share'), 'devin', 'credentials.toml');
+}
+
+
+function compareDevinCliVersions(left: string, right: string): number {
+  const leftParts = left.split('.').map((part) => Number(part));
+  const rightParts = right.split('.').map((part) => Number(part));
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
+    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+function resolveInstalledDevinCliVersion(env: NodeJS.ProcessEnv): string {
+  try {
+    const versionsDir = join(dirname(resolveDevinCredentialsPath(env)), 'cli', '_versions');
+    const versions = readdirSync(versionsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() && /^\d+(?:\.\d+)*$/.test(entry.name))
+      .map((entry) => entry.name)
+      .sort(compareDevinCliVersions);
+    if (versions.length > 0) return versions[versions.length - 1]!;
+  } catch {
+    // Fall through to the executable path.
+  }
+  const executable = platform() === 'win32' ? 'devin.exe' : 'devin';
+  for (const entry of (env.PATH ?? '').split(delimiter)) {
+    if (!entry.trim()) continue;
+    try {
+      const candidate = join(entry, executable);
+      if (!existsSync(candidate)) continue;
+      const resolved = realpathSync(candidate);
+      const match = resolved.match(/[\\/]_versions[\\/]([^\\/]+)[\\/]bin[\\/]devin(?:\.exe)?$/);
+      if (match?.[1]) return match[1];
+    } catch {
+      // Try the next PATH entry.
+    }
+  }
+  return '3000.15.14';
 }
 
 export async function readDevinLocalCredentials(env: NodeJS.ProcessEnv): Promise<Readonly<{
@@ -210,6 +249,7 @@ export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostPa
         });
       }
       const apiServerUrl = readCredentialApiServerUrl(record);
+      const cliVersion = resolveInstalledDevinCliVersion(host.env);
       let response: Response;
       try {
         response = await fetch(`${apiServerUrl}${GET_USER_STATUS_PATH}`, {
@@ -223,9 +263,10 @@ export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostPa
             metadata: {
               apiKey: record.token.token,
               ideName: 'devin-cli',
-              ideVersion: 'devin-cli',
-              extensionName: 'devin-cli',
-              extensionVersion: 'devin-cli',
+              ideType: 'chisel',
+              ideVersion: cliVersion,
+              extensionName: 'chisel',
+              extensionVersion: cliVersion,
               locale: 'en-US',
             },
           }),

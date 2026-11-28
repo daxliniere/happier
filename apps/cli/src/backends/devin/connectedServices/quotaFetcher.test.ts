@@ -101,7 +101,14 @@ describe('createDevinQuotaFetcher', () => {
         headers: expect.objectContaining({ 'Connect-Protocol-Version': '1', 'Content-Type': 'application/json' }),
       }));
       const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown[] | undefined)?.[1] && ((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).body));
-      expect(body.metadata.apiKey).toBe('devin-session-token$test-token');
+      expect(body.metadata).toMatchObject({
+        apiKey: 'devin-session-token$test-token',
+        ideName: 'devin-cli',
+        ideType: 'chisel',
+        extensionName: 'chisel',
+      });
+      expect(body.metadata.ideVersion).toMatch(/^3000\./);
+      expect(body.metadata.extensionVersion).toBe(body.metadata.ideVersion);
       expect(snapshot).toMatchObject({ activeAccountId: 'user-123', planLabel: 'Max' });
       expect(snapshot?.meters[0]).toMatchObject({ meterId: 'weekly', remainingPct: 92 });
     } finally {
