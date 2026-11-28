@@ -125,6 +125,23 @@ describe('selectProviderUsageDisplaySnapshot', () => {
     }));
   });
 
+  it('projects Devin native account usage through its usage-only service id', () => {
+    const usage = accountUsageSnapshot({ providerId: 'devin' });
+
+    const source = selectProviderUsageDisplaySnapshot({
+      providerId: 'devin',
+      metadataRecordIds: [usage.recordId],
+      accountUsageSnapshotsByRecordId: { [usage.recordId]: usage },
+      connectedServiceProfileRef: null,
+      connectedServiceQuotaView: null,
+    });
+
+    expect(source?.snapshot).toEqual(expect.objectContaining({
+      serviceId: 'devin',
+      providerId: 'devin',
+    }));
+  });
+
   it('keeps the connected-service quota view authoritative when a published quota ref also has native account usage metadata', () => {
     const usage = accountUsageSnapshot({
       meters: [meter({ meterId: 'native-weekly', used: 70, limit: 100 })],
