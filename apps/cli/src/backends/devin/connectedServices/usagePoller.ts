@@ -79,6 +79,12 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
   let lastSnapshot: ProviderAccountUsageSnapshotV1 | null = null;
   let inFlight: Promise<void> | null = null;
   const recordedSnapshotKeyBySessionId = new Map<string, string>();
+  const publishedRecordIdBySessionId = new Map<string, string>();
+  const publishRecordId: typeof params.publishRecordId = async (input) => {
+    if (publishedRecordIdBySessionId.get(input.sessionId) === input.recordId) return;
+    await params.publishRecordId(input);
+    publishedRecordIdBySessionId.set(input.sessionId, input.recordId);
+  };
 
   return async () => {
     const active = inFlight;
@@ -101,7 +107,10 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
 
       const activeSessionIds = new Set(sessionIds);
       for (const sessionId of recordedSnapshotKeyBySessionId.keys()) {
-        if (!activeSessionIds.has(sessionId)) recordedSnapshotKeyBySessionId.delete(sessionId);
+        if (!activeSessionIds.has(sessionId)) {
+          recordedSnapshotKeyBySessionId.delete(sessionId);
+          publishedRecordIdBySessionId.delete(sessionId);
+        }
       }
       const snapshotKey = `${snapshot.recordId}\u0000${snapshot.fetchedAtMs}`;
       await Promise.all(sessionIds.map(async (sessionId) => {
@@ -110,7 +119,7 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
           getChildren: params.getChildren,
           store: params.store,
           persistence: params.persistence,
-          publishRecordId: params.publishRecordId,
+          publishRecordId,
           sourceProviderAccountId: snapshot.recordKey.accountSubjectId,
           sessionId,
           snapshot,

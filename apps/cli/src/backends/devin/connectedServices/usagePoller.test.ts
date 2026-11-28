@@ -5,10 +5,10 @@ import { createProviderAccountUsageStore } from '@/daemon/connectedServices/acco
 
 import { createDevinUsageLimitsPoller, selectDevinUsagePollSessions } from './usagePoller';
 
-function snapshot(): ProviderAccountUsageSnapshotV1 {
+function snapshot(accountSubjectId = 'user-123', observedAtMs = 1_000): ProviderAccountUsageSnapshotV1 {
   const recordKey = {
     providerId: 'devin',
-    accountSubjectId: 'user-123',
+    accountSubjectId,
     subjectKind: 'account' as const,
     quotaScope: 'account' as const,
   };
@@ -17,9 +17,9 @@ function snapshot(): ProviderAccountUsageSnapshotV1 {
     recordId: buildProviderAccountUsageRecordId(recordKey),
     recordKey,
     providerId: 'devin',
-    accountSubject: { kind: 'providerSubject', id: 'user-123' },
-    observedAtMs: 1_000,
-    fetchedAtMs: 1_000,
+    accountSubject: { kind: 'providerSubject', id: accountSubjectId },
+    observedAtMs,
+    fetchedAtMs: observedAtMs,
     staleAfterMs: 60_000,
     source: 'providerHttp',
     confidence: 'confirmed',
@@ -48,11 +48,17 @@ describe('createDevinUsageLimitsPoller', () => {
     const publishRecordId = vi.fn(async () => {});
     const store = createProviderAccountUsageStore();
     const recordInBandSnapshot = vi.fn(async () => ({ status: 'already_persisted' as const, reason: 'test' }));
-    const fetchSnapshot = vi.fn(async () => usage);
+    const refreshed = snapshot('user-123', 2_000);
+    const changedAccount = snapshot('user-456', 3_000);
+    const fetchSnapshot = vi.fn()
+      .mockResolvedValueOnce(usage)
+      .mockResolvedValueOnce(refreshed)
+      .mockResolvedValue(changedAccount);
     let now = 10_000_000;
+    const activeSessions = [{ sessionId: 'session-1' }, { sessionId: 'session-2' }];
     const poll = createDevinUsageLimitsPoller({
-      getSessions: () => [{ sessionId: 'session-1' }, { sessionId: 'session-2' }],
-      getChildren: () => [{ happySessionId: 'session-1' }, { happySessionId: 'session-2' }],
+      getSessions: () => activeSessions,
+      getChildren: () => activeSessions.map(({ sessionId }) => ({ happySessionId: sessionId })),
       store,
       persistence: { recordInBandSnapshot },
       publishRecordId,
@@ -72,5 +78,56 @@ describe('createDevinUsageLimitsPoller', () => {
     now += 5 * 60_000;
     await poll();
     expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+    expect(recordInBandSnapshot).toHaveBeenCalledTimes(4);
+    expect(publishRecordId).toHaveBeenCalledTimes(2);
+
+    activeSessions.push({ sessionId: 'session-3' });
+    await poll();
+    expect(publishRecordId).toHaveBeenCalledTimes(3);
+    expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-3', recordId: usage.recordId });
+
+    now += 5 * 60_000;
+    await poll();
+    expect(fetchSnapshot).toHaveBeenCalledTimes(3);
+    expect(publishRecordId).toHaveBeenCalledTimes(6);
+    expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-1', recordId: changedAccount.recordId });
+    expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-2', recordId: changedAccount.recordId });
+    expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-3', recordId: changedAccount.recordId });
+  });
+
+  it('retries session metadata publication after a failed publish attempt', async () => {
+    const first = snapshot('user-123', 1_000);
+    const second = snapshot('user-123', 2_000);
+    const third = snapshot('user-123', 3_000);
+    const publishRecordId = vi.fn()
+      .mockRejectedValueOnce(new Error('metadata write failed'))
+      .mockResolvedValue(undefined);
+    const fetchSnapshot = vi.fn()
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce(second)
+      .mockResolvedValue(third);
+    let now = 10_000_000;
+    const poll = createDevinUsageLimitsPoller({
+      getSessions: () => [{ sessionId: 'session-1' }],
+      getChildren: () => [{ happySessionId: 'session-1' }],
+      store: createProviderAccountUsageStore(),
+      persistence: { recordInBandSnapshot: vi.fn(async () => ({ status: 'already_persisted' as const, reason: 'test' })) },
+      publishRecordId,
+      fetchSnapshot,
+      now: () => now,
+    });
+
+    await poll();
+    await vi.waitFor(() => expect(publishRecordId).toHaveBeenCalledTimes(1));
+
+    now += 5 * 60_000;
+    await poll();
+    await vi.waitFor(() => expect(publishRecordId).toHaveBeenCalledTimes(2));
+    expect(publishRecordId).toHaveBeenLastCalledWith({ sessionId: 'session-1', recordId: first.recordId });
+
+    now += 5 * 60_000;
+    await poll();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(publishRecordId).toHaveBeenCalledTimes(2);
   });
 });
