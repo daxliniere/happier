@@ -50,6 +50,7 @@ import {
     recordSessionTurnInProgress,
     surfacePrimarySessionRuntimeIssue,
 } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
+import { notifyUnavailableSessionModel } from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
 import {
     resolveRecoverableTurnFailureRetryDecision,
     resolveRecoverableTurnFailureSecondFailure,
@@ -1860,21 +1861,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // retired (turns then fail with model_not_found). The published controls already resolve an
         // unoffered model to the offered default; adopt that same resolution for turn/start so the
         // picker and the runtime cannot disagree. Skip when the model changed meanwhile.
-        if (
-            !snapshot?.modelsObserved
-            || !requestedModelId
-            || currentModelId !== requestedModelId
-            || !snapshot.currentModelId
-            || snapshot.availableModels.some((model) => model.id === requestedModelId)
-        ) return;
-        currentModelId = snapshot.currentModelId;
-        logger.warnFile('[codex-app-server] Recorded thread model is not offered; using the offered default', {
-            recordedModelId: requestedModelId,
-            modelId: currentModelId,
-        });
-        params.session.sendSessionEvent?.({
-            type: 'message',
-            message: `Codex no longer offers the model ${requestedModelId} recorded for this chat, so Happier is using ${currentModelId} instead. You can choose another model in the model picker.`,
+        if (!snapshot?.modelFallback || currentModelId !== requestedModelId || shouldPublish?.() === false) return;
+        currentModelId = snapshot.modelFallback.modelId;
+        notifyUnavailableSessionModel({
+            provider: 'codex-app-server',
+            fallback: snapshot.modelFallback,
+            sendSessionEvent: (event) => params.session.sendSessionEvent?.(event),
         });
     };
 

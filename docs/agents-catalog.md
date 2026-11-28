@@ -335,6 +335,12 @@ freshness. Config-derived model catalogs use
 the same distinction. Cursor's backend owns its merged standard/proprietary catalog, so the generic
 config publisher does not publish a competing standard-only list.
 
+In development source, session launch and resume can substitute an offered model when the runtime
+observes a catalog for the active provider and finds the stored or native model missing. The CLI
+shares the replacement decision and session notice across runtimes. Cached picker metadata,
+Happier's static catalogs, and failed probes cannot establish that a model is unavailable. The
+provider runtime owns discovery and applies the replacement before sending a prompt.
+
 Pi catalog discovery (development source) runs through a shared extension inside the selected Pi
 process. Preflight uses a no-input, no-session print invocation; runtime refresh runs in the background
 on Pi's session-start event. Both await the same authenticated Pi model registry refresh before

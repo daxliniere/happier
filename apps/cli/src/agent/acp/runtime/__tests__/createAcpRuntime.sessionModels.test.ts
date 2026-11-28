@@ -11,6 +11,130 @@ import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { createFakeAcpRuntimeBackend } from '@/testkit/backends/acpRuntimeBackend';
 
 describe('createAcpRuntime (session models)', () => {
+  it.each([true, false])('uses only the catalog observed by the opened runtime for stored model fallback (observed=%s)', async (observed) => {
+    const selected: string[] = [];
+    const notices: string[] = [];
+    const models = {
+      currentModelId: 'offered',
+      availableModels: [{ id: 'offered', name: 'Offered' }],
+    };
+    const { session, getMetadata } = createSessionClientWithMetadata({
+      initialMetadata: {
+        ...createTestMetadata(),
+        modelOverrideV1: { v: 1, modelId: 'retired', updatedAt: 1 },
+        sessionModelsV1: { v: 1, provider: 'qwen', updatedAt: 1, ...models },
+      },
+    });
+    const backend = createFakeAcpRuntimeBackend({
+      async startSession() {
+        if (observed) backend.emit({ type: 'event', name: 'session_models_state', payload: models });
+        return { sessionId: 'sess_main' };
+      },
+      async setSessionModel(_sessionId, modelId) {
+        selected.push(modelId);
+      },
+    });
+    const runtime = createAcpRuntime({
+      provider: 'qwen',
+      directory: '/tmp',
+      session: {
+        ...session,
+        getMetadataSnapshot: getMetadata,
+        sendSessionEvent: (event) => {
+          if (event.type === 'message') notices.push(event.message);
+        },
+      },
+      messageBuffer: new MessageBuffer(),
+      mcpServers: {},
+      permissionHandler: createApprovedPermissionHandler(),
+      onThinkingChange: () => {},
+      ensureBackend: async () => backend,
+    });
+
+    await runtime.startOrLoad({ resumeId: null });
+    if (observed) await runtime.setSessionModel('retired');
+
+    expect(selected).toEqual(observed ? [] : ['retired']);
+    expect(notices).toHaveLength(observed ? 1 : 0);
+    if (observed) expect(notices[0]).toMatch(/retired.*offered/i);
+  });
+
+  it('uses newly observed models before the next prompt without overwriting a newer selection', async () => {
+    const backend = createFakeAcpRuntimeBackend();
+    const selected: string[] = [];
+    const runtime = createAcpRuntime({
+      provider: 'qwen',
+      directory: '/tmp',
+      session: createBasicSessionClient(),
+      messageBuffer: new MessageBuffer(),
+      mcpServers: {},
+      permissionHandler: createApprovedPermissionHandler(),
+      onThinkingChange: () => {},
+      ensureBackend: async () => ({
+        ...backend,
+        async setSessionModel(_sessionId, modelId) {
+          selected.push(modelId);
+        },
+      }),
+    });
+    const observeModels = () => backend.emit({
+      type: 'event',
+      name: 'session_models_state',
+      payload: {
+        currentModelId: 'retired',
+        availableModels: [{ id: 'offered', name: 'Offered' }],
+      },
+    });
+
+    await runtime.startOrLoad({});
+    expect(selected).toEqual([]);
+    observeModels();
+    await runtime.sendPrompt('continue');
+    expect(selected).toEqual(['offered']);
+
+    await runtime.reset();
+    await runtime.startOrLoad({});
+    await runtime.setSessionModel('new-selection');
+    observeModels();
+    await runtime.sendPrompt('continue');
+    expect(selected).toEqual(['offered', 'new-selection']);
+  });
+
+  it('surfaces a stored model rejection when the runtime has no catalog to choose a replacement', async () => {
+    const selected: string[] = [];
+    const notices: string[] = [];
+    const runtime = createAcpRuntime({
+      provider: 'qwen',
+      directory: '/tmp',
+      session: {
+        ...createBasicSessionClient(),
+        sendSessionEvent: (event) => {
+          if (event.type === 'message') notices.push(event.message);
+        },
+      },
+      messageBuffer: new MessageBuffer(),
+      mcpServers: {},
+      permissionHandler: createApprovedPermissionHandler(),
+      onThinkingChange: () => {},
+      startupOverrides: { model: { modelId: 'retired' } },
+      ensureBackend: async () => createFakeAcpRuntimeBackend({
+        async setSessionModel(_sessionId, modelId) {
+          selected.push(modelId);
+          throw new Error('Model not found. private-provider-details');
+        },
+        async setSessionConfigOption() {
+          throw new Error('Config options are unsupported');
+        },
+      }),
+    });
+
+    await runtime.startOrLoad({});
+
+    expect(selected).toEqual(['retired']);
+    expect(notices).toEqual([expect.stringMatching(/model.*not available/i)]);
+    expect(notices[0]).not.toContain('private-provider-details');
+  });
+
   it('publishes ACP session models into session metadata', async () => {
     const backend = createFakeAcpRuntimeBackend();
     const { session, metadataUpdates, getMetadata } = createSessionClientWithMetadata({

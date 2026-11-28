@@ -109,6 +109,7 @@ vi.mock('@/ui/logger', () => ({
         debug: vi.fn(),
         debugLargeJson: vi.fn(),
         infoFile: vi.fn(),
+        warnFile: vi.fn(),
         infoDeveloper: vi.fn(),
         warn: vi.fn(),
         logFilePath: '/tmp/happier.log',
@@ -820,6 +821,69 @@ describe('runClaude startup metadata ordering', () => {
             expect.not.objectContaining({ reasoningEffort: expect.anything(), ultracode: expect.anything() }),
         ]);
         expect(probeClaudeInstalledRuntimeCapabilitiesMock).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        { observation: 'complete', hasMore: false, status: 200, usesReplacement: true },
+        { observation: 'partial', hasMore: true, status: 200, usesReplacement: false },
+        { observation: 'failed', hasMore: false, status: 503, usesReplacement: false },
+    ])('resolves the resumed model after a $observation inventory observation', async ({ hasMore, status, usesReplacement }) => {
+        vi.stubEnv('ANTHROPIC_API_KEY', 'test-model-catalog-key');
+        vi.stubEnv('ANTHROPIC_AUTH_TOKEN', '');
+        vi.stubEnv('ANTHROPIC_OAUTH_TOKEN', '');
+        vi.stubEnv('ANTHROPIC_BASE_URL', '');
+        vi.stubEnv('CLAUDE_CODE_USE_ANTHROPIC_AWS', '');
+        vi.stubEnv('CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD', '');
+        vi.stubEnv('CLAUDE_CODE_USE_BEDROCK', '');
+        vi.stubEnv('CLAUDE_CODE_USE_VERTEX', '');
+        vi.stubEnv('CLAUDE_CODE_USE_FOUNDRY', '');
+        vi.stubEnv('CLAUDE_CODE_USE_MANTLE', '');
+        vi.stubEnv('HAPPIER_CLAUDE_DYNAMIC_MODEL_PROBE_ENABLED', '1');
+        const oldModel = 'claude-sonnet-4-20250514';
+        const replacement = 'claude-sonnet-4-6';
+        const cachedModel = usesReplacement ? oldModel : replacement;
+        const fetchModels = vi.fn()
+            .mockImplementationOnce(async () => Response.json({ data: [{ id: cachedModel }], has_more: false }))
+            .mockImplementation(async () => Response.json({ data: [{ id: replacement }], has_more: hasMore }, { status }));
+        vi.stubGlobal('fetch', fetchModels);
+        initializeRuntimeOverridesSynchronizerMock.mockImplementationOnce(async () => createRuntimeOverridesSynchronizer({
+            seedFromSession: vi.fn(async () => {}),
+        }));
+        const { resolveClaudeModelCatalogResolution } = await import('./models/resolveClaudeModelCatalog');
+        const { loop } = await import('./loop');
+        const { runClaude } = await import('./runClaude');
+        const offered = await resolveClaudeModelCatalogResolution({ timeoutMs: 1_000 });
+        expect(offered.models).toEqual([expect.objectContaining({ id: cachedModel })]);
+        const records: Array<string | undefined> = [];
+        vi.mocked(loop).mockImplementationOnce(async (params) => {
+            records.push(params.initialClaudeUnifiedTerminalMode?.model);
+            vi.spyOn(params.messageQueue, 'push').mockImplementation((_text, mode) => {
+                records.push(mode.model);
+            });
+            const handler = lastSessionClient?.onUserMessage.mock.calls[0]?.[0];
+            await handler?.({ content: { type: 'text', text: 'Continue' }, meta: { model: oldModel } });
+            return 0;
+        });
+        try {
+            const run = runClaude(testCredentials, {
+                startedBy: 'daemon',
+                startingMode: 'remote',
+                existingSessionId: 'session-attach',
+                modelId: oldModel,
+            });
+            await waitFor(() => applyStartupMetadataUpdateToSessionMock.mock.calls.length === 1);
+            metadataUpdateDeferred.resolve();
+            await run;
+
+            const expectedModel = usesReplacement ? replacement : oldModel;
+            expect(records).toEqual([expectedModel, expectedModel]);
+            expect(lastSessionClient?.sendSessionEvent.mock.calls.filter(([event]) =>
+                event.type === 'message' && event.message.includes(oldModel) && event.message.includes(replacement),
+            )).toHaveLength(usesReplacement ? 1 : 0);
+        } finally {
+            vi.unstubAllGlobals();
+            vi.unstubAllEnvs();
+        }
     });
 
     it('retains discovered model effort evidence for the initial ordinary launch after readiness', async () => {

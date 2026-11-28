@@ -3069,9 +3069,22 @@ describe('createOpenCodeServerRuntime', () => {
     }
   });
 
-  it('does not pass an explicit Anthropic retired model override to OpenCode prompt_async', async () => {
+  it('uses the offered replacement for a stored retired Anthropic model and reports the switch', async () => {
     const client = createFakeClient();
+    client.providersList = vi.fn(async () => ([{
+      id: 'anthropic',
+      env: ['ANTHROPIC_API_KEY'],
+      models: {
+        'claude-3-5-haiku-20241022': { id: 'claude-3-5-haiku-20241022', status: 'active' },
+        'claude-haiku-4-5-20251001': { id: 'claude-haiku-4-5-20251001', status: 'active' },
+        'claude-sonnet-4-6': { id: 'claude-sonnet-4-6', status: 'active' },
+      },
+    }]));
     const session = createFakeSession();
+    await session.updateMetadata((previous: object) => ({
+      ...previous,
+      modelOverrideV1: { v: 1, updatedAt: 1, modelId: 'anthropic/claude-3-5-haiku-20241022' },
+    }));
     const runtime = createOpenCodeServerRuntime({
       directory: '/tmp',
       session,
@@ -3087,27 +3100,105 @@ describe('createOpenCodeServerRuntime', () => {
     await runtime.setSessionModel('anthropic/claude-3-5-haiku-20241022');
     runtime.beginTurn();
 
-    const promptPromise = (runtime as any).sendPromptWithMeta({ text: 'hello' });
+    const promptPromise = (runtime as unknown as OpenCodeRuntimePromptHarness).sendPromptWithMeta({ text: 'hello' });
+    void promptPromise.catch(() => undefined);
+    try {
+      await expect.poll(() => client.sessionPromptAsync.mock.calls.length).toBe(1);
+      expect(readOpenCodePromptAsyncCall(client, 0)).toMatchObject({
+        sessionId: 'ses_1',
+        model: { providerID: 'anthropic', modelID: 'claude-haiku-4-5-20251001' },
+        parts: [{ type: 'text', text: 'hello' }],
+      });
+      expect(session.sendSessionEvent).toHaveBeenCalledWith({
+        type: 'message',
+        message: expect.stringMatching(/anthropic\/claude-3-5-haiku-20241022.*anthropic\/claude-haiku-4-5-20251001/),
+      });
+      await emitTerminalAssistantAndIdle(client, { messageId: 'msg_asst_1' });
+      await expect(promptPromise).resolves.toBeUndefined();
+    } finally {
+      await runtime.reset();
+    }
+  });
 
-    await expect.poll(() => client.sessionPromptAsync.mock.calls.length).toBe(1);
-    const firstCall = (client.sessionPromptAsync as any).mock.calls[0]?.[0] as any;
-    expect(firstCall).toMatchObject({
-      sessionId: 'ses_1',
-      parts: [{ type: 'text', text: 'hello' }],
-    });
-    expect(firstCall.model).toBeUndefined();
-
-    client.__emit({
+  it.each([
+    { generation: 'v1', inventoryAvailable: true, nativeModelChanged: false },
+    { generation: 'v2', inventoryAvailable: true, nativeModelChanged: false },
+    { generation: 'v2', inventoryAvailable: false, nativeModelChanged: false },
+    { generation: 'v2', inventoryAvailable: true, nativeModelChanged: true },
+  ] as const)('resolves the recorded OpenCode $generation model (inventory $inventoryAvailable, changed $nativeModelChanged)', async ({ generation, inventoryAvailable, nativeModelChanged }) => {
+    const client = createFakeClient();
+    client.getApiGeneration.mockResolvedValue(generation);
+    const retired = { providerID: 'openai', id: 'gpt-retired' };
+    client.sessionGet.mockImplementation(async ({ sessionId }) => ({
+      id: sessionId,
+      ...(generation === 'v2' ? { model: nativeModelChanged ? { providerID: 'openai', id: 'gpt-5.2' } : retired } : {}),
+    }));
+    if (nativeModelChanged) {
+      client.sessionGet.mockImplementationOnce(async ({ sessionId }) => ({ id: sessionId, model: retired }));
+    }
+    if (generation === 'v1') {
+      client.sessionMessagesList.mockResolvedValue([{
+        info: {
+          id: 'msg_previous',
+          role: 'user',
+          sessionID: 'ses_1',
+          time: { created: 1 },
+          model: { providerID: 'openai', modelID: 'gpt-retired' },
+        },
+        parts: [{ type: 'text', text: 'previous prompt' }],
+      }]);
+    }
+    const session = createFakeSession();
+    if (!inventoryAvailable) {
+      client.providersList.mockRejectedValue(new Error('provider inventory unavailable'));
+      await session.updateMetadata((previous: object) => ({
+        ...previous,
+        sessionModelsV1: {
+          v: 1,
+          provider: 'opencode',
+          updatedAt: 1,
+          currentModelId: 'openai/gpt-5.2',
+          availableModels: [{ id: 'openai/gpt-5.2', name: 'GPT-5.2' }],
+        },
+      }));
+    }
+    const runtime = createOpenCodeServerRuntime({
       directory: '/tmp',
-      payload: { type: 'message.part.updated', properties: { part: { id: 'part_1', type: 'text', sessionID: 'ses_1' } } },
+      session,
+      messageBuffer: new MessageBuffer(),
+      mcpServers: {},
+      permissionHandler: createFakePermissionHandler() as unknown as ProviderEnforcedPermissionHandler,
+      onThinkingChange: vi.fn(),
+    }, {
+      createClient: async () => client as unknown as OpenCodeServerRuntimeClient,
     });
-    client.__emit({
-      directory: '/tmp',
-      payload: { type: 'message.part.delta', properties: { sessionID: 'ses_1', messageID: 'msg_asst_1', partID: 'part_1', delta: 'ok' } },
-    });
-    await emitTerminalAssistantAndIdle(client, { messageId: 'msg_asst_1' });
 
-    await expect(promptPromise).resolves.toBeUndefined();
+    try {
+      await runtime.startOrLoad({ resumeId: 'ses_1', importHistory: false });
+      runtime.beginTurn();
+      const prompt = (runtime as unknown as OpenCodeRuntimePromptHarness).sendPromptWithMeta({ text: 'hello' });
+      void prompt.catch(() => undefined);
+
+      await expect.poll(() => client.sessionPromptAsync.mock.calls.length).toBe(1);
+      const expectReplacement = inventoryAvailable && !nativeModelChanged;
+      expect(readOpenCodePromptAsyncCall(client, 0)).toMatchObject({
+        sessionId: 'ses_1',
+        model: expectReplacement ? { providerID: 'openai', modelID: 'gpt-5.2' } : undefined,
+      });
+      const modelSwitchNotice = {
+        type: 'message',
+        message: expect.stringMatching(/openai\/gpt-retired.*openai\/gpt-5.2/),
+      };
+      if (expectReplacement) {
+        expect(session.sendSessionEvent).toHaveBeenCalledWith(modelSwitchNotice);
+      } else {
+        expect(session.sendSessionEvent).not.toHaveBeenCalledWith(modelSwitchNotice);
+      }
+      await emitTerminalAssistantAndIdle(client, { messageId: 'msg_asst_replacement' });
+      await expect(prompt).resolves.toBeUndefined();
+    } finally {
+      await runtime.reset();
+    }
   });
 
   it('rejects a qualified model absent from an authoritative provider inventory before prompt_async', async () => {
@@ -3160,6 +3251,7 @@ describe('createOpenCodeServerRuntime', () => {
       provider: 'opencode',
       issue: expect.objectContaining({
         source: 'provider_session_error',
+        sanitizedPreview: 'Model not found: openai-codex/gpt-5.6-luna',
         providerTurnId: expect.any(String),
       }),
       providerTurnId: expect.any(String),

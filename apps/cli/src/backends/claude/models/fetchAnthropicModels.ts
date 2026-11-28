@@ -136,6 +136,8 @@ export type FetchAnthropicModelsParams = CatalogProbeLifecycle & Readonly<{
   apiKeyHelperValue?: string | null;
   /** Anthropic-compatible endpoint root (`ANTHROPIC_BASE_URL`). Defaults to the Anthropic host. */
   baseUrl?: string | null;
+  /** Absence-based decisions need an explicit final page with every ID parsed. */
+  requireComplete?: boolean;
   userAgent?: string;
   /** Injectable for tests; defaults to global fetch. */
   fetchImpl?: typeof fetch;
@@ -200,6 +202,13 @@ export async function fetchAnthropicModels(
       const entries = parseAnthropicModelsResponse(body);
       if (entries === null) {
         logModelProbeFailure({ scope: 'claude', reason: 'models-api-unrecognized-response', details: { host }, signal: params.signal });
+      }
+      const page = readObject(body);
+      if (params.requireComplete && (
+        page?.has_more !== false || !Array.isArray(page.data) || entries?.length !== page.data.length
+      )) {
+        logModelProbeFailure({ scope: 'claude', reason: 'models-api-incomplete-inventory', details: { host }, signal: params.signal });
+        return null;
       }
       return entries;
     });

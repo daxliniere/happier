@@ -84,6 +84,8 @@ const {
   const fakeBackend = {
     onMessage: vi.fn(),
     startSession: vi.fn(async () => ({ sessionId: 'gemini-acp-session-1' })),
+    getSessionModelState: vi.fn<() => { currentModelId: string; availableModels: { id: string }[] } | null>(() => null),
+    setSessionModel: vi.fn(async (_sessionId: string, _modelId: string) => undefined),
     cancel: vi.fn(async () => undefined),
     sendPromptWithEvidence: vi.fn(async () => ({ kind: 'accepted_without_exact_final_response' as const })),
     waitForResponseComplete: vi.fn<() => Promise<AcpTurnOutcome>>(),
@@ -231,6 +233,7 @@ vi.mock('@/ui/logger', () => ({
     infoFile: vi.fn(),
     debugLargeJson: vi.fn(),
     warn: vi.fn(),
+    warnFile: vi.fn(),
     infoDeveloper: vi.fn(),
     getLogPath: vi.fn(() => '/tmp/happier-gemini-test.log'),
   },
@@ -646,6 +649,25 @@ describe('runGemini input consumer migration', () => {
       currentUserEmail: 'selected-account@example.com',
     }));
     expect(resolveConnectedServiceCredentials).not.toHaveBeenCalled();
+  });
+
+  it('applies an offered model before the first Gemini turn when the ACP session reports the requested model is absent', async () => {
+    fakeBackend.getSessionModelState.mockReturnValueOnce({
+      currentModelId: 'gemini-2.5-pro',
+      availableModels: [{ id: 'gemini-3-flash' }],
+    });
+    const { runGemini } = await import('./runGemini');
+
+    await runGemini({ credentials });
+
+    expect(fakeBackend.setSessionModel).toHaveBeenCalledWith(expect.any(String), 'gemini-3-flash');
+    expect(fakeBackend.setSessionModel.mock.invocationCallOrder[0]).toBeLessThan(
+      sendGeminiPromptWithRetryMock.mock.invocationCallOrder[0]!,
+    );
+    expect(getFakeSession().sendSessionEvent).toHaveBeenCalledWith({
+      type: 'message',
+      message: expect.stringContaining('Happier is using gemini-3-flash'),
+    });
   });
 
   it('routes Gemini waits and post-turn drains through the session provider input consumer', async () => {

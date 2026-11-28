@@ -105,6 +105,10 @@ import {
 import { resolveShouldPrependAppendSystemPromptOnNextFreshSessionPrompt } from '@/backends/gemini/runtime/freshSessionSystemPromptState';
 import { sendGeminiPromptWithRetry } from '@/backends/gemini/runtime/sendGeminiPromptWithRetry';
 import {
+  notifyUnavailableSessionModel,
+  resolveUnavailableSessionModel,
+} from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
+import {
   createGeminiAcpProviderInputOutcomeBridge,
   type GeminiAcpProviderInputOutcomeBridge,
 } from '@/backends/gemini/runtime/geminiAcpProviderInputOutcome';
@@ -511,6 +515,8 @@ export async function runGemini(opts: {
   let explicitAbortPromise: Promise<boolean> | null = null;
   let shouldExit = false;
   let geminiBackend: GeminiBackendResult['backend'] | null = null;
+  let modelFallbackCheckedBackend: GeminiBackendResult['backend'] | null = null;
+  let sessionFallbackModelId: string | null = null;
   const providerTurnEventSubscription: { unsubscribe: (() => void) | null } = { unsubscribe: null };
   let providerInputConsumer: SessionProviderInputConsumer<GeminiMode, string> | null = null;
   let providerInputAdmissionClosed = false;
@@ -1083,6 +1089,30 @@ export async function runGemini(opts: {
           throw new Error('Gemini backend or session not initialized');
         }
         
+        if (modelFallbackCheckedBackend !== geminiBackend) {
+          sessionFallbackModelId = null;
+          const models = geminiBackend.getSessionModelState();
+          const fallback = resolveUnavailableSessionModel({
+            requestedModelId: message.mode.model ?? models?.currentModelId,
+            offeredModels: models?.availableModels ?? null,
+            preferredModelId: models?.currentModelId,
+          });
+          if (fallback) {
+            if (models?.currentModelId !== fallback.modelId) {
+              await geminiBackend.setSessionModel(acpSessionId, fallback.modelId);
+            }
+            sessionFallbackModelId = fallback.modelId;
+            geminiTerminalUi.updateDisplayedModel(fallback.modelId, false);
+            conversationHistory.setCurrentModel(fallback.modelId);
+            notifyUnavailableSessionModel({
+              provider: 'gemini',
+              fallback,
+              sendSessionEvent: (event) => session.sendSessionEvent(event),
+            });
+          }
+          modelFallbackCheckedBackend = geminiBackend;
+        }
+
         let promptToSend = message.message;
         
         const replaySeedResolution = await resolveGeminiQueuedPromptWithReplaySeed({
@@ -1123,7 +1153,7 @@ export async function runGemini(opts: {
           abortSignal: abortController.signal,
           dispatch: async () => {
             const modelState = readNewestSessionModelsMetadataStateV1(session.getMetadataSnapshot());
-            appliedModelIdForPrompt = message.mode.model
+            appliedModelIdForPrompt = sessionFallbackModelId ?? message.mode.model
               ?? (modelState?.provider === 'gemini' ? modelState.currentModelId : null);
             didAttemptProviderSend = true;
             return await sendGeminiPromptWithRetry({

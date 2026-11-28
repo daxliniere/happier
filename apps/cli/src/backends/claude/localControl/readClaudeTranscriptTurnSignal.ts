@@ -1,4 +1,5 @@
 import type { LocalTurnLifecycleEvent } from '@/agent/localControl/turnLifecycle';
+import { buildSafeModelNotFoundPreview } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
 import type { RawJSONLines } from '@/backends/claude/types';
 import { isClaudeInternalTranscriptMessage } from '../utils/isClaudeInternalTranscriptMessage';
 import { readClaudeControlCommandRowShape } from '../utils/controlCommandRows';
@@ -129,11 +130,13 @@ export function readClaudeTranscriptTurnSignal(message: RawJSONLines): LocalTurn
       };
     }
     if (readBooleanFlag(message, 'isApiErrorMessage')) {
+      const modelNotFound = buildSafeModelNotFoundPreview(message)
+        ?? buildSafeModelNotFoundPreview(firstTextContent(readMessageRecord(message)?.content));
       return {
         type: 'turn_terminal',
         providerTurnId: null,
         reason: 'failed',
-        detail: 'api_error',
+        detail: modelNotFound ? 'model_not_found' : 'api_error',
         source: 'claude_transcript_api_error',
       };
     }

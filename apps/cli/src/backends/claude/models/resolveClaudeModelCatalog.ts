@@ -132,6 +132,8 @@ export type ResolveClaudeModelCatalogParams = CatalogProbeLifecycle & Readonly<{
   cwd?: string;
   onNativeCleanup?: RegisterNativeCatalogCleanup;
   bypassCache?: boolean;
+  /** Observe a complete inventory directly; prior snapshots only support presentation. */
+  requireComplete?: boolean;
   connectedServices?: ConnectedServiceBindingsV1 | null;
   credentials?: Credentials | null;
   accountSettings?: Readonly<Record<string, unknown>> | null;
@@ -186,10 +188,10 @@ export async function resolveClaudeModelCatalogResolution(
 
   const cacheKey = target.cacheIdentity;
   const cached = catalogCache.get(cacheKey);
-  if (!params.bypassCache && cached && cached.expiresAtMs > nowMs()) return cached.resolution;
+  if (!params.requireComplete && !params.bypassCache && cached && cached.expiresAtMs > nowMs()) return cached.resolution;
 
   // A caller-owned cancellation cannot abort or inherit another caller's work.
-  const shareWork = !params.signal;
+  const shareWork = !params.signal && !params.requireComplete;
   const inFlight = shareWork ? inFlightCatalogResolutions.get(cacheKey) : undefined;
   if (inFlight) return await inFlight;
 
@@ -202,6 +204,7 @@ export async function resolveClaudeModelCatalogResolution(
       timeoutMs: params.timeoutMs,
       deadlineAt,
       signal: params.signal,
+      ...(params.requireComplete ? { requireComplete: true } : {}),
     });
     params.signal?.throwIfAborted();
 
@@ -213,6 +216,8 @@ export async function resolveClaudeModelCatalogResolution(
       : previousResolution?.source === 'dynamic'
         ? { ...previousResolution, refreshError: true }
         : { models: resolveStaticClaudeModels(), source: 'static', refreshError: true };
+    // A response unsuitable for an absence-based decision can still be fine for the picker.
+    if (params.requireComplete && entries === null) return resolution;
     pruneCatalogEntries(resolvedAtMs, cacheKey);
     // Refresh insertion order so the bounded cache removes the least recently resolved identity.
     catalogCache.delete(cacheKey);

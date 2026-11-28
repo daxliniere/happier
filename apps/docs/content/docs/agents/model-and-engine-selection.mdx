@@ -76,6 +76,13 @@ return its cached list.
 Refreshing available choices does not change the model already running. Choose a model separately;
 the provider's normal apply timing still applies.
 
+## Resuming with an unavailable model
+
+In development builds, Happier can choose an available replacement when the running Agent checks
+its model list and the session's saved model is missing. The session notice names the replacement.
+If the Agent cannot verify the list, Happier keeps the saved choice. If a turn reports that the
+model is unavailable, use the session's model picker to choose another model and try again.
+
 ## Static model lists
 
 Not every provider has a dynamic model API.

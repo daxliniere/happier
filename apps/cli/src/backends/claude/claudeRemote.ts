@@ -33,6 +33,7 @@ import type { createClaudeProviderRuntimeActivityAdapter } from './providerActiv
 import { isClaudeLegacyRequiredHookObservationFailure, isReplaySdkMessage } from './remote/runtimeActivityEvidence';
 import { materializeClaudeMcpConfigArgsForSpawn } from './utils/materializeClaudeMcpConfigArgsForSpawn';
 import { normalizeCurrentHappierSessionId } from '@/agent/runtime/session/currentSessionIdEnv';
+import { buildSafeModelNotFoundPreview } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
 import type { ClaudeEffectiveModelObservation } from './sessionModels/effectiveModelUpdate';
 import { readClaudeMainChainAssistantModelId } from './sessionModels/readClaudeMainChainAssistantModelId';
 import { isLivePrimaryClaudeProviderMessage, isSidechainSessionHook } from './utils/sessionHookAttribution';
@@ -426,9 +427,20 @@ export async function claudeRemote(opts: {
 
             // Handle result messages
             if (message.type === 'result') {
+                const retainForeground = promptSettlements.shouldRetainForegroundForResult(message);
+                if (message.is_error === true || message.subtype === 'error_during_execution') {
+                    const errors: unknown[] = Array.isArray(message.errors) ? message.errors : [message.errors];
+                    const modelNotFound = [message, message.result, ...errors]
+                        .map(buildSafeModelNotFoundPreview)
+                        .find((preview) => preview !== null);
+                    if (modelNotFound) {
+                        if (!retainForeground) throw new Error(modelNotFound);
+                        opts.onCompletionEvent?.(modelNotFound);
+                    }
+                }
                 // The CLI already owns these sends; keep draining its result stream rather
                 // than waiting for another Pending message while that work is still running.
-                if (promptSettlements.shouldRetainForegroundForResult(message)) continue;
+                if (retainForeground) continue;
                 updateThinking(false);
                 logger.debug('[claudeRemote] Result received, exiting claudeRemote');
 

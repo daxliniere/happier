@@ -53,11 +53,13 @@ import {
   surfacePrimarySessionRuntimeIssue,
 } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
 import {
+  buildSafeModelNotFoundPreview,
   classifyPrimarySessionRuntimeIssue,
   PI_PROVIDER_SESSION_FAILURE_AFTER_PROMPT_ACCEPTANCE_DIAGNOSTIC,
 } from '@/agent/runtime/session/errors/classifyPrimarySessionRuntimeIssue';
 import {
   applyObservedAcpModelOptions,
+  buildAcpSessionModelsStateFromPayload,
   collectAcpModelScopedConfigOptions,
   normalizeConfigOptionsArray,
   publishAcpSessionModelsState,
@@ -80,6 +82,10 @@ import {
   computePendingModelOverrideApplication,
   computePendingSessionModeOverrideApplication,
 } from '@/agent/runtime/permission/permissionModeFromMetadata';
+import {
+  notifyUnavailableSessionModel,
+  resolveUnavailableSessionModel,
+} from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
 import type {
   SessionProviderInputConsumer,
 } from '@/agent/runtime/sessionInput/types';
@@ -141,6 +147,11 @@ type DerivedSessionModelsFromConfigOptions = Readonly<{
     description?: string;
     modelOptions?: ReadonlyArray<SessionConfigOption>;
   }>>;
+}>;
+
+type ObservedSessionModelCatalog = Readonly<{
+  currentModelId: string;
+  availableModels: readonly { id: string }[];
 }>;
 
 function readAcpPromptFailureErrorMessage(error: unknown): string {
@@ -338,6 +349,13 @@ export type AcpRuntimeBackend = Omit<AgentBackend, 'waitForResponseComplete' | '
    * Optional provider-native ACP session model change (UNSTABLE in ACP; may be unsupported).
    */
   setSessionModel?: (sessionId: string, modelId: string) => Promise<void>;
+  /**
+   * Backends that republish retained catalogs decide whether their inventory was
+   * observed by the active provider process. ACP otherwise uses native events.
+   */
+  getFreshSessionModelCatalog?: () => ObservedSessionModelCatalog | null;
+  /** Translate a persisted alias into the identifier used by the model catalog. */
+  resolveSessionModelCatalogId?: (modelId: string) => string;
   /**
    * Optional ACP session config option change.
    */
@@ -598,6 +616,13 @@ export function createAcpRuntime(params: {
     update: { title?: string | null; updatedAt?: string | null };
     observedAt: number;
   }> | null = null;
+  let observedSessionModelCatalog: ObservedSessionModelCatalog | null = null;
+  let observedConfigModelCatalog: ObservedSessionModelCatalog | null = null;
+  let startupModelIntent: {
+    override: ReturnType<typeof computePendingModelOverrideApplication>;
+    recordedModelId: string | null;
+    fallbackStatus: 'pending' | 'checked' | 'applied';
+  } | null = null;
   type RuntimeTurnState = {
     modelOutputState: ModelOutputReconciliationState;
     lastModelOutputText: string;
@@ -1964,6 +1989,16 @@ export function createAcpRuntime(params: {
               }
             }
             if (name === 'session_models_state') {
+              const modelRows = asRecord(msg.payload)?.availableModels;
+              const modelCatalog = buildAcpSessionModelsStateFromPayload({
+                provider: params.provider,
+                payload: msg.payload,
+                requireAvailableModels: true,
+              });
+              if (modelCatalog && Array.isArray(modelRows)
+                && modelCatalog.availableModels.length === modelRows.length) {
+                observedSessionModelCatalog = modelCatalog;
+              }
               publishAcpSessionModelsState({
                 session: {
                   updateMetadata: (updater) => publishRuntimeMetadataBestEffort(
@@ -2009,6 +2044,7 @@ export function createAcpRuntime(params: {
 
                 return { currentModelId, availableModels };
               })();
+              if (derivedModels) observedConfigModelCatalog = derivedModels;
               const derivedModes = (() => {
                 const modeOpt = configOptions.find(isAcpModeConfigOptionLike);
                 if (!modeOpt || !Array.isArray(modeOpt.options) || modeOpt.options.length === 0) return null;
@@ -2121,6 +2157,10 @@ export function createAcpRuntime(params: {
               }
             }
             if (name === 'current_model_update') {
+              const currentModelId = readNonBlankSessionControlIdentifier(asRecord(msg.payload)?.currentModelId);
+              if (currentModelId && observedSessionModelCatalog) {
+                observedSessionModelCatalog = { ...observedSessionModelCatalog, currentModelId };
+              }
               publishAcpSessionModelsState({
                 session: { updateMetadata: (updater) => publishRuntimeMetadataBestEffort(updater, 'current_model_update') },
                 provider: params.provider,
@@ -2290,14 +2330,26 @@ export function createAcpRuntime(params: {
     }
   }
 
-  const applySessionModelControl = async (modelId: string): Promise<void> => {
+  const resolveObservedModelConfigOption = (b: AcpRuntimeBackend, declaredId: string | null) =>
+    resolveAcpModelConfigOption(b.getSessionConfigOptionsState?.() ?? [], declaredId);
+
+  const resolveModelControlUpdate = (b: AcpRuntimeBackend, modelId: string): SessionModelConfigUpdate => {
+    if (!params.resolveSessionModelConfigUpdate) return { modelId };
+    return params.resolveSessionModelConfigUpdate({
+      modelId,
+      configOptions: b.getSessionConfigOptionsState?.() ?? null,
+    });
+  };
+
+  const applySessionModelControl = async (modelId: string, observedModelConfigOptionId?: string): Promise<boolean> => {
     const normalizedModelId = readNonBlankSessionControlIdentifier(modelId) ?? '';
-    if (!normalizedModelId) return;
+    if (!normalizedModelId) return false;
     if (!sessionId) {
       throw new Error(`${params.provider} ACP session was not started`);
     }
     const activeSessionId = sessionId;
-    const modelConfigOptionId = resolveAcpModelConfigOptionId();
+    const b = await ensureBackend();
+    const modelConfigOptionId = observedModelConfigOptionId ?? resolveAcpModelConfigOptionId();
     const modelSetMethod = (() => {
       try {
         return getAgentModelConfig(params.provider as AgentId).acpModelSetMethod ?? 'set_model';
@@ -2310,15 +2362,9 @@ export function createAcpRuntime(params: {
       }
     })();
 
-    const b = await ensureBackend();
-    const providerResolvedModelUpdate = params.resolveSessionModelConfigUpdate?.({
-      modelId: normalizedModelId,
-      configOptions: b.getSessionConfigOptionsState?.() ?? null,
-    });
-    if (providerResolvedModelUpdate === null) return;
-    const resolvedModelUpdate = providerResolvedModelUpdate ?? { modelId: normalizedModelId };
+    const resolvedModelUpdate = resolveModelControlUpdate(b, normalizedModelId);
+    if (!resolvedModelUpdate) return false;
     const resolvedModelId = readNonBlankSessionControlIdentifier(resolvedModelUpdate.modelId) ?? normalizedModelId;
-    if (!resolvedModelId) return;
     const applyCompanionConfigUpdates = async (): Promise<void> => {
       if (!b.setSessionConfigOption) return;
       const updates = resolvedModelUpdate.configUpdates ?? [];
@@ -2334,16 +2380,16 @@ export function createAcpRuntime(params: {
       if (b.setSessionConfigOption && modelConfigOptionId) {
         await b.setSessionConfigOption(activeSessionId, modelConfigOptionId, resolvedModelId);
         await applyCompanionConfigUpdates();
-        return;
+        return true;
       }
-      if (!b.setSessionModel) return;
+      if (!b.setSessionModel) return false;
     }
 
     if (b.setSessionModel) {
       try {
         await b.setSessionModel(activeSessionId, resolvedModelId);
         await applyCompanionConfigUpdates();
-        return;
+        return true;
       } catch (error) {
         // A provider rejection has settled the primary request. Only then may the compatibility
         // config-option path run; racing a timer here can duplicate an effect still in flight.
@@ -2351,7 +2397,7 @@ export function createAcpRuntime(params: {
         try {
           await b.setSessionConfigOption(activeSessionId, modelConfigOptionId, resolvedModelId);
           await applyCompanionConfigUpdates();
-          return;
+          return true;
         } catch {
           throw error;
         }
@@ -2361,21 +2407,78 @@ export function createAcpRuntime(params: {
     if (b.setSessionConfigOption && modelConfigOptionId) {
       await b.setSessionConfigOption(activeSessionId, modelConfigOptionId, resolvedModelId);
       await applyCompanionConfigUpdates();
+      return true;
     }
+    return false;
+  };
+
+  const publishStartupModelNotice = (event: { type: 'message'; message: string }) => {
+    params.messageBuffer.addMessage(event.message, 'status');
+    params.session.sendSessionEvent?.(event);
+  };
+
+  const applyStartupModelFallback = async (b: AcpRuntimeBackend): Promise<boolean> => {
+    const intent = startupModelIntent;
+    if (!intent || intent.fallbackStatus !== 'pending') return intent?.fallbackStatus === 'applied';
+    const catalog = b.getFreshSessionModelCatalog
+      ? b.getFreshSessionModelCatalog()
+      : observedSessionModelCatalog ?? observedConfigModelCatalog;
+    if (!catalog?.availableModels.length) return false;
+    intent.fallbackStatus = 'checked';
+
+    const modelConfigOption = resolveObservedModelConfigOption(b, resolveAcpModelConfigOptionId());
+    const findFallback = (requestedModelId: string | null) => {
+      if (!requestedModelId) return null;
+      if (catalog.availableModels.some((model) => model.id === requestedModelId)) return null;
+      const resolvedId = resolveModelControlUpdate(b, requestedModelId)?.modelId ?? requestedModelId;
+      if (modelConfigOption?.options?.some((option) => option.value === resolvedId)) return null;
+      const catalogId = b.resolveSessionModelCatalogId?.(resolvedId) ?? resolvedId;
+      const fallback = resolveUnavailableSessionModel({
+        requestedModelId: catalogId,
+        offeredModels: catalog.availableModels,
+        preferredModelId: catalog.currentModelId,
+      });
+      return fallback && { ...fallback, requestedModelId };
+    };
+    const fallback = intent.override
+      ? findFallback(intent.override.modelId)
+      : findFallback(intent.recordedModelId) ?? findFallback(catalog.currentModelId);
+    if (!fallback) return false;
+
+    const operationGeneration = runtimeGeneration;
+    try {
+      if (fallback.modelId !== catalog.currentModelId
+        && !await applySessionModelControl(fallback.modelId, modelConfigOption?.id)) {
+        throw new Error('Provider did not apply the offered model');
+      }
+    } catch (error) {
+      logger.warnFile(`[${params.provider}] Failed to apply an offered startup model`, error);
+      return false;
+    }
+    assertRuntimeGeneration(operationGeneration);
+    if (startupModelIntent !== intent) return false;
+    intent.fallbackStatus = 'applied';
+    notifyUnavailableSessionModel({
+      provider: params.provider,
+      fallback,
+      sendSessionEvent: publishStartupModelNotice,
+    });
+    return true;
   };
 
   const applyStartupModelOverride = async (): Promise<void> => {
-    const explicitModelId = readNonBlankSessionControlIdentifier(params.startupOverrides?.model?.modelId) ?? '';
-    const pendingModel = explicitModelId && explicitModelId !== 'default'
-      ? { modelId: explicitModelId, updatedAt: params.startupOverrides?.model?.updatedAt ?? 0 }
-      : computePendingModelOverrideApplication({
-          metadata: params.session.getMetadataSnapshot?.() ?? null,
-          lastAppliedUpdatedAt: 0,
-        });
-    if (!pendingModel) return;
+    const appliedFallback = await applyStartupModelFallback(await ensureBackend());
+    const pendingModel = startupModelIntent?.override;
+    if (appliedFallback || !pendingModel) return;
     try {
       await applySessionModelControl(pendingModel.modelId);
     } catch (error) {
+      const modelNotFound = buildSafeModelNotFoundPreview(error);
+      if (modelNotFound) {
+        logger.warnFile(`[${params.provider}] Provider rejected the requested startup model`, modelNotFound);
+        publishStartupModelNotice({ type: 'message', message: modelNotFound });
+        return;
+      }
       logger.debug(`[${params.provider}] Failed to apply startup model override before pending drain (non-fatal)`, error);
     }
   };
@@ -2411,6 +2514,9 @@ export function createAcpRuntime(params: {
     let b: AcpRuntimeBackend;
     try {
       b = await ensureBackend();
+      // Some providers discover models asynchronously. A prompt can use a
+      // completed observation without waiting for a still-pending discovery.
+      await applyStartupModelFallback(b);
     } catch (error) {
       throw createRejectedBeforeProviderEffectError(error);
     }
@@ -2537,6 +2643,9 @@ export function createAcpRuntime(params: {
         postStartPendingDrainFlight = null;
         completedStartOrLoadIntentKey = null;
         sessionId = null;
+        observedSessionModelCatalog = null;
+        observedConfigModelCatalog = null;
+        startupModelIntent = null;
         pendingProviderSessionInfo = null;
         turnState.turnInFlight = false;
         publishInFlightSteerCapabilities(false);
@@ -2605,6 +2714,7 @@ export function createAcpRuntime(params: {
 
       const operationPromise = (async (): Promise<string> => {
         const operationGeneration = runtimeGeneration;
+        const recordedModel = readNewestSessionModelsMetadataStateV1(params.session.getMetadataSnapshot?.());
         const importHistory = opts.importHistory === true;
         const intent: AcpSessionOpenIntent = hasResumeIntent
           ? {
@@ -2653,6 +2763,22 @@ export function createAcpRuntime(params: {
 
         await applyStartupModeOverride();
         assertRuntimeGeneration(operationGeneration);
+        const storedOverride = computePendingModelOverrideApplication({
+          metadata: params.session.getMetadataSnapshot?.(),
+          lastAppliedUpdatedAt: 0,
+        });
+        const explicitModelId = readNonBlankSessionControlIdentifier(params.startupOverrides?.model?.modelId);
+        startupModelIntent = {
+          override: explicitModelId && explicitModelId !== 'default'
+            ? {
+                modelId: explicitModelId,
+                updatedAt: params.startupOverrides?.model?.updatedAt
+                  ?? (storedOverride?.modelId === explicitModelId ? storedOverride.updatedAt : 0),
+              }
+            : storedOverride,
+          recordedModelId: recordedModel?.provider === params.provider ? recordedModel.currentModelId : null,
+          fallbackStatus: 'pending',
+        };
         await applyStartupModelOverride();
         assertRuntimeGeneration(operationGeneration);
         if (params.pendingQueue?.drainAfterStartOrLoad === true && opts.deferPendingDrain !== true) {
@@ -2709,6 +2835,16 @@ export function createAcpRuntime(params: {
     },
 
     async setSessionModel(modelId: string): Promise<void> {
+      const pendingModel = computePendingModelOverrideApplication({
+        metadata: params.session.getMetadataSnapshot?.() ?? null,
+        lastAppliedUpdatedAt: 0,
+      });
+      const startupOverride = startupModelIntent?.override;
+      const isStartupOverride = startupOverride?.modelId === modelId
+        && pendingModel?.modelId === modelId
+        && startupOverride.updatedAt === pendingModel.updatedAt;
+      if (isStartupOverride && startupModelIntent?.fallbackStatus === 'applied') return;
+      if (!isStartupOverride) startupModelIntent = null;
       await applySessionModelControl(modelId);
     },
 

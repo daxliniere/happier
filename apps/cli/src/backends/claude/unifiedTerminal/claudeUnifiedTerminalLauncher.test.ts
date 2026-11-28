@@ -2675,7 +2675,10 @@ describe('claudeUnifiedTerminalLauncher', () => {
     }));
   });
 
-  it('surfaces unified transcript provider API errors through the session runtime issue path', async () => {
+  it.each([
+    { detail: 'api_error', preview: 'Provider reported an error' },
+    { detail: 'model_not_found', preview: 'The requested model is not available. Choose another model and try again.' },
+  ])('surfaces unified transcript failure $detail through the session runtime issue path', async ({ detail, preview }) => {
     setProcessTty(false);
     const session = createSession();
     mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts: {
@@ -2701,7 +2704,7 @@ describe('claudeUnifiedTerminalLauncher', () => {
       await opts.onPromptTurnTerminal?.({
         reason: 'failed',
         source: 'claude_transcript_api_error',
-        detail: 'api_error',
+        detail,
       });
     });
 
@@ -2719,6 +2722,7 @@ describe('claudeUnifiedTerminalLauncher', () => {
           code: 'provider_status_error',
           source: 'provider_status_error',
           provider: 'claude',
+          sanitizedPreview: preview,
         }),
       });
     });

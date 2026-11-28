@@ -158,6 +158,7 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
     resumeResponseDelayMs?: number;
     resumeResponseThreadId?: string;
     resumeThreadModel?: string;
+    modelCatalogScenario?: 'paginated' | 'unavailable' | 'hidden';
     threadReadResponseDelayMs?: number;
     emitIdleMcpRequestAfterThreadStart?: boolean;
     rejectPermissionsProfileAsStringShape?: boolean;
@@ -497,6 +498,22 @@ async function writeFakeCodexAppServerScript(params: Readonly<{
         '    }',
         '    if (msg.method === "model/list") {',
         `        if (${JSON.stringify(params.omitSessionControlsResponses === true)}) { continue; }`,
+        `        const scenario = ${JSON.stringify(params.modelCatalogScenario ?? null)};`,
+        '        if (scenario === "unavailable") {',
+        '            process.stdout.write(JSON.stringify({ id: msg.id, error: { code: -32601, message: "Method unavailable" } }) + "\\n");',
+        '            continue;',
+        '        }',
+        '        if (scenario === "paginated") {',
+        '            const result = msg.params?.cursor === "second-page"',
+        '                ? { data: [{ id: "gpt-new" }], nextCursor: null }',
+        '                : { data: [{ id: "gpt-5.4", isDefault: true }], nextCursor: "second-page" };',
+        '            process.stdout.write(JSON.stringify({ id: msg.id, result }) + "\\n");',
+        '            continue;',
+        '        }',
+        '        if (scenario === "hidden" && msg.params?.includeHidden === true) {',
+        '            process.stdout.write(JSON.stringify({ id: msg.id, result: { data: [{ id: "gpt-5.4", isDefault: true }, { id: "gpt-new", hidden: true }], nextCursor: null } }) + "\\n");',
+        '            continue;',
+        '        }',
         '        process.stdout.write(JSON.stringify({ id: msg.id, result: [{ id: "gpt-5.4", displayName: "GPT-5.4", isDefault: true, supportedReasoningEfforts: ["low", "medium", "high", "xhigh"], defaultReasoningEffort: "medium" }, { id: "gpt-5.4-mini", displayName: "GPT-5.4 Mini", supportedReasoningEfforts: ["medium", "high"], defaultReasoningEffort: "medium" }] }) + "\\n");',
         '        continue;',
         '    }',
@@ -1778,6 +1795,7 @@ describe('createCodexAppServerRuntime', () => {
             resumeResponseDelayMs?: number;
             resumeResponseThreadId?: string;
             resumeThreadModel?: string;
+            modelCatalogScenario?: 'paginated' | 'unavailable' | 'hidden';
             threadReadResponseDelayMs?: number;
             emitIdleMcpRequestAfterThreadStart?: boolean;
             rejectPermissionsProfileAsStringShape?: boolean;
@@ -1851,6 +1869,7 @@ describe('createCodexAppServerRuntime', () => {
             resumeResponseDelayMs: options.resumeResponseDelayMs,
             resumeResponseThreadId: options.resumeResponseThreadId,
             resumeThreadModel: options.resumeThreadModel,
+            modelCatalogScenario: options.modelCatalogScenario,
             threadReadResponseDelayMs: options.threadReadResponseDelayMs,
             emitIdleMcpRequestAfterThreadStart: options.emitIdleMcpRequestAfterThreadStart,
             rejectPermissionsProfileAsStringShape: options.rejectPermissionsProfileAsStringShape,
@@ -2535,6 +2554,42 @@ describe('createCodexAppServerRuntime', () => {
         expect(secondTurn?.params).toMatchObject({ model: 'gpt-5.4-mini' });
         expect(sendSessionEvent).toHaveBeenCalledTimes(1);
     });
+
+    it.each(['paginated', 'unavailable', 'hidden'] as const)(
+        'preserves the recorded model when omission from picker metadata is inconclusive (%s)',
+        async (modelCatalogScenario) => {
+            const { root, requestLogPath } = await createRuntimeFixture('happier-codex-app-server-runtime-catalog-', {
+                resumeThreadModel: 'gpt-new',
+                modelCatalogScenario,
+            });
+            const sendSessionEvent = vi.fn();
+            const session = createMutableApiSessionClientFixture({
+                metadata: {
+                    ...createRuntimeMetadata(root),
+                    sessionModelsV1: {
+                        v: 1,
+                        provider: 'codex',
+                        updatedAt: 1,
+                        currentModelId: 'gpt-5.4',
+                        availableModels: [{ id: 'gpt-5.4', name: 'GPT-5.4' }],
+                    },
+                },
+                overrides: { sendSessionEvent },
+            });
+            const runtime = createCodexAppServerRuntime({
+                directory: root,
+                onThinkingChange: vi.fn(),
+                session,
+                permissionMode: 'read-only',
+            });
+            await runtime.startOrLoad({ resumeId: 'imported-thread', importHistory: false });
+            await runtime.sendPrompt('hello-world');
+
+            const turnStart = (await readRequestLog(requestLogPath)).find((entry) => entry.method === 'turn/start');
+            expect(turnStart?.params).toMatchObject({ model: 'gpt-new' });
+            expect(sendSessionEvent).not.toHaveBeenCalled();
+        },
+    );
 
     it('rejects an explicitly different resumed thread before publishing either identity', async () => {
         const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-resume-mismatch-', {
