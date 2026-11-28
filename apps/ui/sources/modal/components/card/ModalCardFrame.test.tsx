@@ -82,6 +82,30 @@ describe('ModalCardFrame', () => {
         expect(hasShadow(clippedSurfaceStyle)).toBe(false);
     });
 
+    it('outlines the dialog card with the shared popup outline', async () => {
+        const { renderScreen } = await import('@/dev/testkit');
+        const { ModalCardFrame } = await import('./ModalCardFrame');
+        const { popupOutlineStyle } = await import('@/components/ui/overlays/popupOutlineStyle');
+        const { useUnistyles } = await import('react-native-unistyles');
+
+        const screen = await renderScreen(
+            React.createElement(
+                ModalCardFrame,
+                {
+                    children: React.createElement('Child'),
+                    title: 'Modal title',
+                    testID: 'modal-card-frame',
+                },
+            ),
+        );
+
+        const clippedSurface = screen.findAllByType('View').find((node) => {
+            const style = flattenStyle(node.props.style);
+            return style.borderRadius === 14 && style.overflow === 'hidden';
+        });
+        expect(flattenStyle(clippedSurface?.props.style)).toMatchObject(popupOutlineStyle(useUnistyles().theme));
+    });
+
     it('keeps fit-layout body content intrinsically measurable for alerts and compact cards', async () => {
         const { renderScreen } = await import('@/dev/testkit');
         const { ModalCardFrame } = await import('./ModalCardFrame');
