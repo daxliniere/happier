@@ -23,10 +23,25 @@ const identity = {
   fingerprint: `session-references-${run.runId}`,
 };
 const authoredOption = 'Continue with happier-6e';
-const inlineUrl = 'https://example.com/console';
-const authoredText = `Ask happier-6e and Turing; happier-eb remains unknown.\n\nOpen \`${inlineUrl}\`.\n\n<options>\n<option>${authoredOption}</option>\n</options>`;
+const authoredText = `Ask happier-6e and Turing; happier-eb remains unknown.\n\n<options>\n<option>${authoredOption}</option>\n</options>`;
 
 type PlainMessage = { content: { t: 'plain'; v: unknown }; messageRole: string | null };
+
+async function postAssistantReply(baseUrl: string, token: string, sessionId: string, localId: string, text: string) {
+  const posted = await fetchJson<{ didWrite?: boolean }>(`${baseUrl}/v2/sessions/${sessionId}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      localId, messageRole: 'agent',
+      content: { t: 'plain', v: { role: 'agent', content: { type: 'output', data: {
+        type: 'assistant', uuid: localId,
+        message: { content: [{ type: 'text', text }] },
+      } } } },
+    }),
+  });
+  expect(posted.status).toBe(200);
+  expect(posted.data.didWrite).toBe(true);
+}
 
 test.describe('ui e2e: historical native session references', () => {
   const suiteDir = run.testDir('session-references-suite');
@@ -92,6 +107,33 @@ test.describe('ui e2e: historical native session references', () => {
     await server?.stop();
   });
 
+  test('copies the full inline code URL on double-click', async ({ page }) => {
+    test.setTimeout(180_000);
+    if (!server || !ui) throw new Error('missing server/UI fixtures');
+    const diagnostics = collectBrowserDiagnostics({ page });
+    const inlineUrl = 'https://example.com/console';
+    const sourceId = await createPlainSession({
+      baseUrl: server.baseUrl, token, title: 'Inline code reply',
+      rootPath: repoRootDir(), machineId, tagPrefix: 'inline-code-copy',
+    });
+    await postAssistantReply(server.baseUrl, token, sourceId, 'inline-code-copy', `Open \`${inlineUrl}\`.`);
+
+    try {
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+      await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/?happier_hmr=0`, 120_000);
+      await waitForInitialAppUi({ page, timeoutMs: 120_000 });
+      await page.getByTestId(`session-list-item-${sourceId}`).click();
+      const inlineCode = page.getByTestId('markdown-enriched-run').locator('code').filter({ hasText: inlineUrl });
+      await inlineCode.dblclick();
+      const copiedToast = page.getByTestId('markdown-inline-code-copied');
+      await expect(copiedToast).toHaveText('Copied!');
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(inlineUrl);
+      await expect(copiedToast).toBeHidden();
+    } catch (error) {
+      throw appendBrowserDiagnostics(error, diagnostics());
+    }
+  });
+
   test('resolves existing prose and options when evidence arrives without rewriting messages', async ({ page }) => {
     test.setTimeout(180_000);
     if (!server || !ui) throw new Error('missing server/UI fixtures');
@@ -105,18 +147,7 @@ test.describe('ui e2e: historical native session references', () => {
     const claudeId = await create('Claude work', { claudeSessionId: 'native-claude-session' });
     const codexId = await create('Codex work', { flavor: 'codex', codexSessionId: 'native-codex-session' });
     const assignedAt = Date.now() - 1_000;
-    const posted = await fetchJson<{ didWrite?: boolean }>(`${baseUrl}/v2/sessions/${sourceId}/messages`, {
-      method: 'POST', headers,
-      body: JSON.stringify({
-        localId: 'historical-native-references', messageRole: 'agent',
-        content: { t: 'plain', v: { role: 'agent', content: { type: 'output', data: {
-          type: 'assistant', uuid: 'historical-native-references',
-          message: { content: [{ type: 'text', text: authoredText }] },
-        } } } },
-      }),
-    });
-    expect(posted.status).toBe(200);
-    expect(posted.data.didWrite).toBe(true);
+    await postAssistantReply(baseUrl, token, sourceId, 'historical-native-references', authoredText);
     const readMessages = async () => {
       const response = await fetchJson<{ messages: PlainMessage[] }>(`${baseUrl}/v1/sessions/${sourceId}/messages`, { headers });
       expect(response.status).toBe(200);
@@ -136,14 +167,6 @@ test.describe('ui e2e: historical native session references', () => {
       await page.getByTestId(`session-list-item-${sourceId}`).click();
       await expect(page.getByText('Ask happier-6e and Turing; happier-eb remains unknown.', { exact: true })).toBeVisible();
       await expect(page.getByRole('link', { name: 'Claude work', exact: true })).toHaveCount(0);
-
-      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-      const inlineCode = page.getByTestId('markdown-enriched-run').locator('code').filter({ hasText: inlineUrl });
-      await inlineCode.dblclick();
-      const copiedToast = page.getByTestId('markdown-inline-code-copied');
-      await expect(copiedToast).toHaveText('Copied!');
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(inlineUrl);
-      await expect(copiedToast).toBeHidden();
 
       const observedAt = Date.now();
       for (const [id, providerId, providerSessionId, alias] of [
