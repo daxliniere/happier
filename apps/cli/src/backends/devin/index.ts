@@ -11,7 +11,9 @@ export const agent = {
   },
   getAcpRuntimeFreshSessionInstructionsResolver: async () => {
     const { resolveDevinAgentsMdInstructions } = await import('./rules/resolveDevinAgentsMdInstructions');
-    return ({ directory, processEnv }) => resolveDevinAgentsMdInstructions({ cwd: directory, processEnv });
+    return ({ directory, processEnv }: Readonly<{ directory: string; processEnv: NodeJS.ProcessEnv }>) => (
+      resolveDevinAgentsMdInstructions({ cwd: directory, processEnv })
+    );
   },
   getAcpRuntimeSessionModelAdapter: async () => {
     const {
