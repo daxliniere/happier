@@ -143,10 +143,15 @@ function mergeDynamicModelOptionWithCatalog(
 ): ModelOption {
     const catalog = catalogByValue.get(option.value) ?? null;
     if (!catalog) return option;
-    const hasDescription = typeof option.description === 'string' && option.description.trim().length > 0;
+    const label = hasModelDisplayName(option) ? option.label : catalog.label;
+    const description = option.description.trim() ? option.description : catalog.description;
     // The observed catalog owns membership and capabilities. Curated copy can enrich
     // a row, but must not reintroduce controls omitted by the provider/runtime.
-    return !hasDescription && catalog.description ? { ...option, description: catalog.description } : option;
+    return label === option.label && description === option.description ? option : { ...option, label, description };
+}
+
+function hasModelDisplayName(option: ModelOption): boolean {
+    return option.label !== option.value && option.label.trim().length > 0;
 }
 
 /**
@@ -195,6 +200,7 @@ function mergeModelOptionsWithCatalog(params: Readonly<{
 }
 
 function appendRequestedModelOption(params: Readonly<{
+    agentType: AgentType;
     options: readonly ModelOption[];
     selectedModelId: string;
 }>): readonly ModelOption[] {
@@ -202,7 +208,7 @@ function appendRequestedModelOption(params: Readonly<{
     if (findModelOptionForEffectiveModelId(params.options, params.selectedModelId)) return params.options;
     return [
         ...params.options,
-        { value: params.selectedModelId, label: params.selectedModelId, description: '' },
+        { value: params.selectedModelId, label: getModelDisplayLabel(params.agentType, params.options, params.selectedModelId), description: '' },
     ];
 }
 
@@ -314,6 +320,18 @@ export function getModelOptionsForAgentType(agentType: AgentType): readonly Mode
     return getStaticModelOptionsForAgentType(agentType);
 }
 
+/** Resolve a readable name without changing the requested id or available choices. */
+export function getModelDisplayLabel(agentType: AgentType, options: readonly ModelOption[], modelId: string): string {
+    const observedOption = findModelOptionForEffectiveModelId(options, modelId);
+    const displayOption = observedOption && hasModelDisplayName(observedOption)
+        ? observedOption
+        : findModelOptionForEffectiveModelId(getModelOptionsForAgentType(agentType), modelId) ?? observedOption;
+    if (displayOption?.extendedContextModelId === modelId) {
+        return t('agentInput.model.extendedContextLabel', { model: displayOption.label });
+    }
+    return displayOption?.label || (modelId === 'default' ? getModelLabel('default') : modelId);
+}
+
 export function getModelOptionsForAgentTypeOrPreflight(params: {
     agentType: AgentType;
     preflight: PreflightModelList | null | undefined;
@@ -374,7 +392,7 @@ function resolveModelOptionsForSession(
     if (options.length === 0) return options;
     // Catalog membership determines new choices. An already requested id remains visible
     // independently of discovery, and must not be confused with the runtime's applied id.
-    return appendRequestedModelOption({ options, selectedModelId });
+    return appendRequestedModelOption({ agentType, options, selectedModelId });
 }
 
 export function getSelectableModelIdsForSession(agentType: AgentType, metadata: Metadata | null | undefined, context?: SessionModelOptionsContext): readonly string[] {

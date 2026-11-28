@@ -13,7 +13,7 @@ import { resolveComposerSelectionRestore } from './composerSelectionRestore';
 import { COMPOSER_SURFACE_RADIUS } from './composerContentInset';
 import { Typography } from '@/constants/Typography';
 import type { PermissionMode, ModelMode } from '@/sync/domains/permissions/permissionTypes';
-import { findModelOptionForEffectiveModelId, getModelOptionsForSession, type ModelOption, type SessionModelOptionsContext } from '@/sync/domains/models/modelOptions';
+import { findModelOptionForEffectiveModelId, getModelDisplayLabel, getModelOptionsForSession, type ModelOption, type SessionModelOptionsContext } from '@/sync/domains/models/modelOptions';
 import { describeEffectiveModelMode } from '@/sync/domains/models/describeEffectiveModelMode';
 import { Modal } from '@/modal';
 import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
@@ -2002,17 +2002,10 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
             });
     }, [engineChipAgentId, permissionMetadata, props.permissionMode, sessionPermissionModeApplyTiming]);
 
-    const selectedModelLabel = React.useMemo(() => {
-        const found = findModelOptionForEffectiveModelId(modelOptions, effectiveModelPolicy.selectedModelId);
-        if (found) {
-            return found.extendedContextModelId === effectiveModelPolicy.selectedModelId
-                ? t('agentInput.model.extendedContextLabel', { model: found.label })
-                : found.label;
-        }
-        return effectiveModelPolicy.selectedModelId === 'default'
-            ? t('agentInput.model.useCliSettings')
-            : effectiveModelPolicy.selectedModelId;
-    }, [effectiveModelPolicy.selectedModelId, modelOptions]);
+    const selectedModelLabel = React.useMemo(
+        () => getModelDisplayLabel(agentId, modelOptions, effectiveModelPolicy.selectedModelId),
+        [agentId, effectiveModelPolicy.selectedModelId, modelOptions],
+    );
 
     const appliedModelPresentation = React.useMemo(() => {
         const appliedModelId = effectiveModelPolicy.appliedModelId;

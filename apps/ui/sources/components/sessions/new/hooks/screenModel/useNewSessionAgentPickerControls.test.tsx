@@ -92,6 +92,31 @@ describe('useNewSessionAgentPickerControls', () => {
         vi.clearAllMocks();
     });
 
+    it('selects the draft backend rather than a different backend remembered from another draft', async () => {
+        const params = buildAgentPickerHookParams({
+            rememberedAgentPickerView: { kind: 'backend', backendTargetKey: 'agent:codex' },
+        });
+        const hook = await renderHook(() => useNewSessionAgentPickerControls(params));
+
+        expect(hook.getCurrent().agentPickerSelectedOptionId).toBe('agent:claude');
+        expect(params.setBackendTarget).not.toHaveBeenCalled();
+    });
+
+    it('uses the same connected account as the draft for the current backend model list', async () => {
+        const selectedConnectedServices: ConnectedServiceBindingsV1 = {
+            v: 1,
+            bindingsByServiceId: {
+                'claude-subscription': { source: 'connected', selection: 'profile', profileId: 'alternate' },
+            },
+        };
+        const params = buildAgentPickerHookParams({ selectedConnectedServices });
+        const hook = await renderHook(() => useNewSessionAgentPickerControls(params));
+        const detail = hook.getCurrent().agentPickerOptions?.find((option) => option.id === 'agent:claude')
+            ?.renderDetailContent?.() as React.ReactElement<{ connectedServices?: ConnectedServiceBindingsV1 | null }>;
+
+        expect(detail.props.connectedServices).toEqual(selectedConnectedServices);
+    });
+
     it('keeps hot-path picker outputs stable when semantic inputs are unchanged', async () => {
         const initialParams = buildAgentPickerHookParams();
         const hook = await renderHook((props: Parameters<typeof useNewSessionAgentPickerControls>[0]) => (

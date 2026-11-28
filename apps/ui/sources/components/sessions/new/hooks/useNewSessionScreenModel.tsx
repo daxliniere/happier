@@ -1604,6 +1604,7 @@ export function useNewSessionScreenModel(params?: Readonly<{ draftId?: string; o
         capabilityServerId,
         selectedPath,
         settings,
+        selectedConnectedServices: connectedServicesBindingsPayload,
         accountProfileConnectedServicesV2: accountProfile?.connectedServicesV2 ?? [],
         connectedServicesFeatureEnabled,
         connectedServicesAccountGroupsFeatureEnabled,
