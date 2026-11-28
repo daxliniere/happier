@@ -45,6 +45,37 @@ describe('model visibility', () => {
         expect(selectOutdatedModelIds(models)).toEqual(['gpt-5.6-sol', 'gpt-6.1-sol', 'claude-haiku-4-5']);
     });
 
+    it('treats major-only and minor versions as one family even when the version moves in the id', () => {
+        const models = [
+            { value: 'claude-opus-5-5-medium' },
+            { value: 'claude-opus-5-medium' },
+            { value: 'claude-fable-5-2-medium' },
+            { value: 'claude-fable-5-1-medium' },
+            { value: 'claude-5-fable-medium' },
+            { value: 'gpt-6-2-astra-medium' },
+            { value: 'gpt-6-astra-medium' },
+            { value: 'gpt-6-sol-medium' },
+            { value: 'gpt-6-luna-medium' },
+        ];
+        expect(selectOutdatedModelIds(models)).toEqual([
+            'claude-opus-5-medium',
+            'claude-fable-5-1-medium',
+            'claude-5-fable-medium',
+            'gpt-6-astra-medium',
+        ]);
+    });
+
+    it('reads versions embedded in model-line tokens without treating parameter sizes as versions', () => {
+        expect(selectOutdatedModelIds([
+            { value: 'kimi-k3-1-pro-max' },
+            { value: 'kimi-k4-pro-max' },
+        ])).toEqual(['kimi-k3-1-pro-max']);
+        expect(selectOutdatedModelIds([
+            { value: 'llama-3-8b' },
+            { value: 'llama-3-70b' },
+        ])).toEqual([]);
+    });
+
     it('collects models observed by sessions of the same provider only', () => {
         const state = (provider: string, modelIds: readonly string[]) => ({
             sessionModelsV1: {
