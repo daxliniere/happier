@@ -40,6 +40,25 @@ const savedMail = {
 
 const { AppLockSettingsView } = await import('./AppLockSettingsView');
 
+/**
+ * Press handlers fire and forget, and the password check yields to the UI with a real timer,
+ * so a press can return before its guarded action finishes. Wait for the outcome instead.
+ */
+async function untilSettled(assertion: () => void): Promise<void> {
+    // Short act steps let React commit the action's state updates between checks.
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            assertion();
+            return;
+        } catch (error) {
+            if (attempt >= 100) throw error;
+        }
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+        });
+    }
+}
+
 describe('App lock test email recipient', () => {
     beforeEach(async () => {
         vi.stubGlobal('BroadcastChannel', undefined);
@@ -120,7 +139,7 @@ describe('App lock test email recipient', () => {
 
         boundary.prompt.mockResolvedValueOnce('current-password');
         await screen.pressByTestIdAsync('app-lock-mail-save');
-        expect(boundary.serverFetch.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+        await untilSettled(() => expect(boundary.serverFetch.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1));
 
         // A password proof begun while unlocked cannot survive a re-lock during derivation.
         const runtime = await import('@/auth/appLock/appLockRuntime');
@@ -131,7 +150,49 @@ describe('App lock test email recipient', () => {
             return 'current-password';
         });
         await screen.pressByTestIdAsync('app-lock-mail-save');
+        await untilSettled(() => expect(boundary.alert.mock.calls.filter(([, message]) => message === 'appLock.wrongPassword')).toHaveLength(2));
         expect(boundary.serverFetch.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+    });
+
+    it('shows the turn-off row as busy while the lock is being turned off', async () => {
+        const { createAppLockKeys } = await import('@/auth/appLock/appLockCrypto');
+        const { activateAppLock } = await import('@/auth/appLock/appLockRuntime');
+        const keys = await createAppLockKeys('current-password', { N: 1024, r: 8, p: 1 });
+        await activateAppLock({
+            v: 1, lockId: 'lock_0123456789abcdefghijkl', email: savedMail.recoveryEmail,
+            serverUrl: 'https://relay.example.test', wrapped: keys.wrapped, autoLockMinutes: 5, biometric: false,
+        }, keys.dataKey);
+        const screen = await renderScreen(<AppLockSettingsView />);
+        let releaseRelay: () => void = () => {};
+        const relayHeld = new Promise<void>((resolve) => { releaseRelay = resolve; });
+        const readBusy = () => screen.findHostByTestId('app-lock-settings-turn-off')?.props.accessibilityState?.busy;
+        const fetchFeatures = boundary.serverFetch.getMockImplementation()!;
+        // The password box must be gone before the check blocks the JavaScript thread: closing it
+        // needs JavaScript (start of the fade, then a removal timer), so the work waits for the close.
+        let promptAnsweredAt = 0;
+        let workStartedAt = 0;
+        boundary.prompt.mockImplementationOnce(async () => {
+            promptAnsweredAt = performance.now();
+            return 'current-password';
+        });
+        boundary.serverFetch.mockImplementation(async (path: string, init?: RequestInit) => {
+            if (path === APP_LOCK_RECOVERY_ROUTES.remove) {
+                workStartedAt = performance.now();
+                await relayHeld;
+                return Response.json({ ok: true });
+            }
+            return await fetchFeatures(path, init);
+        });
+
+        await screen.pressByTestIdAsync('app-lock-settings-turn-off');
+
+        // Busy while the check and relay call run; the row is gone once the lock is off.
+        await untilSettled(() => expect(workStartedAt).toBeGreaterThan(0));
+        await untilSettled(() => expect(readBusy()).toBe(true));
+        releaseRelay();
+        await untilSettled(() => expect(boundary.alert).toHaveBeenCalledWith('appLock.settingsTitle', 'appLock.turnedOff'));
+        const { motionTokens } = await import('@/components/ui/motion/motionTokens');
+        expect(workStartedAt - promptAnsweredAt).toBeGreaterThanOrEqual(motionTokens.overlay.modal.exitMs);
     });
 
     it('keeps the shared mail editor current after the guarded recovery-email change', async () => {
@@ -154,11 +215,11 @@ describe('App lock test email recipient', () => {
         const screen = await renderScreen(<AppLockSettingsView />);
         boundary.prompt.mockResolvedValueOnce('current-password').mockResolvedValueOnce('updated@example.net');
         await screen.pressByTestIdAsync('app-lock-change-email');
-        expect(screen.findByTestId('app-lock-settings-email')?.props.value).toBe('updated@example.net');
+        await untilSettled(() => expect(screen.findByTestId('app-lock-settings-email')?.props.value).toBe('updated@example.net'));
         boundary.prompt.mockResolvedValueOnce('current-password');
         await screen.pressByTestIdAsync('app-lock-mail-save');
-        expect(boundary.serverFetch.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1)?.[1]?.body)
-            .toContain('"recoveryEmail":"updated@example.net"');
+        await untilSettled(() => expect(boundary.serverFetch.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1)?.[1]?.body)
+            .toContain('"recoveryEmail":"updated@example.net"'));
     });
 
     it('keeps Test Email disabled until server settings have been saved, even with a valid recipient', async () => {

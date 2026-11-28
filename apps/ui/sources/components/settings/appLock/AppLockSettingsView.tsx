@@ -29,6 +29,7 @@ import { Icon } from '@/components/ui/icons/Icon';
 import { Item } from '@/components/ui/lists/Item';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { ItemList } from '@/components/ui/lists/ItemList';
+import { motionTokens } from '@/components/ui/motion/motionTokens';
 import { Text, TextInput } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { useFeatureEnabled } from '@/hooks/server/useFeatureEnabled';
@@ -99,9 +100,17 @@ function describeMailSecurity(security: AppLockMailSecurity): string {
     return t('appLock.mailSecurityNone');
 }
 
+/**
+ * Asks for a password and returns once the box has actually closed. Every caller follows with a
+ * password check that blocks the JavaScript thread for seconds on phones; closing the box needs that
+ * thread (the fade starts from an effect and removal runs on a timer), so without this wait the box
+ * stays on screen, covering the row spinner, until the check is done.
+ */
 async function promptPassword(title: string, message: string): Promise<string | null> {
     const value = await Modal.prompt(title, message, { inputType: 'secure-text', confirmText: t('common.continue') });
-    return value ? value : null;
+    if (!value) return null;
+    await new Promise((resolve) => setTimeout(resolve, motionTokens.overlay.modal.exitMs));
+    return value;
 }
 
 async function confirmRecoverySettingsChange(title: string): Promise<boolean> {
@@ -441,11 +450,21 @@ function ManageAppLock(props: Readonly<{ record: AppLockRecord; recoveryEmail: s
     const { theme } = useUnistyles();
     const { record } = props;
     const biometricsAvailable = canUseAppLockBiometrics();
+    // The password check takes seconds on phones; the row shows a spinner while it (or the change) runs.
+    const [busyAction, setBusyAction] = React.useState<'changePassword' | 'turnOff' | null>(null);
+    const whileBusy = React.useCallback(async <T,>(action: 'changePassword' | 'turnOff', work: () => Promise<T>): Promise<T> => {
+        setBusyAction(action);
+        try {
+            return await work();
+        } finally {
+            setBusyAction(null);
+        }
+    }, []);
 
     const changePassword = React.useCallback(async () => {
         const current = await promptPassword(t('appLock.changePassword'), t('appLock.currentPasswordPrompt'));
         if (!current) return;
-        if (!(await verifyAppLockPassword(current))) {
+        if (!(await whileBusy('changePassword', () => verifyAppLockPassword(current)))) {
             Modal.alert(t('common.error'), t('appLock.wrongPassword'));
             return;
         }
@@ -458,11 +477,11 @@ function ManageAppLock(props: Readonly<{ record: AppLockRecord; recoveryEmail: s
             Modal.alert(t('common.error'), invalid);
             return;
         }
-        const changed = await changeAppLockPassword(current, next);
+        const changed = await whileBusy('changePassword', () => changeAppLockPassword(current, next));
         Modal.alert(changed.ok ? t('appLock.settingsTitle') : t('common.error'), changed.ok
             ? t('appLock.passwordChanged')
             : describeAppLockRecoveryFailure(changed));
-    }, []);
+    }, [whileBusy]);
 
     const changeEmail = React.useCallback(async () => {
         if (!(await confirmRecoverySettingsChange(t('appLock.changeEmail')))) return;
@@ -486,9 +505,9 @@ function ManageAppLock(props: Readonly<{ record: AppLockRecord; recoveryEmail: s
     const turnOff = React.useCallback(async () => {
         const current = await promptPassword(t('appLock.turnOff'), t('appLock.turnOffPrompt'));
         if (!current) return;
-        const turnedOff = await turnOffAppLock(current);
+        const turnedOff = await whileBusy('turnOff', () => turnOffAppLock(current));
         Modal.alert(turnedOff ? t('appLock.settingsTitle') : t('common.error'), turnedOff ? t('appLock.turnedOff') : t('appLock.wrongPassword'));
-    }, []);
+    }, [whileBusy]);
 
     const toggleFingerprint = React.useCallback(async (enabled: boolean) => {
         const ok = await setAppLockBiometricEnabled(enabled, t('appLock.fingerprintPrompt'));
@@ -517,6 +536,8 @@ function ManageAppLock(props: Readonly<{ record: AppLockRecord; recoveryEmail: s
                     title={t('appLock.changePassword')}
                     icon={<Icon name="key" size={29} color={theme.colors.accent.purple} />}
                     onPress={changePassword}
+                    loading={busyAction === 'changePassword'}
+                    disabled={busyAction !== null && busyAction !== 'changePassword'}
                 />
                 {biometricsAvailable ? (
                     <Item
@@ -552,6 +573,8 @@ function ManageAppLock(props: Readonly<{ record: AppLockRecord; recoveryEmail: s
                     subtitle={t('appLock.turnOffSubtitle')}
                     icon={<Icon name="lock" size={29} color={theme.colors.state.danger.foreground} />}
                     onPress={turnOff}
+                    loading={busyAction === 'turnOff'}
+                    disabled={busyAction !== null && busyAction !== 'turnOff'}
                     destructive
                     showChevron={false}
                 />

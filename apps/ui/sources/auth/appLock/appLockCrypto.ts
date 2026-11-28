@@ -29,7 +29,23 @@ const DATA_KEY_BYTES = 32;
 const SALT_BYTES = 16;
 const SEALED_CREDENTIAL_PREFIX = 'happier-app-lock:v1:';
 
+/**
+ * Lets the UI draw a frame before the slow derivation. `scryptAsync` only yields microtasks, so
+ * without this a spinner set just before a password check never appears and the app looks frozen.
+ * The native spinner then keeps animating while the JavaScript thread is busy.
+ */
+async function yieldToUi(): Promise<void> {
+    await new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => setTimeout(resolve, 0));
+        } else {
+            setTimeout(resolve, 0);
+        }
+    });
+}
+
 async function derivePasswordKey(password: string, kdf: AppLockWrappedKeys['kdf']): Promise<Uint8Array> {
+    await yieldToUi();
     return await scryptAsync(new TextEncoder().encode(password.normalize('NFKC')), decodeBase64(kdf.salt), {
         N: kdf.N,
         r: kdf.r,
