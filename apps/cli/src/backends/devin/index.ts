@@ -9,6 +9,10 @@ export const agent = {
   getAcpBackendFactory: async () => {
     return (opts: unknown) => ({ backend: createDevinBackend(opts as Parameters<typeof createDevinBackend>[0]) });
   },
+  getAcpRuntimeFreshSessionInstructionsResolver: async () => {
+    const { resolveDevinAgentsMdInstructions } = await import('./rules/resolveDevinAgentsMdInstructions');
+    return ({ directory, processEnv }) => resolveDevinAgentsMdInstructions({ cwd: directory, processEnv });
+  },
   getAcpRuntimeSessionModelAdapter: async () => {
     const {
       buildDevinSessionModelsFromConfigOptions,
