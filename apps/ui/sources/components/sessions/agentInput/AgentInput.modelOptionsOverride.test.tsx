@@ -1625,6 +1625,28 @@ describe('AgentInput (modelOptionsOverride)', () => {
         expect(appliedOption?.accessibilityLabel).toContain('agentInput.model.running');
     });
 
+    it('keeps the catalog display name in the chip when the current probe omits the selected model', async () => {
+        const onModelModeChange = vi.fn();
+        const screen = await renderScreen(
+            <AgentInput
+                value=""
+                placeholder="placeholder"
+                onChangeText={() => {}}
+                onSend={() => {}}
+                autocompleteKinds={[]}
+                autocompleteSuggestions={async () => []}
+                agentType="claude"
+                modelMode="claude-opus-5-5"
+                modelOptionsOverride={[{ value: 'claude-sonnet-5-5', label: 'Sonnet 5.5', description: '' }]}
+                onModelModeChange={onModelModeChange}
+            />,
+        );
+
+        const chip = screen.findByTestId('agent-input-agent-chip');
+        expect(chip && findTestInstanceByTypeContainingText(chip, 'Text', 'Opus 5.5')).toBeTruthy();
+        expect(onModelModeChange).not.toHaveBeenCalled();
+    });
+
     it('renders the selected model label and provider logo in the engine chip', async () => {
 
         const screen = await renderScreen(React.createElement(AgentInput, {

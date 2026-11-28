@@ -261,6 +261,7 @@ export function useNewSessionAgentPickerControls(rawParams: Readonly<{
     capabilityServerId: string;
     selectedPath: string | null;
     settings: Settings;
+    selectedConnectedServices?: ConnectedServiceBindingsV1 | null;
     accountProfileConnectedServicesV2?: AccountProfile['connectedServicesV2'];
     connectedServicesFeatureEnabled?: boolean;
     connectedServicesAccountGroupsFeatureEnabled?: boolean;
@@ -296,6 +297,9 @@ export function useNewSessionAgentPickerControls(rawParams: Readonly<{
 }> {
     const params = useShallowStableObject(rawParams);
     const resolveConnectedServicesForEntry = React.useCallback((entry: ResolvedBackendCatalogEntry): ConnectedServiceBindingsV1 | null => {
+        if (entry.targetKey === params.selectedBackendTargetKey && params.selectedConnectedServices !== undefined) {
+            return params.selectedConnectedServices;
+        }
         const providerAgentId = resolveProviderAgentIdForPickerEntry(entry);
         if (!providerAgentId) return null;
         return resolveNewSessionConnectedServicesBindingsForAgent({
@@ -317,6 +321,8 @@ export function useNewSessionAgentPickerControls(rawParams: Readonly<{
         params.agentNewSessionOptionStateByAgentId,
         params.connectedServicesAccountGroupsFeatureEnabled,
         params.connectedServicesFeatureEnabled,
+        params.selectedBackendTargetKey,
+        params.selectedConnectedServices,
         params.settings,
     ]);
     const profileForAgentSelection = React.useMemo(() => {
@@ -748,16 +754,10 @@ export function useNewSessionAgentPickerControls(rawParams: Readonly<{
         agentPickerOptionsSignature,
     );
 
-    const rememberedAgentPickerView = params.rememberedAgentPickerView;
-    const preferredOptionId = React.useMemo(() => {
-        if (rememberedAgentPickerView?.kind === 'favoriteModels') {
-            return FAVORITE_MODELS_AGENT_PICKER_OPTION_ID;
-        }
-        if (rememberedAgentPickerView?.kind === 'backend') {
-            return rememberedAgentPickerView.backendTargetKey;
-        }
-        return null;
-    }, [rememberedAgentPickerView]);
+    // Favorites is a view. A backend row is a selection that belongs to the current draft.
+    const preferredOptionId = params.rememberedAgentPickerView?.kind === 'favoriteModels'
+        ? FAVORITE_MODELS_AGENT_PICKER_OPTION_ID
+        : null;
 
     const {
         agentPickerSelectedOptionId,

@@ -8,6 +8,22 @@ vi.mock('@/text', async () => {
 import { getModelOptionsForAgentTypeOrPreflight } from './modelOptions';
 
 describe('modelOptions preflight', () => {
+    it('uses the catalog name when a provider advertises only the model ID as its name', () => {
+        const modelId = 'claude-opus-5-5';
+        const out = getModelOptionsForAgentTypeOrPreflight({
+            agentType: 'claude',
+            preflight: {
+                availableModels: [{ id: modelId, name: modelId }],
+                supportsFreeform: true,
+            },
+        });
+
+        expect(out.map(({ value, label }) => ({ value, label }))).toEqual([
+            { value: 'default', label: 'agentInput.model.useCliSettings' },
+            { value: modelId, label: 'Opus 5.5' },
+        ]);
+    });
+
     it('keeps a successful empty discovery authoritative while missing discovery uses the static fallback', () => {
         expect(getModelOptionsForAgentTypeOrPreflight({
             agentType: 'claude', preflight: { availableModels: [], supportsFreeform: true },
