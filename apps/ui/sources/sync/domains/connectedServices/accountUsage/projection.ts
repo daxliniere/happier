@@ -15,7 +15,9 @@ function resolveDefaultServiceIdForProvider(providerId: string | null | undefine
     const parsed = ConnectedServiceIdSchema.safeParse(providerId);
     return parsed.success ? parsed.data : null;
   }
-  return getAgentCore(agentId).connectedServices?.supportedServiceIds[0] ?? null;
+  return getAgentCore(agentId).connectedServices?.usageServiceIds?.[0]
+    ?? getAgentCore(agentId).connectedServices?.supportedServiceIds[0]
+    ?? null;
 }
 
 function selectDisplayableProviderAccountUsageSnapshot(
