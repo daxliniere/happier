@@ -48,11 +48,15 @@ describe('createDevinUsageLimitsPoller', () => {
     const publishRecordId = vi.fn(async () => {});
     const store = createProviderAccountUsageStore();
     const recordInBandSnapshot = vi.fn(async () => ({ status: 'already_persisted' as const, reason: 'test' }));
-    const fetchSnapshot = vi.fn(async () => usage);
+    const refreshed = { ...usage, observedAtMs: 2_000, fetchedAtMs: 2_000 };
+    const fetchSnapshot = vi.fn()
+      .mockResolvedValueOnce(usage)
+      .mockResolvedValue(refreshed);
     let now = 10_000_000;
+    const activeSessions = [{ sessionId: 'session-1' }, { sessionId: 'session-2' }];
     const poll = createDevinUsageLimitsPoller({
-      getSessions: () => [{ sessionId: 'session-1' }, { sessionId: 'session-2' }],
-      getChildren: () => [{ happySessionId: 'session-1' }, { happySessionId: 'session-2' }],
+      getSessions: () => activeSessions,
+      getChildren: () => activeSessions.map(({ sessionId }) => ({ happySessionId: sessionId })),
       store,
       persistence: { recordInBandSnapshot },
       publishRecordId,
@@ -72,5 +76,12 @@ describe('createDevinUsageLimitsPoller', () => {
     now += 5 * 60_000;
     await poll();
     expect(fetchSnapshot).toHaveBeenCalledTimes(2);
+    expect(recordInBandSnapshot).toHaveBeenCalledTimes(4);
+    expect(publishRecordId).toHaveBeenCalledTimes(2);
+
+    activeSessions.push({ sessionId: 'session-3' });
+    await poll();
+    expect(publishRecordId).toHaveBeenCalledTimes(3);
+    expect(publishRecordId).toHaveBeenCalledWith({ sessionId: 'session-3', recordId: usage.recordId });
   });
 });

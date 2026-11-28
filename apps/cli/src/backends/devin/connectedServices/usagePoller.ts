@@ -79,6 +79,7 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
   let lastSnapshot: ProviderAccountUsageSnapshotV1 | null = null;
   let inFlight: Promise<void> | null = null;
   const recordedSnapshotKeyBySessionId = new Map<string, string>();
+  const publishedRecordIdBySessionId = new Map<string, string>();
 
   return async () => {
     const active = inFlight;
@@ -101,22 +102,27 @@ export function createDevinUsageLimitsPoller(params: Readonly<{
 
       const activeSessionIds = new Set(sessionIds);
       for (const sessionId of recordedSnapshotKeyBySessionId.keys()) {
-        if (!activeSessionIds.has(sessionId)) recordedSnapshotKeyBySessionId.delete(sessionId);
+        if (!activeSessionIds.has(sessionId)) {
+          recordedSnapshotKeyBySessionId.delete(sessionId);
+          publishedRecordIdBySessionId.delete(sessionId);
+        }
       }
       const snapshotKey = `${snapshot.recordId}\u0000${snapshot.fetchedAtMs}`;
       await Promise.all(sessionIds.map(async (sessionId) => {
         if (recordedSnapshotKeyBySessionId.get(sessionId) === snapshotKey) return;
+        const shouldPublishRecordId = publishedRecordIdBySessionId.get(sessionId) !== snapshot.recordId;
         const result = await recordProviderAccountUsageSnapshotForSession({
           getChildren: params.getChildren,
           store: params.store,
           persistence: params.persistence,
-          publishRecordId: params.publishRecordId,
+          ...(shouldPublishRecordId ? { publishRecordId: params.publishRecordId } : {}),
           sourceProviderAccountId: snapshot.recordKey.accountSubjectId,
           sessionId,
           snapshot,
         });
         if (result.status !== 'session_not_found' && result.status !== 'credential_fingerprint_mismatch') {
           recordedSnapshotKeyBySessionId.set(sessionId, snapshotKey);
+          if (shouldPublishRecordId) publishedRecordIdBySessionId.set(sessionId, snapshot.recordId);
         }
       }));
     })().catch((error) => {
