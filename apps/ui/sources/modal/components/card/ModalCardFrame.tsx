@@ -3,7 +3,7 @@ import { ScrollView, View, type StyleProp, type ViewStyle } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { shadowLevelStyle } from '@/shadowElevation';
-import { resolveThemeSurfaceBorderStyle } from '@/components/ui/surfaces/resolveThemeHairlineBorderStyle';
+import { popupOutlineStyle } from '@/components/ui/overlays/popupOutlineStyle';
 import { RoundButtonSizeScope } from '@/components/ui/buttons/RoundButton';
 import { ModalCardBody } from './ModalCardBody';
 import { ModalCardHeader } from './ModalCardHeader';
@@ -44,10 +44,7 @@ const stylesheet = StyleSheet.create((theme) => ({
     clipSurface: {
         backgroundColor: theme.colors.surface.base,
         borderRadius: MODAL_CARD_BORDER_RADIUS,
-        ...resolveThemeSurfaceBorderStyle({
-            borderColor: theme.colors.border.surface,
-            highlightColor: theme.colors.effect.surfaceHighlight,
-        }),
+        ...popupOutlineStyle(theme),
         overflow: 'hidden',
         flexDirection: 'column',
         minHeight: 0,
