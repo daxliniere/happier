@@ -85,22 +85,73 @@ export function collectObservedModelOptionsForProvider(
 }
 
 type ModelFamilyVersion = Readonly<{ id: string; family: string; version: readonly number[] }>;
+type ModelIdToken = Readonly<{
+    raw: string;
+    residue: string;
+    version: readonly number[] | null;
+    pureNumeric: boolean;
+    dateSnapshot: boolean;
+}>;
+
+const NON_VERSION_NUMERIC_SUFFIXES = new Set(['b', 'kb', 'mb', 'gb', 'tb', 'k', 'm', 'x']);
+
+function readModelIdToken(raw: string): ModelIdToken {
+    if (/^\d{8}$/.test(raw)) {
+        return { raw, residue: '', version: null, pureNumeric: false, dateSnapshot: true };
+    }
+    if (/^\d+$/.test(raw)) {
+        return { raw, residue: '', version: [Number(raw)], pureNumeric: true, dateSnapshot: false };
+    }
+
+    const digitRuns = raw.match(/\d+/g);
+    if (!digitRuns || digitRuns.length !== 1) {
+        return { raw, residue: raw, version: null, pureNumeric: false, dateSnapshot: false };
+    }
+    const digits = digitRuns[0];
+    const digitIndex = raw.indexOf(digits);
+    const suffix = raw.slice(digitIndex + digits.length);
+    // A long suffix makes the whole token part of the model-line name (`7instruct`), while a
+    // size/unit suffix (`70b`, `8k`) is a variant rather than a release version. One remaining
+    // letter can be a model-line suffix (`4o`) and stays in the family residue.
+    if (suffix.length > 1 || NON_VERSION_NUMERIC_SUFFIXES.has(suffix)) {
+        return { raw, residue: raw, version: null, pureNumeric: false, dateSnapshot: false };
+    }
+    const prefix = raw.slice(0, digitIndex);
+    return {
+        raw,
+        residue: `${prefix}${suffix}`,
+        version: [Number(digits)],
+        pureNumeric: false,
+        dateSnapshot: false,
+    };
+}
 
 /**
- * Split a model id into its family (the id with every version number replaced) and its version
- * numbers. Date snapshots (`-20251101`) are not versions, so a pinned snapshot shares its alias's
+ * Split a model id into its family and primary version. Versions are often hyphenated
+ * (`claude-opus-5-5`), may be major-only beside a major.minor sibling (`gpt-6` beside
+ * `gpt-6-2`), and occasionally sit in a different position (`claude-5-fable`) or inside a
+ * model-line token (`kimi-k3-1`). Removing the primary numeric run — rather than preserving
+ * its position or length — keeps those spellings in one family. Other numeric tokens stay in
+ * the family so parameter/context sizes such as `8b` and `70b` remain separate variants.
+ * Date snapshots (`-20251101`) are not versions, so a pinned snapshot shares its alias's
  * family. Bracketed variants such as `[1m]` are not separate releases and are never ranked.
  */
 function readModelFamilyVersion(id: string): ModelFamilyVersion | null {
     if (id.includes('[')) return null;
-    const normalized = id.toLowerCase().replace(/\b\d{8}\b/g, '');
-    const tokens = normalized.match(/\d+(?:\.\d+)*/g);
-    if (!tokens) return null;
-    return {
-        id,
-        family: normalized.replace(/\d+(?:\.\d+)*/g, '#'),
-        version: tokens.flatMap((token) => token.split('.').map(Number)),
-    };
+    const tokens = id.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(readModelIdToken);
+    const versionStart = tokens.findIndex((token) => token.version !== null);
+    if (versionStart < 0) return null;
+
+    let versionEnd = versionStart + 1;
+    while (tokens[versionEnd]?.pureNumeric === true) versionEnd += 1;
+    const version = tokens.slice(versionStart, versionEnd).flatMap((token) => token.version ?? []);
+    const family = tokens.flatMap((token, index) => {
+        if (token.dateSnapshot) return [];
+        if (index >= versionStart && index < versionEnd) return token.residue ? [token.residue] : [];
+        return [token.raw];
+    }).join('-');
+    if (!family) return null;
+    return { id, family, version };
 }
 
 function compareVersions(left: readonly number[], right: readonly number[]): number {
