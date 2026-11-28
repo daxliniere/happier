@@ -1731,6 +1731,7 @@ describe('/session/[id]/info', () => {
         expect(copyDebugItem).toBeTruthy();
         expect(copyDebugItem?.props.onPress).toBeUndefined();
         expect(copyDebugItem?.props.copy).toBe([
+            'Session name: name',
             'Happier session ID: session-1',
             'agentInput.agent.codex session ID: codex-session-1',
             'Happier logs: /tmp/.happier/logs/session.log',
@@ -2053,7 +2054,7 @@ describe('/session/[id]/info', () => {
 
         expect(modalConfirmSpy).toHaveBeenCalledWith(
             'sessionInfo.deleteSession',
-            'sessionInfo.deleteSessionWarning',
+            'name\n\nsessionInfo.deleteSessionWarning',
             expect.objectContaining({ destructive: true }),
         );
 
@@ -2142,7 +2143,7 @@ describe('/session/[id]/info', () => {
         const rejectedDeletion = expect(deletion).rejects.toBeInstanceOf(HappyError);
         expect(modalConfirmSpy).toHaveBeenCalledWith(
             'sessionInfo.deleteSession',
-            'sessionInfo.deleteSessionWarning',
+            'name\n\nsessionInfo.deleteSessionWarning',
             expect.objectContaining({ destructive: true }),
         );
         storage.setState({ sessionListViewDataByServerId: {
