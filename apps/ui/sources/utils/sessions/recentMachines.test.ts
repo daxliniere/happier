@@ -166,13 +166,17 @@ describe('getRecentMachinesFromSessions', () => {
     });
 });
 
-describe('resolveMostRecentSessionMachineIdFromState', () => {
+describe('resolveMostRecentSessionMachineResolutionFromState', () => {
     function sessionEntry(machineId: string, updatedAt: number) {
         return { active: false, updatedAt, metadata: createSession({ id: 'unused', machineId }).metadata };
     }
 
-    it('returns the machine of the most recently active session, not the first listed machine', async () => {
-        const { resolveMostRecentSessionMachineIdFromState } = await import('./recentMachines');
+    function unhydratedEntry(updatedAt: number) {
+        return { active: false, updatedAt, metadata: null };
+    }
+
+    it('resolves the machine of the most recently active session, not the first listed machine', async () => {
+        const { resolveMostRecentSessionMachineResolutionFromState } = await import('./recentMachines');
 
         const state = {
             machines: {
@@ -187,14 +191,14 @@ describe('resolveMostRecentSessionMachineIdFromState', () => {
             getProjectForSession: () => null,
         };
 
-        expect(resolveMostRecentSessionMachineIdFromState({
+        expect(resolveMostRecentSessionMachineResolutionFromState({
             state,
             candidateMachineIds: ['machine-laptop', 'machine-server'],
-        })).toBe('machine-server');
+        })).toEqual({ status: 'resolved', machineId: 'machine-server' });
     });
 
-    it('ignores sessions on machines outside the candidates and returns null without a match', async () => {
-        const { resolveMostRecentSessionMachineIdFromState } = await import('./recentMachines');
+    it('skips hydrated sessions on machines outside the candidates and reports none without a match', async () => {
+        const { resolveMostRecentSessionMachineResolutionFromState } = await import('./recentMachines');
 
         const state = {
             machines: {
@@ -208,13 +212,74 @@ describe('resolveMostRecentSessionMachineIdFromState', () => {
             getProjectForSession: () => null,
         };
 
-        expect(resolveMostRecentSessionMachineIdFromState({
+        expect(resolveMostRecentSessionMachineResolutionFromState({
             state,
             candidateMachineIds: ['machine-laptop'],
-        })).toBe('machine-laptop');
-        expect(resolveMostRecentSessionMachineIdFromState({
+        })).toEqual({ status: 'resolved', machineId: 'machine-laptop' });
+        expect(resolveMostRecentSessionMachineResolutionFromState({
             state,
             candidateMachineIds: ['machine-unused'],
-        })).toBeNull();
+        })).toEqual({ status: 'none' });
+    });
+
+    it('reports pending when a newer session is not hydrated yet, instead of guessing an older machine', async () => {
+        const { resolveMostRecentSessionMachineResolutionFromState } = await import('./recentMachines');
+
+        const state = {
+            machines: {
+                'machine-laptop': createMachine('machine-laptop'),
+            },
+            sessions: {
+                'session-hydrated': sessionEntry('machine-laptop', 10),
+                'session-cold': unhydratedEntry(50),
+            },
+            getProjectForSession: () => null,
+        };
+
+        expect(resolveMostRecentSessionMachineResolutionFromState({
+            state,
+            candidateMachineIds: ['machine-laptop'],
+        })).toEqual({ status: 'pending' });
+    });
+
+    it('resolves once the newer session finishes hydrating, even when it is on the same machine', async () => {
+        const { resolveMostRecentSessionMachineResolutionFromState } = await import('./recentMachines');
+
+        const state = {
+            machines: {
+                'machine-laptop': createMachine('machine-laptop'),
+                'machine-server': createMachine('machine-server'),
+            },
+            sessions: {
+                'session-hydrated': sessionEntry('machine-laptop', 10),
+                'session-cold': sessionEntry('machine-server', 50),
+            },
+            getProjectForSession: () => null,
+        };
+
+        expect(resolveMostRecentSessionMachineResolutionFromState({
+            state,
+            candidateMachineIds: ['machine-laptop', 'machine-server'],
+        })).toEqual({ status: 'resolved', machineId: 'machine-server' });
+    });
+
+    it('ignores unhydrated sessions older than a resolved answer', async () => {
+        const { resolveMostRecentSessionMachineResolutionFromState } = await import('./recentMachines');
+
+        const state = {
+            machines: {
+                'machine-laptop': createMachine('machine-laptop'),
+            },
+            sessions: {
+                'session-hydrated': sessionEntry('machine-laptop', 50),
+                'session-cold': unhydratedEntry(10),
+            },
+            getProjectForSession: () => null,
+        };
+
+        expect(resolveMostRecentSessionMachineResolutionFromState({
+            state,
+            candidateMachineIds: ['machine-laptop'],
+        })).toEqual({ status: 'resolved', machineId: 'machine-laptop' });
     });
 });

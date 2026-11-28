@@ -6,6 +6,12 @@ type UseContextBarSelectionArgs = Readonly<{
     selectionKey: string;
     defaultMachineId: string | null;
     defaultWorkspacePath?: string | null;
+    /**
+     * When provided, a stored machine outside this list is treated as absent, so the automatic default
+     * applies in memory without overwriting the stored preference. The stored choice applies again as
+     * soon as the machine becomes available.
+     */
+    validMachineIds?: readonly string[] | null;
 }>;
 
 type StoredContextSelection = Readonly<{
@@ -29,20 +35,18 @@ export function useContextBarSelection(args: UseContextBarSelectionArgs) {
     const storedWorkspacePath = storedSelection?.workspacePath ?? null;
     const defaultWorkspacePath = args.defaultWorkspacePath ?? '';
 
-    const [machineId, setMachineIdState] = React.useState<string | null>(
-        () => storedMachineId ?? args.defaultMachineId ?? null,
-    );
-    const [workspacePath, setWorkspacePathState] = React.useState<string>(
-        () => storedWorkspacePath ?? defaultWorkspacePath,
-    );
-
-    React.useEffect(() => {
-        setMachineIdState(storedMachineId ?? args.defaultMachineId ?? null);
-    }, [args.defaultMachineId, storedMachineId]);
-
-    React.useEffect(() => {
-        setWorkspacePathState(storedWorkspacePath ?? defaultWorkspacePath);
-    }, [defaultWorkspacePath, storedWorkspacePath]);
+    // The selection is derived rather than mirrored into local state: a stored preference always wins,
+    // but only while it names an available machine. An unavailable stored machine falls back to the
+    // automatic default in memory without destroying the preference, and an explicit choice is never
+    // overridden when the automatic default changes underneath it.
+    const storedMachineIsValid = storedMachineId !== null
+        && (!args.validMachineIds || args.validMachineIds.includes(storedMachineId));
+    const machineId = storedMachineIsValid ? storedMachineId : (args.defaultMachineId ?? null);
+    // Machine and workspace are a pair: a workspace stored for a machine that is currently unavailable
+    // must not leak onto the fallback machine.
+    const workspacePath = storedMachineId !== null && !storedMachineIsValid
+        ? defaultWorkspacePath
+        : (storedWorkspacePath ?? defaultWorkspacePath);
 
     const persistSelection = React.useCallback((nextSelection: StoredContextSelection) => {
         const normalizedSelection = {
@@ -65,32 +69,45 @@ export function useContextBarSelection(args: UseContextBarSelectionArgs) {
         });
     }, [args.selectionKey, contextSelectionsV1?.selectionsByKey, setContextSelectionsV1]);
 
+    // Explicit choices persist even when they match the current effective selection: the selection may
+    // currently come from the automatic default, and choosing it deliberately must stick when the
+    // default later changes. The comparison is against the STORED preference instead, so a programmatic
+    // repair that re-applies what is already stored does not write again, and neither does a repair
+    // applying an empty selection before machines are available.
     const setMachineId = React.useCallback((nextMachineId: string | null) => {
-        if ((machineId ?? null) === (nextMachineId ?? null)) {
+        if ((storedMachineId ?? null) === (nextMachineId ?? null)) {
             return;
         }
-        setMachineIdState(nextMachineId);
         persistSelection({
             machineId: nextMachineId,
             workspacePath,
         });
-    }, [machineId, persistSelection, workspacePath]);
+    }, [persistSelection, storedMachineId, workspacePath]);
 
     const setWorkspacePath = React.useCallback((nextWorkspacePath: string) => {
-        if (workspacePath === nextWorkspacePath) {
+        if (storedWorkspacePath === nextWorkspacePath) {
             return;
         }
-        setWorkspacePathState(nextWorkspacePath);
         persistSelection({
             machineId,
             workspacePath: nextWorkspacePath,
         });
-    }, [machineId, persistSelection, workspacePath]);
+    }, [machineId, persistSelection, storedWorkspacePath, workspacePath]);
+
+    // Machine and workspace are stored as a pair, so changing them together must be a single write:
+    // two sequential writes would each merge against state captured before the other one landed.
+    const setSelection = React.useCallback((nextSelection: StoredContextSelection) => {
+        persistSelection({
+            machineId: nextSelection.machineId ?? null,
+            workspacePath: nextSelection.workspacePath ?? null,
+        });
+    }, [persistSelection]);
 
     return {
         machineId,
         setMachineId,
         workspacePath,
         setWorkspacePath,
+        setSelection,
     };
 }

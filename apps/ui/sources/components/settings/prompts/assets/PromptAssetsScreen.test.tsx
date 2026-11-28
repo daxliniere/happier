@@ -94,6 +94,7 @@ const contextSelectionsState = vi.hoisted(() => ({
     value: { v: 1, selectionsByKey: {} as Record<string, { machineId?: string | null; workspacePath?: string | null }> },
 }));
 const setContextSelectionsMock = vi.hoisted(() => vi.fn());
+const contextSelectionsListeners = vi.hoisted(() => new Set<() => void>());
 const setPromptExternalLinksMock = vi.hoisted(() => vi.fn());
 const promptExternalLinksState = vi.hoisted(() => ({
     value: { v: 1, links: [] as Array<Record<string, unknown>> },
@@ -197,9 +198,27 @@ installPromptAssetsCommonModuleMocks({
                 return null;
             },
             useSettingMutable: (key: string) => {
-                if (key === 'contextSelectionsV1') {
-                    return [contextSelectionsState.value, setContextSelectionsMock];
-                }
+            // Production-faithful reactive settings store: writes update the snapshot and notify
+            // subscribers synchronously, the way zustand does, while still recording calls on
+            // setContextSelectionsMock for assertions.
+            const subscribe = React.useCallback((cb: () => void) => {
+                contextSelectionsListeners.add(cb);
+                return () => {
+                    contextSelectionsListeners.delete(cb);
+                };
+            }, []);
+            const value = React.useSyncExternalStore(subscribe, () => (
+                key === 'contextSelectionsV1' ? contextSelectionsState.value : null
+            ));
+            const setValue = React.useCallback((next: any) => {
+                if (key !== 'contextSelectionsV1') return;
+                setContextSelectionsMock(next);
+                contextSelectionsState.value = typeof next === 'function' ? next(contextSelectionsState.value) : next;
+                contextSelectionsListeners.forEach((cb) => cb());
+            }, [key]);
+            if (key === 'contextSelectionsV1') {
+                return [value, setValue];
+            }
                 if (key === 'promptExternalLinksV1') {
                     return [promptExternalLinksState.value, setPromptExternalLinksMock];
                 }

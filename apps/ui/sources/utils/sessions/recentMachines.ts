@@ -41,48 +41,66 @@ export function getRecentMachinesFromSessions(params: {
 }
 
 /**
- * The machine (among `candidateMachineIds`) that ran the most recently active session, of any agent.
- * Single pass over the session records so it can run inside a store selector.
+ * Tri-state resolution of the machine (among `candidateMachineIds`) that ran the most recently active
+ * session, of any agent:
+ *
+ * - `resolved`: the newest hydrated session that maps to a candidate machine. Every newer session is
+ *   hydrated, so no still-loading session can displace the answer.
+ * - `pending`: a session newer than any resolved answer is not hydrated yet (`metadata == null`), so the
+ *   answer could still change. Callers must not commit an automatic default while pending.
+ * - `none`: every session is hydrated and none maps to a candidate machine (or there are no sessions).
+ *
+ * Sessions are walked in `updatedAt` order so the scan can stop at the first confident answer.
  */
-export function resolveMostRecentSessionMachineIdFromState(params: Readonly<{
+export type MostRecentSessionMachineResolution =
+    | Readonly<{ status: 'pending' }>
+    | Readonly<{ status: 'resolved'; machineId: string }>
+    | Readonly<{ status: 'none' }>;
+
+const PENDING_RESOLUTION: MostRecentSessionMachineResolution = { status: 'pending' };
+const NONE_RESOLUTION: MostRecentSessionMachineResolution = { status: 'none' };
+
+export function resolveMostRecentSessionMachineResolutionFromState(params: Readonly<{
     state: SessionMachineTargetState;
     candidateMachineIds: readonly string[];
-}>): string | null {
+}>): MostRecentSessionMachineResolution {
     const sessions = params.state.sessions;
-    if (!sessions || params.candidateMachineIds.length === 0) return null;
+    if (!sessions || params.candidateMachineIds.length === 0) return NONE_RESOLUTION;
 
     const candidates = new Set(params.candidateMachineIds);
-    let bestMachineId: string | null = null;
-    let bestUpdatedAt = -Infinity;
-    for (const [sessionId, session] of Object.entries(sessions)) {
-        const updatedAt = session?.updatedAt ?? 0;
-        if (updatedAt <= bestUpdatedAt) continue;
+    const entries = Object.entries(sessions)
+        .filter((entry): entry is [string, NonNullable<(typeof entry)[1]>] => entry[1] != null)
+        .sort((a, b) => (b[1].updatedAt ?? 0) - (a[1].updatedAt ?? 0));
+    if (entries.length === 0) return NONE_RESOLUTION;
+
+    for (const [sessionId, session] of entries) {
+        if (session.metadata == null) return PENDING_RESOLUTION;
         const machineId = resolveDisplayMachineIdForSessionFromState({
             state: params.state,
             sessionId,
-            metadata: session?.metadata ?? null,
+            metadata: session.metadata,
         });
-        if (!machineId || !candidates.has(machineId)) continue;
-        bestMachineId = machineId;
-        bestUpdatedAt = updatedAt;
+        if (machineId && candidates.has(machineId)) {
+            return { status: 'resolved', machineId };
+        }
     }
-    return bestMachineId;
+    return NONE_RESOLUTION;
 }
 
 /**
- * Subscribes to the machine that ran the most recent session. Returns a primitive and recomputes only when
- * the session or machine records change, so unrelated store updates do not re-render the caller.
- * `candidateMachineIds` must be identity-stable (memoized) at the caller.
+ * Subscribes to the tri-state most-recent-session machine resolution. Returns a cached object identity
+ * and recomputes only when the session or machine records change, so unrelated store updates do not
+ * re-render the caller. `candidateMachineIds` must be identity-stable (memoized) at the caller.
  */
-export function useMostRecentSessionMachineId(candidateMachineIds: readonly string[]): string | null {
+export function useMostRecentSessionMachineResolution(candidateMachineIds: readonly string[]): MostRecentSessionMachineResolution {
     const cacheRef = React.useRef<{
         sessions: unknown;
         machines: unknown;
         candidateMachineIds: readonly string[];
-        result: string | null;
+        result: MostRecentSessionMachineResolution;
     } | null>(null);
     return storage((state) => {
-        if (!state.isDataReady) return null;
+        if (!state.isDataReady) return PENDING_RESOLUTION;
         const cached = cacheRef.current;
         if (
             cached
@@ -92,7 +110,7 @@ export function useMostRecentSessionMachineId(candidateMachineIds: readonly stri
         ) {
             return cached.result;
         }
-        const result = resolveMostRecentSessionMachineIdFromState({
+        const result = resolveMostRecentSessionMachineResolutionFromState({
             state: state as SessionMachineTargetState,
             candidateMachineIds,
         });

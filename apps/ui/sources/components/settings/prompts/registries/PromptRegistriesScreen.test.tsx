@@ -66,6 +66,7 @@ const contextSelectionsState = vi.hoisted(() => ({
     value: { v: 1, selectionsByKey: {} as Record<string, { machineId?: string | null; workspacePath?: string | null }> },
 }));
 const setContextSelectionsMock = vi.hoisted(() => vi.fn());
+const contextSelectionsListeners = vi.hoisted(() => new Set<() => void>());
 const machinesState = vi.hoisted(() => ({
     value: [
         {
@@ -104,11 +105,29 @@ installPromptRegistriesCommonModuleMocks({
     storage: async (importOriginal) => createPartialStorageModuleMock(importOriginal, {
         useAllMachines: () => machinesState.value,
         useSettingMutable: (key: string) => {
+            // Production-faithful reactive settings store: writes update the snapshot and notify
+            // subscribers synchronously, the way zustand does, while still recording calls on
+            // setContextSelectionsMock for assertions.
+            const subscribe = React.useCallback((cb: () => void) => {
+                contextSelectionsListeners.add(cb);
+                return () => {
+                    contextSelectionsListeners.delete(cb);
+                };
+            }, []);
+            const value = React.useSyncExternalStore(subscribe, () => (
+                key === 'contextSelectionsV1' ? contextSelectionsState.value : null
+            ));
+            const setValue = React.useCallback((next: any) => {
+                if (key !== 'contextSelectionsV1') return;
+                setContextSelectionsMock(next);
+                contextSelectionsState.value = typeof next === 'function' ? next(contextSelectionsState.value) : next;
+                contextSelectionsListeners.forEach((cb) => cb());
+            }, [key]);
+            if (key === 'contextSelectionsV1') {
+                return [value, setValue];
+            }
             if (key === 'promptRegistrySourcesV1') {
                 return [{ v: 1, sources: [] }, setRegistrySourcesMock];
-            }
-            if (key === 'contextSelectionsV1') {
-                return [contextSelectionsState.value, setContextSelectionsMock];
             }
             return [null, vi.fn()];
         },

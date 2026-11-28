@@ -84,14 +84,17 @@ export const PromptRegistriesScreen = React.memo(function PromptRegistriesScreen
   const primaryMachineId = usePrimaryMachineFromActiveSelection();
   const [storedSources, setStoredSources] = useSettingMutable('promptRegistrySourcesV1');
   const defaultMachineId = primaryMachineId;
+  const validMachineIds = React.useMemo(() => machines.map((entry) => entry.id), [machines]);
   const {
     machineId,
     setMachineId,
     workspacePath,
     setWorkspacePath,
+    setSelection,
   } = useContextBarSelection({
     selectionKey: 'promptRegistries.browse',
     defaultMachineId,
+    validMachineIds,
   });
   const [configuredSources, setConfiguredSources] = React.useState<PromptRegistryConfiguredSourceV1[]>(() => storedSources.sources);
   const [adapterDescriptors, setAdapterDescriptors] = React.useState<PromptRegistryAdapterDescriptorV1[]>([]);
@@ -130,11 +133,6 @@ export const PromptRegistriesScreen = React.memo(function PromptRegistriesScreen
   React.useEffect(() => {
     adapterDescriptorsRef.current = adapterDescriptors;
   }, [adapterDescriptors]);
-
-  React.useEffect(() => {
-    if (machineId && machines.some((entry) => entry.id === machineId)) return;
-    setMachineId(defaultMachineId);
-  }, [defaultMachineId, machineId, machines, setMachineId]);
 
   const machineItems = React.useMemo(() => {
     return machines.map((machine) => ({
@@ -327,8 +325,7 @@ export const PromptRegistriesScreen = React.memo(function PromptRegistriesScreen
                 subtitle: machineId ? describeMachine(machineId, machines) : t('promptLibrary.registriesNoMachine'),
                 items: machineItems,
                 onSelect: (nextMachineId) => {
-                  setMachineId(nextMachineId);
-                  setWorkspacePath('');
+                  setSelection({ machineId: nextMachineId, workspacePath: '' });
                 },
               }}
               workspace={{
