@@ -102,6 +102,7 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
     refreshMetadataBeforeRead: boolean;
     meta?: unknown;
     catalogs?: StructuredInputCatalogReaders;
+    providerContext?: string;
 }>): Promise<ResolvedProviderPromptForDispatch> {
     // Built from the INBOUND metadata, before resolution strips `mentions[]`. It is a text
     // projection, so it reaches every backend family and both directions (send and steer)
@@ -118,6 +119,7 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
         senderContext && !preserveCommandSyntax ? senderContext : params.userText,
         sessionReferenceBlock,
         preserveCommandSyntax ? senderContext : null,
+        params.providerContext,
     ].filter((block): block is string => Boolean(block)).join('\n\n');
     const framingChars = messagePrompt.length - params.userText.length;
 
@@ -174,7 +176,7 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
             // A persisted seed may have been sealed under a larger Account or
             // wire cap than this daemon allows. Even without a Session
             // reference it therefore goes through the one dispatch budget;
-            // only the rendered reference and sender context consumes a reservation.
+            // reserve space for the rendered references, sender and provider context.
             reservedChars: Math.max(0, framingChars),
             maxPromptChars: configuration.replaySeedMaxChars,
         })
