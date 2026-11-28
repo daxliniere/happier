@@ -15,6 +15,7 @@ import { Typography } from '@/constants/Typography';
 import { BadgeGrid, type BadgeGridItem } from '@/components/ui/layout/BadgeGrid';
 import { useAllMachines, useMachineListByServerId, useSettings } from '@/sync/domains/state/storage';
 import type { Machine } from '@/sync/domains/state/storageTypes';
+import { useMostRecentSessionMachineResolution } from '@/utils/sessions/recentMachines';
 import { useApplySettings } from '@/sync/store/settingsWriters';
 import { isAgentId, getAgentCore, type AgentId } from '@/agents/catalog/catalog';
 import { getProviderSettingsPlugin } from '@/agents/providers/registry/providerSettingsRegistry';
@@ -300,20 +301,37 @@ const ProviderSettingsScreenInner = React.memo(function ProviderSettingsScreenIn
             .map((machineId: string) => machineMap.get(machineId) ?? null)
             .filter((machine: MachineRecord | null): machine is MachineRecord => machine !== null);
     }, [activeServerMachineIds, machines]);
-    const defaultMachineId = activeServerMachines[0]?.id ?? null;
+    // Default to the machine that ran the most recent session (of any agent); list order is arbitrary.
+    // The resolution is tri-state: while a newer session is still hydrating (`pending`), the list-order
+    // machine is a provisional default that is upgraded once hydration settles. Once the answer is
+    // confident — or the user commits to a machine by launching authentication — the default settles and
+    // stops tracking, so detection and authentication are never retargeted mid-flight. Automatic
+    // fallbacks are never persisted as preferences: only explicit choices are stored, inside
+    // `useContextBarSelection`.
+    const machineResolution = useMostRecentSessionMachineResolution(activeServerMachineIds);
+    const [settledMachineId, setSettledMachineId] = React.useState<string | null>(null);
+    React.useEffect(() => {
+        if (!settledMachineId && machineResolution.status === 'resolved') {
+            setSettledMachineId(machineResolution.machineId);
+        }
+    }, [machineResolution, settledMachineId]);
+    const defaultMachineId = settledMachineId
+        ?? (machineResolution.status === 'resolved' ? machineResolution.machineId : null)
+        ?? activeServerMachines[0]?.id
+        ?? null;
     const {
         machineId: selectedMachineId,
         setMachineId: setSelectedMachineId,
     } = useContextBarSelection({
         selectionKey: `providerSettings.${providerId}`,
         defaultMachineId,
+        validMachineIds: activeServerMachineIds,
     });
-    React.useEffect(() => {
-        if (selectedMachineId && activeServerMachineIds.includes(selectedMachineId)) {
-            return;
+    const settleSelectionMachine = React.useCallback(() => {
+        if (!settledMachineId && selectedMachineId) {
+            setSettledMachineId(selectedMachineId);
         }
-        setSelectedMachineId(defaultMachineId);
-    }, [activeServerMachineIds, defaultMachineId, selectedMachineId, setSelectedMachineId]);
+    }, [settledMachineId, selectedMachineId]);
     const primaryMachine = machines.find((m) => m.id === selectedMachineId) ?? null;
     const automaticLoginStatusAgentIds = React.useMemo(
         () => (isAgentAuthProbeSafeForBackgroundChecks(providerId) ? [providerId] : []),
@@ -580,6 +598,7 @@ const ProviderSettingsScreenInner = React.memo(function ProviderSettingsScreenIn
                         onCheckNow={() => cliAvailability.refresh({ bypassCache: true, includeLoginStatusForAgentIds: [providerId] })}
                         activeAuthLaunchKind={authTerminalOpen ? authLaunch.active?.authLaunch.kind : null}
                         onLaunchAuth={(kind) => {
+                            settleSelectionMachine();
                             if (authLaunch.select(kind)) pane.openBottom({ tabId: PROVIDER_AUTH_TERMINAL_TAB_ID });
                         }}
                     />

@@ -59,23 +59,19 @@ export const PromptAssetsScreen = React.memo(function PromptAssetsScreen() {
     const [scopeMenuOpen, setScopeMenuOpen] = React.useState(false);
     const [hasLoadedOnce, setHasLoadedOnce] = React.useState(false);
     const defaultMachineId = primaryMachineId;
+    const validMachineIds = React.useMemo(() => machines.map((entry) => entry.id), [machines]);
     const {
         machineId,
         setMachineId,
         workspacePath: projectDirectory,
         setWorkspacePath: setProjectDirectory,
+        setSelection,
     } = useContextBarSelection({
         selectionKey: 'promptAssets.externalAssets',
         defaultMachineId,
         defaultWorkspacePath: '',
+        validMachineIds,
     });
-
-    React.useEffect(() => {
-        if (machineId && machines.some((entry) => entry.id === machineId)) return;
-        const nextMachineId = defaultMachineId;
-        setMachineId(nextMachineId);
-        setProjectDirectory('');
-    }, [defaultMachineId, machineId, machines, setMachineId, setProjectDirectory]);
 
     const machineItems = React.useMemo((): DropdownMenuItem[] => {
         return machines.map((machine) => ({
@@ -257,8 +253,7 @@ export const PromptAssetsScreen = React.memo(function PromptAssetsScreen() {
                             subtitle: machineId ? describeMachine(machineId, machines) : t('promptLibrary.externalAssetsNoMachine'),
                             items: machineItems,
                             onSelect: (nextMachineId) => {
-                                setMachineId(nextMachineId);
-                                setProjectDirectory('');
+                                setSelection({ machineId: nextMachineId, workspacePath: '' });
                             },
                         }}
                         workspace={scope === 'project' ? {

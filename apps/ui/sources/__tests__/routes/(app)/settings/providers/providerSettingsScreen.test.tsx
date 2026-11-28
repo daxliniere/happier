@@ -117,6 +117,13 @@ let machineListStatusByServerIdState = {
     server1: { status: 'ready' },
     server2: { status: 'ready' },
 };
+// Store state read by the most-recent-session machine selector.
+let sessionStoreState: Record<string, unknown> = { isDataReady: false, sessions: {}, machines: {} };
+const settingsListeners = new Set<() => void>();
+const sessionStore = Object.assign(
+    (selector: (state: any) => unknown) => selector(sessionStoreState),
+    { getState: () => sessionStoreState },
+);
 let activeServerSnapshot: ActiveServerSnapshot = {
     serverId: 'server1',
     serverUrl: 'http://localhost:3000',
@@ -193,16 +200,27 @@ installSessionSettingsEntryModuleMocks({
                     }
                     return [undefined, vi.fn()] as const;
                 }) as any,
+                // Production-faithful reactive settings: writes notify subscribers synchronously the
+                // way zustand does, so components that persist an explicit selection re-render with it.
                 useSettingMutable: ((key: string) => {
-                    if (key === 'contextSelectionsV1') {
-                        return [
-                            settingsState.contextSelectionsV1,
-                            (next: any) => {
-                                settingsState.contextSelectionsV1 = next;
-                            },
-                        ] as const;
-                    }
-                    return [undefined, vi.fn()] as const;
+                    const subscribe = React.useCallback((cb: () => void) => {
+                        settingsListeners.add(cb);
+                        return () => {
+                            settingsListeners.delete(cb);
+                        };
+                    }, []);
+                    const value = React.useSyncExternalStore(
+                        subscribe,
+                        () => (key === 'contextSelectionsV1' ? settingsState.contextSelectionsV1 : undefined),
+                    );
+                    const setValue = React.useCallback((next: any) => {
+                        if (key !== 'contextSelectionsV1') return;
+                        settingsState.contextSelectionsV1 = typeof next === 'function'
+                            ? next(settingsState.contextSelectionsV1)
+                            : next;
+                        settingsListeners.forEach((cb) => cb());
+                    }, [key]);
+                    return [value, setValue] as const;
                 }) as any,
                 useSetting: (key: string) => {
                     if (key === 'serverSelectionGroups') return {};
@@ -211,6 +229,7 @@ installSessionSettingsEntryModuleMocks({
                     return undefined;
                 },
                 useMachine: () => null,
+                storage: sessionStore as any,
             },
         }),
     storeHooksModule: (importOriginal) =>
@@ -566,6 +585,7 @@ describe('ProviderSettingsScreen', () => {
         settingsState.contextSelectionsV1 = undefined;
         settingsState.opencodeServerBaseUrl = '';
         settingsState.opencodeServerBaseUrlByServerIdV1 = {};
+        sessionStoreState = { isDataReady: false, sessions: {}, machines: {} };
         machinesState = [
             { id: 'm1', metadata: { displayName: 'Machine One', host: 'm1', homeDir: '/Users/m1' } },
             { id: 'm2', metadata: { displayName: 'Machine Two', host: 'm2', homeDir: '/Users/m2' } },
@@ -662,6 +682,117 @@ describe('ProviderSettingsScreen', () => {
         expect(contextBar.props.mode).toBe('machine_only');
         expect(contextBar.props.machine.selectedId).toBe('m1');
         expect(contextBar.props.machine.items.map((item: any) => item.id)).toEqual(['m1', 'm2']);
+    });
+
+    it('defaults the machine to the one that ran the most recent session', async () => {
+        sessionStoreState = {
+            isDataReady: true,
+            machines: {},
+            sessions: {
+                's-old': { updatedAt: 10, metadata: { machineId: 'm1', path: '/Users/m1/p' } },
+                's-new': { updatedAt: 30, metadata: { machineId: 'm2', path: '/Users/m2/p' } },
+                's-other-server': { updatedAt: 50, metadata: { machineId: 'm3', path: '/Users/m3/p' } },
+            },
+            getProjectForSession: () => null,
+        };
+
+        const screen = await renderProviderSettingsScreen();
+        const contextBar = screen.findByType('ContextBar' as any);
+        expect(contextBar.props.machine.selectedId).toBe('m2');
+    });
+
+    it('does not persist the automatic machine default as a user preference', async () => {
+        sessionStoreState = {
+            isDataReady: true,
+            machines: {},
+            sessions: {
+                's-new': { updatedAt: 30, metadata: { machineId: 'm2', path: '/Users/m2/p' } },
+            },
+            getProjectForSession: () => null,
+        };
+
+        const screen = await renderProviderSettingsScreen();
+        expect(screen.findByType('ContextBar' as any).props.machine.selectedId).toBe('m2');
+        expect(settingsState.contextSelectionsV1 ?? null).toBeNull();
+    });
+
+    it('persists an explicit selection even when it matches the current automatic default', async () => {
+        const screen = await renderProviderSettingsScreen();
+        const contextBar = screen.findByType('ContextBar' as any);
+        expect(contextBar.props.machine.selectedId).toBe('m1');
+
+        await act(async () => {
+            contextBar.props.machine.onSelect('m1');
+        });
+        await flushHookEffects();
+
+        expect(
+            settingsState.contextSelectionsV1?.selectionsByKey?.['providerSettings.codex']?.machineId,
+        ).toBe('m1');
+    });
+
+    it('falls back for an unavailable stored machine without overwriting the preference, then reapplies it', async () => {
+        settingsState.contextSelectionsV1 = {
+            v: 1,
+            selectionsByKey: {
+                'providerSettings.codex': { machineId: 'm2', workspacePath: null },
+            },
+        };
+        machineListByServerIdState = {
+            server1: [{ id: 'm1', revokedAt: null }],
+            server2: [{ id: 'm3', revokedAt: null }],
+        };
+
+        const screen = await renderProviderSettingsScreen();
+        expect(screen.findByType('ContextBar' as any).props.machine.selectedId).toBe('m1');
+        expect(
+            settingsState.contextSelectionsV1?.selectionsByKey?.['providerSettings.codex']?.machineId,
+        ).toBe('m2');
+
+        machineListByServerIdState = {
+            server1: [
+                { id: 'm1', revokedAt: null },
+                { id: 'm2', revokedAt: null },
+            ],
+            server2: [{ id: 'm3', revokedAt: null }],
+        };
+        await act(async () => {
+            activeServerSnapshot = { ...activeServerSnapshot, generation: activeServerSnapshot.generation + 1 };
+            activeServerSubscriber?.(activeServerSnapshot);
+        });
+        await flushHookEffects();
+
+        expect(screen.findByType('ContextBar' as any).props.machine.selectedId).toBe('m2');
+    });
+
+    it('uses the list-order machine only provisionally while the newest session is hydrating', async () => {
+        sessionStoreState = {
+            isDataReady: true,
+            machines: {},
+            sessions: {
+                's-old': { updatedAt: 10, metadata: { machineId: 'm2', path: '/Users/m2/p' } },
+                's-cold': { updatedAt: 50, metadata: null },
+            },
+            getProjectForSession: () => null,
+        };
+
+        const screen = await renderProviderSettingsScreen();
+        expect(screen.findByType('ContextBar' as any).props.machine.selectedId).toBe('m1');
+
+        sessionStoreState = {
+            ...sessionStoreState,
+            sessions: {
+                's-old': { updatedAt: 10, metadata: { machineId: 'm2', path: '/Users/m2/p' } },
+                's-cold': { updatedAt: 50, metadata: { machineId: 'm2', path: '/Users/m2/q' } },
+            },
+        };
+        await act(async () => {
+            activeServerSnapshot = { ...activeServerSnapshot, generation: activeServerSnapshot.generation + 1 };
+            activeServerSubscriber?.(activeServerSnapshot);
+        });
+        await flushHookEffects();
+
+        expect(screen.findByType('ContextBar' as any).props.machine.selectedId).toBe('m2');
     });
 
     it('falls back to active server machines when the server-scoped machine cache is not populated yet', async () => {

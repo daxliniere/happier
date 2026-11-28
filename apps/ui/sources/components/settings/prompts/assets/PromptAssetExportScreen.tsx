@@ -100,15 +100,18 @@ export const PromptAssetExportScreen = React.memo((props: Readonly<{
   const [artifactState, setArtifactState] = React.useState<ExportablePromptLibraryArtifact | null>(null);
   const [busy, setBusy] = React.useState(false);
   const defaultMachineId = props.initialSelection?.machineId ?? machines[0]?.id ?? null;
+  const validMachineIds = React.useMemo(() => machines.map((entry) => entry.id), [machines]);
   const {
     machineId,
     setMachineId,
     workspacePath,
     setWorkspacePath,
+    setSelection,
   } = useContextBarSelection({
     selectionKey: `promptAssets.export.${props.artifactId}`,
     defaultMachineId,
     defaultWorkspacePath: props.initialSelection?.workspacePath ?? '',
+    validMachineIds,
   });
   const [targetInput, setTargetInput] = React.useState('');
 
@@ -125,13 +128,6 @@ export const PromptAssetExportScreen = React.memo((props: Readonly<{
       cancelled = true;
     };
   }, [props.artifactId]);
-
-  React.useEffect(() => {
-    if (machineId && machines.some((entry) => entry.id === machineId)) return;
-    const nextMachineId = defaultMachineId;
-    setMachineId(nextMachineId);
-    setWorkspacePath('');
-  }, [defaultMachineId, machineId, machines, setMachineId, setWorkspacePath]);
 
   React.useEffect(() => {
     if (!machineId || !artifactState) return;
@@ -362,8 +358,7 @@ export const PromptAssetExportScreen = React.memo((props: Readonly<{
               subtitle: machineId ? describeMachine(machineId, machines) : t('promptLibrary.externalAssetsNoMachine'),
               items: machineItems,
               onSelect: (nextMachineId) => {
-                setMachineId(nextMachineId);
-                setWorkspacePath('');
+                setSelection({ machineId: nextMachineId, workspacePath: '' });
               },
             }}
             workspace={scope === 'project' ? {
