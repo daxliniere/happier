@@ -209,6 +209,7 @@ async function resolveConnectedServiceResetCreditAuthDefault(
 type ReportRateLimitSnapshot = (input: Readonly<{
   sessionId: string;
   rawSnapshot: unknown;
+  nowMs: number;
   env: NodeJS.ProcessEnv;
   session: Readonly<{ getMetadataSnapshot?: () => unknown }>;
 }>) => Promise<unknown>;
@@ -311,9 +312,11 @@ export function createCodexAppServerUsageLimitRecoveryControlAdapter(deps: Reado
     // early-recovery fan-out for other waiting sessions on this account) sees it.
     // Reporting is best-effort: the probe result must never depend on daemon reachability.
     if (reportRateLimitSnapshot) {
+      const observedAtMs = Date.now();
       void Promise.resolve().then(() => reportRateLimitSnapshot({
         sessionId: params.sessionId,
         rawSnapshot: controlResult.value,
+        nowMs: observedAtMs,
         env: resolveProcessEnv(params),
         session: { getMetadataSnapshot: () => params.metadata },
       })).catch((error: unknown) => {
@@ -416,6 +419,7 @@ export const codexAppServerUsageLimitRecoveryControlAdapter =
         session: input.session,
         sessionId: input.sessionId,
         rawSnapshot: input.rawSnapshot,
+        nowMs: input.nowMs,
       });
     },
   });
