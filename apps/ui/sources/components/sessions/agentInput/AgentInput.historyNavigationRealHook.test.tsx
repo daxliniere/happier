@@ -179,6 +179,8 @@ vi.mock('@/agents/catalog/catalog', () => ({
 }));
 
 vi.mock('@/sync/domains/models/modelOptions', () => ({
+    getModelDisplayLabel: (_agentType: unknown, options: readonly any[], id: string) =>
+        (options ?? []).find((o: any) => o.value === id)?.label || id,
     findModelOptionForEffectiveModelId: (options: readonly any[], id: string) =>
         (options ?? []).find((o: any) => o.value === id) ?? (options ?? []).find((o: any) => o.extendedContextModelId === id) ?? null,
     getModelOptionsForSession: () => [{ value: 'default', label: 'Default' }],
