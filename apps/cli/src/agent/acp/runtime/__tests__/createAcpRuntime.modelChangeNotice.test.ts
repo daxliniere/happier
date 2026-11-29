@@ -121,3 +121,31 @@ describe('createAcpRuntime (model change notice)', () => {
     expect(notices()).toEqual([{ type: 'message', message: 'Model changed to Model A' }]);
   });
 });
+
+describe('createAcpModelChangeNotifier', () => {
+  it('stays silent once for a switch its caller announces itself, then announces later switches', async () => {
+    const { createAcpModelChangeNotifier } = await import('@/agent/acp/runtime/modelChangeNotice');
+    const announced: string[] = [];
+    const notifier = createAcpModelChangeNotifier({ announce: (m) => announced.push(m), readPublishedCatalog: () => null });
+    notifier.observe('retired');
+    notifier.arm();
+    notifier.expectSilentSwitch('fresh');
+    notifier.observe('fresh');
+    expect(announced).toEqual([]);
+    notifier.observe('other');
+    notifier.observe('fresh');
+    expect(announced).toEqual(['Model changed to other', 'Model changed to fresh']);
+  });
+
+  it('clears an expectation the caller abandons', async () => {
+    const { createAcpModelChangeNotifier } = await import('@/agent/acp/runtime/modelChangeNotice');
+    const announced: string[] = [];
+    const notifier = createAcpModelChangeNotifier({ announce: (m) => announced.push(m), readPublishedCatalog: () => null });
+    notifier.observe('a');
+    notifier.arm();
+    notifier.expectSilentSwitch('b');
+    notifier.expectSilentSwitch(null);
+    notifier.observe('b');
+    expect(announced).toEqual(['Model changed to b']);
+  });
+});

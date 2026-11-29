@@ -5,6 +5,8 @@ export type AcpModelChangeNotifier = Readonly<{
   observe: (modelId: unknown, catalog?: unknown) => void;
   /** Starts announcing. Earlier observations (provider default, startup override) only set the baseline. */
   arm: () => void;
+  /** A caller that announces this switch itself: the next observation of this model only sets the baseline. Null clears it. */
+  expectSilentSwitch: (modelId: string | null) => void;
   /** Forgets the baseline for a new provider session. */
   reset: () => void;
 }>;
@@ -25,6 +27,7 @@ export function createAcpModelChangeNotifier(params: Readonly<{
 }>): AcpModelChangeNotifier {
   let observedModelId: string | null = null;
   let armed = false;
+  let silentModelId: string | null = null;
 
   return {
     observe(modelId, catalog) {
@@ -32,6 +35,10 @@ export function createAcpModelChangeNotifier(params: Readonly<{
       if (!nextModelId) return;
       const previousModelId = observedModelId;
       observedModelId = nextModelId;
+      if (silentModelId === nextModelId) {
+        silentModelId = null;
+        return;
+      }
       if (!armed || !previousModelId || previousModelId === nextModelId) return;
       const label = findModelName(catalog, nextModelId)
         ?? findModelName(params.readPublishedCatalog(), nextModelId)
@@ -41,9 +48,13 @@ export function createAcpModelChangeNotifier(params: Readonly<{
     arm() {
       armed = true;
     },
+    expectSilentSwitch(modelId) {
+      silentModelId = readNonBlankSessionControlIdentifier(modelId);
+    },
     reset() {
       observedModelId = null;
       armed = false;
+      silentModelId = null;
     },
   };
 }

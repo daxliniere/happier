@@ -2465,12 +2465,15 @@ export function createAcpRuntime(params: {
     if (!fallback) return false;
 
     const operationGeneration = runtimeGeneration;
+    // The unavailable-model notice below names both models; the generic switch notice would repeat it.
+    if (fallback.modelId !== catalog.currentModelId) modelChangeNotifier.expectSilentSwitch(fallback.modelId);
     try {
       if (fallback.modelId !== catalog.currentModelId
         && !await applySessionModelControl(fallback.modelId, modelConfigOption?.id)) {
         throw new Error('Provider did not apply the offered model');
       }
     } catch (error) {
+      modelChangeNotifier.expectSilentSwitch(null);
       logger.warnFile(`[${params.provider}] Failed to apply an offered startup model`, error);
       return false;
     }
