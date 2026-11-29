@@ -193,9 +193,14 @@ export function mapDevinUserStatusToQuotaSnapshot(params: Readonly<{
   });
 }
 
-function readCredentialApiServerUrl(record: ConnectedServiceCredentialRecordV1): string {
+function readCredentialApiServerUrl(record: ConnectedServiceCredentialRecordV1): string | null {
   const raw = asRecord(record.token?.raw);
-  return readString(raw?.apiServerUrl)?.replace(/\/+$/, '') ?? DEFAULT_API_SERVER_URL;
+  const value = readString(raw?.apiServerUrl)?.replace(/\/+$/, '') ?? DEFAULT_API_SERVER_URL;
+  try {
+    return new URL(value).protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 async function readDevinCredentialForSubject(params: Readonly<{
@@ -249,6 +254,11 @@ export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostPa
         });
       }
       const apiServerUrl = readCredentialApiServerUrl(record);
+      if (!apiServerUrl) {
+        throw new ConnectedServiceQuotaFetchError('Devin credential endpoint is not a valid HTTPS URL', {
+          quotaFetchErrorCode: 'missing_auth', reconnectRequired: true,
+        });
+      }
       const cliVersion = resolveInstalledDevinCliVersion(host.env);
       let response: Response;
       try {
@@ -271,6 +281,7 @@ export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostPa
             },
           }),
           signal,
+          redirect: 'error',
         });
       } catch (error) {
         throw new ConnectedServiceQuotaFetchError(error instanceof Error ? error.message : String(error), {
