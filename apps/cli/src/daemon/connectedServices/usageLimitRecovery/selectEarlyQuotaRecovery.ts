@@ -46,7 +46,8 @@ export function provesEarlyQuotaRecovery(input: Readonly<{
     })) return false;
 
   const meters = usageMeters(input.meters);
-  if (meters.some((meter) => meter.reliable && meter.remainingPct === 0)) return false;
+  // Only the failed allowance's meters gate recovery: an unrelated exhausted
+  // allowance (for example another model's window) must not keep a session waiting.
   const matching = meters.filter((meter) =>
     (!input.effectiveMeterId || input.effectiveMeterId === meter.meterId)
     && (!input.providerLimitId || input.providerLimitId === meter.providerLimitId || input.providerLimitId === meter.meterId));

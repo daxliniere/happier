@@ -45,8 +45,11 @@ export async function resumeWaitsAfterQuotaObservation(input: Readonly<{
 
       const auth = recovery.selectedAuth;
       const records = readProviderAccountUsageRecordIdsFromMetadata(metadata);
-      const linkedRecord = records.map(input.store.resolveRecordId)
-        .find((record) => record?.recordId === input.snapshot.recordId);
+      // Refs are recency-ordered; only the latest identifies the account the session
+      // currently uses. Older refs belong to previously used accounts and must not
+      // let their fresh quota resume a wait recorded against another account.
+      const latestRecordId = records.at(-1);
+      const linkedRecord = latestRecordId ? input.store.resolveRecordId(latestRecordId) : null;
       const source = auth.kind === 'profile'
         ? { serviceId: auth.serviceId, profileId: auth.profileId, bindingKind: 'profile' as const }
         : auth.kind === 'group' && auth.profileId

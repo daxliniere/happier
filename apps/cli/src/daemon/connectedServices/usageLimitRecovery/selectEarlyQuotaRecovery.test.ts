@@ -22,8 +22,13 @@ describe('early quota recovery', () => {
     expect(recovery.provesEarlyQuotaRecovery({ ...input, fetchedAtMs: 999 })).toBe(false);
     expect(recovery.provesEarlyQuotaRecovery({ ...input, meters: [{ ...meter, meterId: 'daily' }] })).toBe(false);
     expect(recovery.provesEarlyQuotaRecovery({ ...input, meters: [{ ...meter, utilizationPct: 100 }] })).toBe(false);
+    // An unrelated exhausted allowance must not block recovery of the failed one.
     expect(recovery.provesEarlyQuotaRecovery({ ...input,
       meters: [meter, { ...meter, meterId: 'daily', utilizationPct: 100 }],
+    })).toBe(true);
+    // The failed allowance itself still requires reliable positive headroom.
+    expect(recovery.provesEarlyQuotaRecovery({ ...input,
+      meters: [{ ...meter, utilizationPct: 100 }, { ...meter, meterId: 'daily', utilizationPct: 10 }],
     })).toBe(false);
     expect(recovery.provesEarlyQuotaRecovery({ ...input, intent: { ...intent, status: 'cancelled' } })).toBe(false);
     expect(recovery.provesEarlyQuotaRecovery({ ...input, intent: { ...intent, resumePromptMode: 'off' } })).toBe(false);
