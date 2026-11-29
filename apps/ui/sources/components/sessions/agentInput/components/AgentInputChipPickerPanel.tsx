@@ -20,6 +20,7 @@ import {
 } from "./AgentInputChipPickerTypes";
 import { deferAgentInputPopoverClose } from "@/components/sessions/agentInput/selection/deferAgentInputPopoverClose";
 import { PickerDoneButton, PickerDoneHostProvider, usePickerDoneHost } from "@/components/sessions/pickers/PickerDoneAction";
+import { PickerDetailScrollFrameProvider } from "@/components/sessions/pickers/pickerDetailScrollFrame";
 
 export {
   type AgentInputChipPickerOption,
@@ -30,6 +31,8 @@ type AgentInputChipPickerFocusState = Readonly<{
   selectedOptionId: string | null;
   focusedOptionId: string | null;
 }>;
+
+const DETAIL_SCROLL_CONTENT_PADDING_VERTICAL = 15;
 
 export function AgentInputChipPickerPanel(
   props: AgentInputChipPickerPanelProps,
@@ -127,6 +130,9 @@ export function AgentInputChipPickerPanel(
   const splitColumnMaxHeight = typeof props.maxHeight === "number"
     ? props.maxHeight
     : AGENT_INPUT_CHIP_PICKER_DETAIL_MIN_HEIGHT;
+  // The detail scroller's own padding does not count against the pickers it hosts, so the frame
+  // a picker may fill stops short of the column bound by that padding.
+  const detailScrollFrameHeight = splitColumnMaxHeight - 2 * DETAIL_SCROLL_CONTENT_PADDING_VERTICAL;
 
   const optionSelector = (
     <AgentInputChipPickerOptionSelector
@@ -259,7 +265,9 @@ export function AgentInputChipPickerPanel(
                   nestedScrollEnabled
                   showsVerticalScrollIndicator={false}
                 >
-                  {detailPane}
+                  <PickerDetailScrollFrameProvider value={detailScrollFrameHeight}>
+                    {detailPane}
+                  </PickerDetailScrollFrameProvider>
                 </ScrollView>
               ) : (
                 <View style={detailContainerStyle}>{detailPane}</View>
@@ -348,7 +356,7 @@ const stylesheet = StyleSheet.create((theme) => ({
   },
   detailScrollContent: {
     paddingHorizontal: 12,
-    paddingVertical: 15,
+    paddingVertical: DETAIL_SCROLL_CONTENT_PADDING_VERTICAL,
     flexGrow: 1,
   },
   detailPaneHeaderAccessoryRow: {
