@@ -10,7 +10,7 @@ import { installSessionShellCommonModuleMocks } from './sessionShellTestHelpers'
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-const modalPromptMock = vi.hoisted(() => vi.fn(async () => null));
+const modalPromptMock = vi.hoisted(() => vi.fn(async (): Promise<string | null> => null));
 
 installSessionShellCommonModuleMocks({
     reactNative: async () => {

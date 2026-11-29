@@ -360,7 +360,7 @@ function buildReachableDisplayRecord(displayByKey: ReadonlyMap<string, Readonly<
     workspaceSubtitleEllipsizeMode: 'head' | 'tail';
 }>>): SessionListRowPresentationSettings['reachableSessionDisplayByKey'] {
     if (displayByKey.size === 0) return EMPTY_REACHABLE_SESSION_DISPLAY_BY_KEY;
-    const record: NonNullable<SessionListRowPresentationSettings['reachableSessionDisplayByKey']> = {};
+    const record: Record<string, NonNullable<SessionListRowPresentationSettings['reachableSessionDisplayByKey'][string]>> = {};
     for (const [rowKey, display] of displayByKey.entries()) {
         record[rowKey] = {
             machineId: display.machineId,
