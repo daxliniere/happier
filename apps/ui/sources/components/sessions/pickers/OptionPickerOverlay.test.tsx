@@ -1,9 +1,10 @@
 import React from 'react';
-import { act } from 'react-test-renderer';
+import { act, type ReactTestInstance } from 'react-test-renderer';
 import { describe, expect, it, vi } from 'vitest';
 import { renderScreen } from '@/dev/testkit';
 import { View } from 'react-native';
 import { Text } from '@/components/ui/text/Text';
+import { measureNativeLayout } from '@/dev/testkit/render/measureNativeLayout';
 
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -50,6 +51,28 @@ describe('OptionPickerOverlay', () => {
     function flattenStyle(styleProp: unknown): Record<string, unknown> {
         const resolvedArray = Array.isArray(styleProp) ? styleProp : [styleProp];
         return Object.assign({}, ...resolvedArray.filter(Boolean));
+    }
+
+    /**
+     * Asserts, through the Yoga layout harness, that the option card's trailing indicator
+     * column stays inside the card: the card must reserve height for the stacked
+     * checkmark / status / favorite icons instead of letting them spill past its edge.
+     */
+    function expectIndicatorInsideCard(card: ReactTestInstance, indicator: ReactTestInstance) {
+        const layout = measureNativeLayout(card, 360, 1);
+        try {
+            const cardBounds = layout.rect(card);
+            const indicatorBounds = layout.rect(indicator);
+            expect(indicatorBounds.top).toBeGreaterThanOrEqual(cardBounds.top);
+            expect(indicatorBounds.left).toBeGreaterThanOrEqual(cardBounds.left);
+            expect(indicatorBounds.top + indicatorBounds.height)
+                .toBeLessThanOrEqual(cardBounds.top + cardBounds.height);
+            expect(indicatorBounds.left + indicatorBounds.width)
+                .toBeLessThanOrEqual(cardBounds.left + cardBounds.width);
+            return cardBounds;
+        } finally {
+            layout.free();
+        }
     }
 
     it('uses a single option-card column on narrow screens', async () => {
@@ -632,7 +655,7 @@ describe('OptionPickerOverlay', () => {
         ).toHaveLength(1);
     });
 
-    it('reserves card height for the stacked indicator when the selected running model has no option controls', async () => {
+    it('keeps the stacked status indicator inside the selected option card', async () => {
         const { OptionPickerOverlay } = await import('./OptionPickerOverlay');
         const screen = await renderScreen(
             <OptionPickerOverlay
@@ -652,31 +675,13 @@ describe('OptionPickerOverlay', () => {
         );
 
         const card = screen.findByTestId('model-picker-overlay-option:gpt-6-astra');
-        const style = flattenStyleFromCallback(card?.props.style, { pressed: false });
-        // Indicator stack: top offset 7 + check 14 + gap 6 + status icon 20 + bottom padding 7.
-        expect(style.minHeight).toBe(54);
+        const indicator = screen.findByTestId('model-picker-overlay-option-selected-indicator:gpt-6-astra');
+        expect(card).toBeTruthy();
+        expect(indicator).toBeTruthy();
+        expectIndicatorInsideCard(card as ReactTestInstance, indicator as ReactTestInstance);
     });
 
-    it('does not grow the card when there is no trailing indicator to stack', async () => {
-        const { OptionPickerOverlay } = await import('./OptionPickerOverlay');
-        const screen = await renderScreen(
-            <OptionPickerOverlay
-                title="Models"
-                options={[{ value: 'gpt-6-sol', label: 'GPT-6 Sol' }]}
-                selectedValue="gpt-6-sol"
-                onSelect={() => {}}
-                emptyText="No models"
-                canEnterCustomValue={false}
-            />,
-        );
-
-        const card = screen.findByTestId('model-picker-overlay-option:gpt-6-sol');
-        const style = flattenStyleFromCallback(card?.props.style, { pressed: false });
-        // Lone checkmark: top offset 7 + check 14 + bottom padding 7.
-        expect(style.minHeight).toBe(28);
-    });
-
-    it('reserves card height for the favorite toggle stacked under the checkmark and status icon', async () => {
+    it('keeps the checkmark, status and favorite indicators inside the selected option card', async () => {
         const { OptionPickerOverlay } = await import('./OptionPickerOverlay');
         const screen = await renderScreen(
             <OptionPickerOverlay
@@ -700,9 +705,44 @@ describe('OptionPickerOverlay', () => {
         );
 
         const card = screen.findByTestId('model-picker-overlay-option:gpt-6-astra');
-        const style = flattenStyleFromCallback(card?.props.style, { pressed: false });
-        // Indicator stack: top offset 7 + check 14 + gap 6 + status icon 20 + gap 6 + favorite 20 + bottom padding 7.
-        expect(style.minHeight).toBe(80);
+        const indicator = screen.findByTestId('model-picker-overlay-option-selected-indicator:gpt-6-astra');
+        expect(card).toBeTruthy();
+        expect(indicator).toBeTruthy();
+        expect(screen.findByTestId('model-picker-overlay-option-favorite:gpt-6-astra')).toBeTruthy();
+        expectIndicatorInsideCard(card as ReactTestInstance, indicator as ReactTestInstance);
+    });
+
+    it('does not grow the card when only the checkmark indicator is stacked', async () => {
+        const { OptionPickerOverlay } = await import('./OptionPickerOverlay');
+        const screen = await renderScreen(
+            <OptionPickerOverlay
+                title="Models"
+                options={[
+                    { value: 'gpt-6-sol', label: 'GPT-6 Sol' },
+                    { value: 'gpt-6-luna', label: 'GPT-6 Luna' },
+                ]}
+                selectedValue="gpt-6-sol"
+                onSelect={() => {}}
+                emptyText="No models"
+                canEnterCustomValue={false}
+            />,
+        );
+
+        const selectedCard = screen.findByTestId('model-picker-overlay-option:gpt-6-sol');
+        const plainCard = screen.findByTestId('model-picker-overlay-option:gpt-6-luna');
+        expect(selectedCard).toBeTruthy();
+        expect(plainCard).toBeTruthy();
+        // The lone checkmark needs no extra reservation: the selected card stays the same
+        // height as an unselected one, while still containing its indicator.
+        const selectedLayout = measureNativeLayout(selectedCard as ReactTestInstance, 360, 1);
+        const plainLayout = measureNativeLayout(plainCard as ReactTestInstance, 360, 1);
+        try {
+            expect(selectedLayout.rect(selectedCard as ReactTestInstance).height)
+                .toBe(plainLayout.rect(plainCard as ReactTestInstance).height);
+        } finally {
+            selectedLayout.free();
+            plainLayout.free();
+        }
     });
 
     it('pins the title row above its own scroller inside a detail scroll frame', async () => {
@@ -730,13 +770,13 @@ describe('OptionPickerOverlay', () => {
         // The header (with the refresh affordance slot) stays outside the scrolling list.
         const header = screen.findByTestId('model-picker-overlay');
         const headerOwnsScroller = header?.findAll?.(
-            (node: any) => node?.props?.testID === 'model-picker-overlay-list-scroll',
+            (node: ReactTestInstance) => node?.props?.testID === 'model-picker-overlay-list-scroll',
         )?.length;
         const titleRowInScroller = scroller?.findAll?.(
-            (node: any) => node?.props?.testID === 'model-picker-overlay-summary',
+            (node: ReactTestInstance) => node?.props?.testID === 'model-picker-overlay-summary',
         )?.length;
         const gridInScroller = scroller?.findAll?.(
-            (node: any) => node?.props?.testID === 'model-picker-overlay-grid',
+            (node: ReactTestInstance) => node?.props?.testID === 'model-picker-overlay-grid',
         )?.length;
         expect(headerOwnsScroller).toBeTruthy();
         expect(titleRowInScroller).toBeFalsy();
@@ -892,11 +932,11 @@ describe('OptionPickerOverlay', () => {
         // found by walking to the first flex-end row rather than by assuming a
         // fixed parent distance. Compared as a boolean because a failed identity
         // `toBe` would diff two cyclic renderer trees.
-        const actionGroupOf = (node: any) => {
-            let walker: any = node;
+        const actionGroupOf = (node: ReactTestInstance | null): ReactTestInstance | null => {
+            let walker: ReactTestInstance | null = node;
             while (walker?.parent) {
                 walker = walker.parent;
-                const style = walker?.props?.style;
+                const style = walker.props.style;
                 const styleObject = Array.isArray(style)
                     ? Object.assign({}, ...style.filter(Boolean))
                     : style;
@@ -906,7 +946,9 @@ describe('OptionPickerOverlay', () => {
             }
             return null;
         };
-        expect(actionGroupOf(headerAccessory) === actionGroupOf(refresh)).toBe(true);
+        const accessoryGroup = actionGroupOf(headerAccessory ?? null);
+        expect(accessoryGroup).toBeTruthy();
+        expect(accessoryGroup === actionGroupOf(refresh ?? null)).toBe(true);
 
         // The refresh button should still be part of the title row subtree.
         let cursor: any = refresh;
