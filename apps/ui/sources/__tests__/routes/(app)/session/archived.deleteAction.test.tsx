@@ -129,7 +129,7 @@ describe('Archived sessions delete action', () => {
         await pressTestInstanceAsync(actionButtons(screen.root, 'sessionInfo.deleteSession')[0]);
         expect(modalConfirm).toHaveBeenCalledWith(
             'sessionInfo.deleteSession',
-            'sessionInfo.deleteSessionWarning',
+            'Owned Archived Session\n\nsessionInfo.deleteSessionWarning',
             expect.objectContaining({ destructive: true }),
         );
         expect(apiSocket.request).not.toHaveBeenCalled();
