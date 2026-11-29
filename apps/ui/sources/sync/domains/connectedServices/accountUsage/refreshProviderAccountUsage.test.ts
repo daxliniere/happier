@@ -101,4 +101,18 @@ describe('refreshProviderAccountUsage', () => {
         await expect(refreshProviderAccountUsage({ credentials, credentialScope: 'scope', recordId, mode: 'plain' })).rejects.toThrow('offline');
         expect(isProviderAccountUsageRefreshing('scope', recordId)).toBe(false);
     });
+    it('does not send a sealed fallback after a timed-out request returns late', async () => {
+        let finishPlain!: (accepted: boolean) => void;
+        api.requestPlain.mockImplementation(() => new Promise<boolean>((resolve) => { finishPlain = resolve; }));
+        const done = refreshProviderAccountUsage({ credentials, credentialScope: 'scope', recordId, mode: 'plain' });
+        const settled = done.catch(() => false);
+
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(isProviderAccountUsageRefreshing('scope', recordId)).toBe(false);
+        finishPlain(false);
+        await vi.advanceTimersByTimeAsync(0);
+        await settled;
+        expect(api.requestSealed).not.toHaveBeenCalled();
+    });
+
 });

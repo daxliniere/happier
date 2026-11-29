@@ -69,6 +69,7 @@ export async function getConnectedServiceQuotaSnapshotSealed(
 export async function requestConnectedServiceQuotaSnapshotRefresh(
   credentials: AuthCredentials,
   params: Readonly<{ serviceId: ConnectedServiceId; profileId: string }>,
+  opts?: Readonly<{ signal?: AbortSignal }>,
 ): Promise<boolean> {
   return await backoff(async () => {
     const response = await connectedServiceFetch(
@@ -76,6 +77,7 @@ export async function requestConnectedServiceQuotaSnapshotRefresh(
       `/v2/connect/${encodeURIComponent(params.serviceId)}/profiles/${encodeURIComponent(params.profileId)}/quotas/refresh`,
       {
         method: 'POST',
+        signal: opts?.signal,
         headers: {
           Authorization: `Bearer ${credentials.token}`,
           'Content-Type': 'application/json',

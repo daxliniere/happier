@@ -250,16 +250,17 @@ describe('connectedServiceQuotaSnapshotStore polling lifecycle', () => {
 
     it('does not let a read begun during the refresh request settle its accepted intent', async () => {
         const snapshot = { v: 1 as const, serviceId: ctx.serviceId, profileId: ctx.profileId,
-            fetchedAt: 1, staleAfterMs: 60_000, planLabel: null, accountLabel: null, meters: [] };
+            fetchedAt: 1, staleAfterMs: 30_000, planLabel: null, accountLabel: null, meters: [] };
         getSnapshotPlain.mockResolvedValue(snapshot);
-        readMetadata = { fetchedAt: 1, staleAfterMs: 60_000, status: 'ok' };
+        readMetadata = { fetchedAt: 1, staleAfterMs: 30_000, status: 'ok' };
         let finishRequest!: (accepted: boolean) => void;
         requestRefresh.mockReturnValueOnce(new Promise<boolean>((resolve) => { finishRequest = resolve; }));
         const key = buildQuotaSnapshotScopeKey(ctx.credentialScope, ctx.serviceId, ctx.profileId);
         const release = retainQuotaSnapshotPolling(key, ctx);
         await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(29_000);
         const refresh = refreshQuotaSnapshot(key, ctx);
-        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.advanceTimersByTimeAsync(2_000);
 
         // Another mounted consumer starts an overdue read before the POST records its marker.
         let finishRead!: (value: typeof snapshot) => void;
@@ -267,14 +268,14 @@ describe('connectedServiceQuotaSnapshotStore polling lifecycle', () => {
         const releaseAgain = retainQuotaSnapshotPolling(key, ctx);
         await vi.advanceTimersByTimeAsync(0);
         expect(getQuotaSnapshotEntry(key).loading).toBe(true);
-        readMetadata = { fetchedAt: 1, staleAfterMs: 60_000, status: 'ok', refreshRequestedAt: 2 };
+        readMetadata = { fetchedAt: 1, staleAfterMs: 30_000, status: 'ok', refreshRequestedAt: 2 };
         finishRequest(true);
         await vi.advanceTimersByTimeAsync(0);
         finishRead(snapshot);
         await refresh;
 
         expect(getQuotaSnapshotEntry(key)).toMatchObject({ refreshing: true, snapshot, error: null });
-        readMetadata = { fetchedAt: 1, staleAfterMs: 60_000, status: 'error', refreshErrorAt: 2 };
+        readMetadata = { fetchedAt: 1, staleAfterMs: 30_000, status: 'error', refreshErrorAt: 2 };
         await vi.advanceTimersByTimeAsync(30_000);
         expect(getQuotaSnapshotEntry(key).refreshing).toBe(false);
         expect(getQuotaSnapshotEntry(key).error).toBeTruthy();
@@ -412,4 +413,26 @@ describe('connectedServiceQuotaSnapshotStore polling lifecycle', () => {
 
         release();
     });
+    it('keeps last-known usage and avoids a late fallback after a request timeout', async () => {
+        const snapshot = { v: 1 as const, serviceId: ctx.serviceId, profileId: ctx.profileId,
+            fetchedAt: 1, staleAfterMs: 60_000, planLabel: null, accountLabel: null, meters: [] };
+        getSnapshotPlain.mockResolvedValue(snapshot);
+        readMetadata = { fetchedAt: 1, staleAfterMs: 60_000, status: 'ok' };
+        let finishRequest!: (accepted: boolean) => void;
+        requestRefresh.mockImplementationOnce(() => new Promise<boolean>((resolve) => { finishRequest = resolve; }));
+        const key = buildQuotaSnapshotScopeKey(ctx.credentialScope, ctx.serviceId, ctx.profileId);
+        const release = retainQuotaSnapshotPolling(key, ctx);
+        await vi.advanceTimersByTimeAsync(0);
+        const done = refreshQuotaSnapshot(key, ctx);
+
+        await vi.advanceTimersByTimeAsync(31_000);
+        await done;
+        expect(getQuotaSnapshotEntry(key)).toMatchObject({ refreshing: false, snapshot });
+        expect(getQuotaSnapshotEntry(key).error).toBeTruthy();
+        finishRequest(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(requestRefresh).toHaveBeenCalledTimes(1);
+        release();
+    });
+
 });

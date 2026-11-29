@@ -93,6 +93,7 @@ export async function getProviderAccountUsageSnapshotPlain(
 export async function requestProviderAccountUsageRefreshPlain(
   credentials: AuthCredentials,
   params: Readonly<{ recordId: ProviderAccountUsageRecordId | string }>,
+  opts?: Readonly<{ signal?: AbortSignal }>,
 ): Promise<boolean> {
   const recordId = ProviderAccountUsageRecordIdSchema.parse(params.recordId);
   return await backoff(async () => {
@@ -101,6 +102,7 @@ export async function requestProviderAccountUsageRefreshPlain(
       `/v3/connect/provider-account-usage/${encodeURIComponent(recordId)}/refresh`,
       {
         method: 'POST',
+        signal: opts?.signal,
         headers: {
           Authorization: `Bearer ${credentials.token}`,
           'Content-Type': 'application/json',

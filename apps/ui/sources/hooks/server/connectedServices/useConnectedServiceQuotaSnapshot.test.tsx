@@ -405,6 +405,7 @@ describe('useConnectedServiceQuotaSnapshot', () => {
     expect(requestConnectedServiceQuotaSnapshotRefreshV3Spy).toHaveBeenCalledWith(
       expect.objectContaining({ token: 't2' }),
       { serviceId: 'anthropic', profileId: 'work' },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
     expect(requestConnectedServiceQuotaSnapshotRefreshSpy).not.toHaveBeenCalled();
   });

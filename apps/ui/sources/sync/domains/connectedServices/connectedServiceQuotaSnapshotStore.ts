@@ -25,8 +25,10 @@ import {
 import { openConnectedServiceQuotaViewSnapshot } from '@/sync/domains/connectedServices/openConnectedServiceQuotaViewSnapshot';
 import { connectedServiceProfileKey } from '@/sync/domains/connectedServices/connectedServiceProfilePreferences';
 import { connectedServiceQuotaRecoveryCreditConsume } from '@/sync/ops/connectedServiceQuotaRecoveryCredits';
+import { withRefreshRequestDeadline } from '@/sync/domains/connectedServices/withRefreshRequestDeadline';
 import { sanitizeEndpointErrorMessage } from '@/sync/runtime/connectivity/sanitizeEndpointErrorMessage';
 import { isRuntimeActive, subscribeToRuntimeActiveChange } from '@/utils/runtime/isRuntimeActive';
+import { AsyncTimeoutError } from '@/utils/timing/time';
 import type { AuthCredentials } from '@/auth/storage/tokenStorage';
 import { resolveAuthCredentialsScopeKey } from '@/auth/storage/resolveAuthCredentialsScopeKey';
 
@@ -493,12 +495,15 @@ export async function refreshQuotaSnapshot(key: string, ctx: QuotaSnapshotLoadCo
         try {
             const mode = await ctx.resolveAccountMode();
             if (entry.refreshPromise !== promise || !isCurrentEntry() || !entry.refreshing) return;
-            let ok = mode === 'plain'
-                ? await requestConnectedServiceQuotaSnapshotRefreshV3(ctx.credentials, { serviceId: ctx.serviceId, profileId: ctx.profileId })
-                : await requestConnectedServiceQuotaSnapshotRefresh(ctx.credentials, { serviceId: ctx.serviceId, profileId: ctx.profileId });
-            if (!ok && mode === 'plain') {
-                ok = await requestConnectedServiceQuotaSnapshotRefresh(ctx.credentials, { serviceId: ctx.serviceId, profileId: ctx.profileId });
-            }
+            const ok = await withRefreshRequestDeadline(async (signal) => {
+                let accepted = mode === 'plain'
+                    ? await requestConnectedServiceQuotaSnapshotRefreshV3(ctx.credentials, { serviceId: ctx.serviceId, profileId: ctx.profileId }, { signal })
+                    : await requestConnectedServiceQuotaSnapshotRefresh(ctx.credentials, { serviceId: ctx.serviceId, profileId: ctx.profileId }, { signal });
+                if (!accepted && mode === 'plain' && !signal.aborted) {
+                    accepted = await requestConnectedServiceQuotaSnapshotRefresh(ctx.credentials, { serviceId: ctx.serviceId, profileId: ctx.profileId }, { signal });
+                }
+                return accepted;
+            });
             if (!ok) throw new Error(t('common.error'));
             if (entry.refreshPromise !== promise || !isCurrentEntry() || !entry.refreshing) return;
             // A consumer may have started a read while the POST was pending. Its
@@ -509,7 +514,9 @@ export async function refreshQuotaSnapshot(key: string, ctx: QuotaSnapshotLoadCo
             await runLoad(key, ctx);
         } catch (error) {
             if (entry.refreshPromise !== promise || !isCurrentEntry() || !entry.refreshing) return;
-            entry.error = sanitizeEndpointErrorMessage(error) ?? t('common.error');
+            entry.error = error instanceof AsyncTimeoutError
+                ? t('errors.quotaRefreshFailed')
+                : sanitizeEndpointErrorMessage(error) ?? t('common.error');
             entry.refreshAccepted = false;
             entry.refreshing = false;
         }

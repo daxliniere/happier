@@ -42,6 +42,7 @@ describe('native account usage refresh requests', () => {
     const store = createProviderAccountUsageStore();
     if (cached) store.recordSnapshot(previous);
     let published: ProviderAccountUsageSnapshotV1 | undefined;
+    let publishedMetadata: { status: string; fetchedAt: number; refreshErrorAt?: number } | undefined;
     let pendingAt = now;
     const network = vi.fn(async () => new Response(JSON.stringify({ rate_limit: {
       primary_window: { used_percent: 25, limit_window_seconds: 18_000, reset_at: Math.trunc(now / 1000) + 1000 },
@@ -54,10 +55,12 @@ describe('native account usage refresh requests', () => {
       getConnectedServiceCredentialSealed: async () => null,
       getProviderAccountUsageSnapshotPlain: async () => ({ content: { t: 'plain' as const, v: previous }, metadata: { fetchedAt: previous.fetchedAtMs, refreshRequestedAt: pendingAt, staleAfterMs: 300_000, status: 'ok' as const } }),
       getProviderAccountUsageSnapshotSealed: async () => ({ sealed: sealProviderAccountUsageSnapshot({ snapshot: previous, material: { type: 'legacy', secret: credentials.encryption.secret }, randomBytes }), metadata: { fetchedAt: previous.fetchedAtMs, refreshRequestedAt: pendingAt, staleAfterMs: 300_000, status: 'ok' as const } }),
-      registerProviderAccountUsageSnapshotPlain: async (input: { content: { v: ProviderAccountUsageSnapshotV1 } }) => { published = input.content.v; pendingAt = 0; },
-      registerProviderAccountUsageSnapshotSealed: async (input: { sealed: SealedProviderAccountUsageSnapshotV1 }) => {
+      registerProviderAccountUsageSnapshotPlain: async (input: { content: { v: ProviderAccountUsageSnapshotV1 }; metadata: { status: string; fetchedAt: number; refreshErrorAt?: number } }) => {
+        published = input.content.v; publishedMetadata = input.metadata; pendingAt = 0;
+      },
+      registerProviderAccountUsageSnapshotSealed: async (input: { sealed: SealedProviderAccountUsageSnapshotV1; metadata: { status: string; fetchedAt: number; refreshErrorAt?: number } }) => {
         published = openSealedProviderAccountUsageSnapshot({ sealed: input.sealed, material: { type: 'legacy', secret: credentials.encryption.secret } }) ?? undefined;
-        pendingAt = 0;
+        publishedMetadata = input.metadata; pendingAt = 0;
       },
     };
     const persistence = createProviderAccountUsagePersistenceScheduler({ api, credentials, randomBytes, now: () => now });
@@ -95,6 +98,26 @@ describe('native account usage refresh requests', () => {
       await coordinator.tickOnce();
       expect(network.mock.calls.length).toBe(repeatedQueries);
       expect(store.resolveRecordId(previous.recordId)?.meters[0]?.utilizationPct).toBe(25);
+
+      // A failed provider query after proving the native login must settle this request
+      // without inventing a newer observation or losing last-known meters.
+      await writeFile(join(home, 'auth.json'), JSON.stringify({ tokens: {
+        id_token: 'fixture-id', access_token: 'fixture-access', refresh_token: 'fixture-refresh', account_id: 'acct-native',
+      } }));
+      now += 1000;
+      vi.setSystemTime(now);
+      pendingAt = now;
+      network.mockResolvedValueOnce(Response.json({ error: 'rate_limited' }, { status: 429 }));
+      await coordinator.tickOnce();
+      await persistence.flush(1000);
+      expect(pendingAt).toBe(0);
+      expect(published).toMatchObject({
+        recordId: previous.recordId, fetchedAtMs: now - 1000, state: 'error_last_known_good',
+        meters: [expect.objectContaining({ utilizationPct: 25 })],
+      });
+      expect(publishedMetadata).toMatchObject({ status: 'error', fetchedAt: now - 1000 });
+      expect(published?.diagnostics?.[0]?.observedAtMs).toBeGreaterThanOrEqual(now);
+      if (mode === 'e2ee') expect(publishedMetadata?.refreshErrorAt).toBeGreaterThanOrEqual(now);
     } finally {
       coordinator.dispose();
       persistence.dispose();
