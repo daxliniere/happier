@@ -107,4 +107,34 @@ test.describe('ui e2e: settings notifications', () => {
 
         await expect(webhookRows).toHaveCount(1, { timeout: 60_000 });
     });
+
+    test('toggles focused-session sound suppression with Space and persists it', async ({ page }) => {
+        test.setTimeout(180_000);
+        if (!uiBaseUrl) throw new Error('missing ui base url');
+
+        await page.addInitScript(() => {
+            const key = 'mmkv.default\\local-settings';
+            if (window.localStorage.getItem(key) === null) {
+                window.localStorage.setItem(key, JSON.stringify({ soundEffectsEnabled: true }));
+            }
+        });
+        await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/?happier_hmr=0`, 180_000);
+        await waitForInitialAppUi({ page, timeoutMs: 180_000 });
+        await ensureAccountReadyForConnect({ page, timeoutMs: 120_000 });
+        await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/settings/notifications?happier_hmr=0`, 180_000);
+
+        const checkbox = page.getByTestId('settings-notifications-sound-effects-suppress-focused-session');
+        await expect(checkbox).toHaveRole('checkbox', { timeout: 60_000 });
+        await expect(checkbox).toHaveAttribute('aria-checked', 'false');
+        await checkbox.focus();
+        await page.keyboard.press('Space');
+        await expect(checkbox).toHaveAttribute('aria-checked', 'true');
+
+        await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/settings/notifications?happier_hmr=0`, 180_000);
+        const persistedCheckbox = page.getByTestId('settings-notifications-sound-effects-suppress-focused-session');
+        await expect(persistedCheckbox).toHaveAttribute('aria-checked', 'true', { timeout: 60_000 });
+        await persistedCheckbox.focus();
+        await page.keyboard.press('Space');
+        await expect(persistedCheckbox).toHaveAttribute('aria-checked', 'false');
+    });
 });
