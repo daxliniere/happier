@@ -1,10 +1,14 @@
+import { EventEmitter, getEventListeners, once } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 
+import { AcpBackend } from '@/agent/acp/AcpBackend';
+import { createAcpTestTransportHandler, writeAcpTestAgentScript } from '@/agent/acp/testkit/subprocessHarness';
+import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import { createTestAcpRuntime as createAcpRuntime } from '@/testkit/backends/acpRuntime';
 import type { AgentMessage } from '@/agent/core/AgentMessage';
 import { MessageQueue2 } from '@/agent/runtime/modeMessageQueue';
 import type { ApiSessionClient } from '@/api/session/sessionClient';
-import type { Metadata } from '@/api/types';
+import type { AgentState, Metadata } from '@/api/types';
 import { createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
@@ -425,6 +429,115 @@ describe('runPermissionModePromptLoop', () => {
 
     await loopPromise;
     expect(readySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles both ACP approvals when the owner switches to YOLO mid-turn', async ({ onTestFinished }) => {
+    const updates = new EventEmitter();
+    const refresh = vi.fn(async () => {});
+    const syncOverrides = vi.fn();
+    let watchSignal: AbortSignal | undefined;
+    let agentState: AgentState = { requests: {}, completedRequests: {} };
+    const session = createMutableApiSessionClientFixture<PromptLoopMetadata>({ overrides: {
+      getAgentStateSnapshot() {
+        return agentState;
+      },
+      async updateAgentStateRequestSettlement(updater) {
+        agentState = updater(agentState);
+      },
+      async updateAgentState(updater) {
+        agentState = updater(agentState);
+      },
+      refreshSessionSnapshotFromServerBestEffort: refresh,
+      waitForMetadataUpdate: (signal?: AbortSignal) => {
+        watchSignal = signal;
+        return once(updates, 'metadata', { signal }).then(() => true, () => false);
+      },
+    } });
+    session.__setMetadata(createPromptLoopMetadata({ permissionMode: 'default', permissionModeUpdatedAt: 0 }));
+
+    const permissionHandler = createProviderEnforcedPermissionHandler({ session, logPrefix: '[mid-turn-mode]' });
+    const queue = createModeQueue();
+    const runtime = createRuntime();
+    const dir = await createTempDir('happier-acp-mode-');
+    const script = writeAcpTestAgentScript({ dir, fileName: 'approvals.mjs', source: `
+      import { createInterface } from 'node:readline';
+      const send = (body) => console.log(JSON.stringify({ jsonrpc: '2.0', ...body }));
+      const allowed = new Set();
+      let promptId;
+      for await (const line of createInterface({ input: process.stdin })) {
+        const { id, method, result } = JSON.parse(line);
+        if (method === 'initialize') send({ id, result: { protocolVersion: 1, authMethods: [] } });
+        else if (method === 'session/new') send({ id, result: { sessionId: 'test' } });
+        else if (method === 'session/prompt') {
+          promptId = id;
+          for (const [i, command] of ['git remote -v', 'git branch --list'].entries()) {
+            const toolCallId = 'perm-' + i;
+            send({ id: toolCallId, method: 'session/request_permission', params: {
+              sessionId: 'test', toolCall: { toolCallId, kind: 'execute', rawInput: { command } },
+              options: [{ optionId: 'yes', kind: 'allow_once', name: 'Allow' },
+                        { optionId: 'no', kind: 'reject_once', name: 'Deny' }],
+            } });
+          }
+        } else if (!method && result?.outcome?.outcome === 'selected' && result.outcome.optionId === 'yes') {
+          allowed.add(id);
+          if (allowed.has('perm-0') && allowed.has('perm-1')) send({ id: promptId, result: { stopReason: 'end_turn' } });
+        } else if (method && id != null) send({ id, result: {} });
+      }
+    ` });
+    const backend = new AcpBackend({ agentName: 'test', cwd: dir, command: process.execPath,
+      args: [script], permissionHandler, transportHandler: createAcpTestTransportHandler() });
+    onTestFinished(async () => {
+      try { await backend.dispose(); } finally { await removeTempDir(dir); }
+    });
+    const continued = vi.fn();
+    runtime.sendPrompt = vi.fn(async (text) => {
+      const { sessionId } = await backend.startSession();
+      await backend.sendPrompt(sessionId, text);
+      continued(await backend.waitForResponseComplete());
+    });
+
+    queue.push({ text: 'hello', localId: 'local-1' }, { permissionMode: 'default' });
+    let shouldExit = false;
+    const loopPromise = runPermissionModePromptLoop({
+      providerName: 'Devin', agentMessageType: 'devin', explicitPermissionMode: undefined,
+      session, messageQueue: queue, permissionHandler, runtime,
+      createOverrideSynchronizer: () => ({ syncFromMetadata: syncOverrides, flushPendingAfterStart: async () => {} }),
+      messageBuffer: new MessageBuffer(), shouldExit: () => shouldExit,
+      getAbortSignal: () => new AbortController().signal,
+      keepAlive: () => {}, setThinking: () => {},
+      sendReady: () => { shouldExit = true; },
+      currentPermissionModeUpdatedAt: 0,
+      setCurrentPermissionMode: () => {},
+      setCurrentPermissionModeUpdatedAt: () => {},
+      formatPromptErrorMessage: (error) => `Error: ${String(error)}`,
+    });
+
+    await vi.waitFor(() => {
+      expect(runtime.sendPrompt).toHaveBeenCalledTimes(1);
+      expect(Object.keys(agentState.requests ?? {}).sort()).toEqual(['perm-0', 'perm-1']);
+    }, { timeout: 5000 });
+
+    refresh.mockClear();
+    syncOverrides.mockClear();
+    const initialListeners = getEventListeners(watchSignal!, 'abort').length;
+    for (let i = 0; i < 3; i++) {
+      expect(updates.emit('metadata')).toBe(true);
+      await waitForPromptLoopTick();
+    }
+    expect(refresh).not.toHaveBeenCalled();
+    expect(syncOverrides).not.toHaveBeenCalled();
+    expect(getEventListeners(watchSignal!, 'abort')).toHaveLength(initialListeners);
+    expect(continued).not.toHaveBeenCalled();
+
+    session.__setMetadata(createPromptLoopMetadata({ permissionMode: 'yolo', permissionModeUpdatedAt: 100 }));
+    expect(updates.emit('metadata')).toBe(true);
+
+    await loopPromise;
+    expect(continued).toHaveBeenCalledWith({ kind: 'completed', stopReason: 'end_turn' });
+    expect(Object.keys(agentState.requests ?? {})).toEqual([]);
+    expect(runtime.reset).not.toHaveBeenCalled();
+    expect(updates.listenerCount('metadata')).toBe(0);
+    expect(getEventListeners(watchSignal!, 'abort')).toHaveLength(0);
   });
 
   it('reports provider-claimed pending delivery failure when runtime startup fails before provider send', async () => {

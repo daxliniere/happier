@@ -16,6 +16,7 @@ import { resolveProviderPromptForDispatch } from '@/agent/runtime/prompt/resolve
 import { normalizePendingDeliveryLocalIds } from '@/agent/runtime/session/pendingDelivery/undeliverableProviderPrompt';
 import { isAbortLikeError } from '@/agent/executionRuns/runtime/turnDelivery';
 import { configuration } from '@/configuration';
+import { logger } from '@/ui/logger';
 import { isAgentNativeResumeIdentityMismatchError } from '@/session/agentTransition/agentNativeReturn';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import { readPendingLocalId } from '@happier-dev/protocol';
@@ -343,6 +344,15 @@ export async function runPermissionModePromptLoop(opts: {
     return { startedFreshSessionForTurn };
   };
 
+  const watchTurnPermissionMode = async (signal: AbortSignal): Promise<void> => {
+    // Cover an update between the pre-turn snapshot and the first wait. Later wakes
+    // already have a local snapshot; do not refresh or apply unrelated controls.
+    do {
+      if (signal.aborted || opts.shouldExit()) return;
+      syncPermissionModeFromMetadata();
+    } while (await opts.session.waitForMetadataUpdate(signal));
+  };
+
   if (opts.startRuntimeBeforeFirstPrompt === true && !wasStarted) {
     await ensureFreshSessionSnapshotBeforeTurnBestEffort();
     if (opts.shouldExit()) return;
@@ -473,8 +483,14 @@ export async function runPermissionModePromptLoop(opts: {
       replaySeedSettlement = null;
       await settlement;
     };
+    const permissionWatch = new AbortController();
     try {
       turnInFlight = true;
+      if (typeof opts.session.waitForMetadataUpdate === 'function') {
+        void watchTurnPermissionMode(permissionWatch.signal).catch(() => {
+          logger.debug('[ACP] In-flight permission mode watcher stopped after a metadata error');
+        });
+      }
       let shouldApplyFreshSessionSystemPrompt = pendingFreshSessionSystemPrompt;
       const localId = typeof message.message.localId === 'string' && message.message.localId ? message.message.localId : null;
       const committedUserMessageSeq = await waitForCommittedUserPromptBoundary(opts.session, localId);
@@ -648,6 +664,7 @@ export async function runPermissionModePromptLoop(opts: {
       }
     } finally {
       turnInFlight = false;
+      permissionWatch.abort();
       // The provider confirmed delivery but the turn then failed, was cancelled, or
       // the backend was disposed. Retirement is already in flight; drain it here so
       // the next prompt reads a settled seed instead of prefixing it a second time.

@@ -431,6 +431,27 @@ describe('ProviderEnforcedPermissionHandler always-auto-approve matching', () =>
     expect(session.agentState.completedRequests.claimed).toBeUndefined();
   });
 
+  it('keeps an ordinary pending user question open when the owner selects full access', async () => {
+    const session = new FakeSession();
+    const handler = new ProviderEnforcedPermissionHandler(asApiSessionClient(session), { logPrefix: '[Test]' });
+    const permissionHandler: AcpPermissionHandler = handler;
+
+    const question = permissionHandler.handleToolCall('ask', 'AskUserQuestion', {
+      questions: [{ question: 'Pick one', options: [{ label: 'A' }] }],
+    });
+    expect(session.agentState.requests.ask).toBeTruthy();
+
+    handler.setPermissionMode('yolo');
+    expect(await settledState(question)).toBe('pending');
+    await session.rpcHandlerManager.handlers.get('permission')?.({
+      id: 'ask',
+      approved: true,
+      decision: 'approved',
+      answers: { 'Pick one': 'A' },
+    });
+    await expect(question).resolves.toMatchObject({ decision: 'approved' });
+  });
+
   it('uses the admitted permission mode after the foreground mode changes', async () => {
     const session = new FakeSession();
     const handler = new ProviderEnforcedPermissionHandler(asApiSessionClient(session), { logPrefix: '[Test]' });
