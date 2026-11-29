@@ -22,7 +22,7 @@ Backup/install/rollback use detached user systemd jobs by default; --foreground
 keeps them in this terminal. --dry-run previews without executing a job or changing
 services/files. Install, rollback and deletion ask for 'yes'; --yes skips that.
 --backup DIR selects an exact install rollback point. BACKUP_ROOT overrides
-~/happier-backups. Logs go to <project>/builds/maintenance/.
+/GGGG/projects/CONCIERGE/backups/happier-backups. Logs go to <project>/builds/maintenance/.
 EOF
 }
 dry=0 foreground=0 yes=0 backup=${FULL_BACKUP:-} positional=()
@@ -72,7 +72,7 @@ elif [[ "$action" == rollback ]]; then
 else
   ((${#positional[@]} == 0)) || die 'Unexpected positional argument'
 fi
-export BACKUP_ROOT="${BACKUP_ROOT:-$HOME/happier-backups}"
+export BACKUP_ROOT="${BACKUP_ROOT:-/GGGG/projects/CONCIERGE/backups/happier-backups}"
 if [[ "$action" != prune && "$foreground" == 0 && "$dry" == 0 ]]; then
   command -v systemd-run >/dev/null || die 'systemd-run unavailable; use --foreground'
   logs="$project/builds/maintenance"
