@@ -116,7 +116,7 @@ describe('localAgentNativeResumeRecordStore', () => {
 
     await store.writeAgentNativeResumeRecord({ ...key, identity: null, departureSeqInclusive: 9 });
 
-    await expect(store.readAgentNativeResumeRecord(key)).resolves.toBeNull();
+    await expect(store.readAgentNativeResumeRecord(key, { requireConclusiveAbsence: true })).resolves.toBeNull();
   });
 
   it('never writes a record it could not read back', async () => {
@@ -172,6 +172,7 @@ describe('localAgentNativeResumeRecordStore', () => {
     );
 
     await expect(store.readAgentNativeResumeRecord(key)).resolves.toBeNull();
+    await expect(store.readAgentNativeResumeRecord(key, { requireConclusiveAbsence: true })).rejects.toThrow();
   });
 
   it('rejects a record whose plaintext scope does not match the requested pair', async () => {

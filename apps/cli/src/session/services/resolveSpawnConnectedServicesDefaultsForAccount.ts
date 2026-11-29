@@ -25,7 +25,7 @@ type DefaultsApi = Parameters<typeof dropConnectedBindingsToMissingProfiles>[0][
 
 async function createDefaultsApi(credentials: Credentials): Promise<DefaultsApi> {
   const { ApiClient } = await import('@/api/api');
-  return await ApiClient.create(credentials) as unknown as DefaultsApi;
+  return await ApiClient.create(credentials);
 }
 
 export async function resolveSpawnConnectedServicesDefaultsForAccount(params: Readonly<{
