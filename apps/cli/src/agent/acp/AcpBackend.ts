@@ -40,6 +40,7 @@ import type {
   McpServerConfig,
   AgentPromptPayload,
 } from '../core';
+import { traceDevinPermission } from '../permissions/traceDevinPermission';
 import { logger } from '@/ui/logger';
 import { delay } from '@/utils/time';
 import { createSubprocessStderrAppender, type BoundedTextFileAppender } from '@/agent/runtime/subprocessArtifacts';
@@ -1822,8 +1823,14 @@ export class AcpBackend implements AgentBackend {
 
         // If the agent re-prompts with the same toolCallId, reuse the previous selection when possible.
         const cachedOptionId = tracksForeground ? this.lastSelectedPermissionOptionIdByToolCallId.get(toolCallId) : undefined;
+        const traceDecision = (phase: string, fields: Record<string, unknown>) =>
+          traceDevinPermission(this.options.agentName, toolCallId, phase, {
+            happierMode: permissionContext?.permissionMode, providerMode: this.sessionModeState?.currentModeId, ...fields,
+          }, params.toolCall?._meta?.['cognition.ai/permissionRule']);
+        traceDecision('request', {});
         if (cachedOptionId && options.some((opt) => opt.optionId === cachedOptionId)) {
           logger.debug(`[AcpBackend] Duplicate permission prompt for ${toolCallId}, reusing cached optionId=${cachedOptionId}`);
+          traceDecision('cached-response', { option: cachedOptionId });
           return { outcome: { outcome: 'selected', optionId: cachedOptionId } };
         }
 
@@ -1950,6 +1957,8 @@ export class AcpBackend implements AgentBackend {
             await this.respondToPermission(permissionId, isApproved);
             if (!isCurrentPermissionRequest()) return withdrawPermissionRequest();
 
+            traceDecision('provider-response', { decision: resolvedDecision, immediate: Boolean(immediateDecision),
+              option: outcome.outcome === 'selected' ? outcome.optionId : 'cancelled' });
             if (result.decision === 'denied' || result.decision === 'abort') {
               // When the user declines a permission prompt, abort the in-flight prompt turn so the
               // agent doesn't continue and retry tool calls. This matches our non-ACP behavior.
