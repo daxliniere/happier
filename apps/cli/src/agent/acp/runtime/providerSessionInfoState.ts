@@ -41,7 +41,8 @@ export function applyProviderSessionInfoUpdate(params: Readonly<{
   const providerTitle = parsed.data.title;
   const shouldInitializeTitle = !hasSessionTitleInMetadata(params.metadata)
     && typeof providerTitle === 'string'
-    && providerTitle.length > 0;
+    && providerTitle.length > 0
+    && !(params.provider === 'devin' && /^# Session title\s+At the start of the session\b/i.test(providerTitle));
 
   return {
     ...params.metadata,
