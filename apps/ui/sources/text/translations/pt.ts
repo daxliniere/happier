@@ -8802,7 +8802,7 @@ settingsSession: {
 	          identityDisplayAgentLogoTitle: 'Logotipo do agente',
 	          identityDisplayAgentLogoSubtitle: 'Mostra o logotipo do agente de cada sessão.',
 	          identityDisplayWorkspaceIconTitle: 'Ícone do projeto',
-	          identityDisplayWorkspaceIconSubtitle: 'Mostra o ícone do projeto de cada sessão.',
+	          identityDisplayWorkspaceIconSubtitle: 'Mostra o ícone do projeto de cada sessão. Requer ativar «Favicons dos workspaces»; caso contrário, o avatar é mostrado.',
 	          identityDisplayNoneTitle: 'Nenhum',
 	          identityDisplayNoneSubtitle: 'Oculta o marcador de identidade nas linhas de sessão.',
 	          headerIdentityDisplayTitle: 'Identidade do cabeçalho',

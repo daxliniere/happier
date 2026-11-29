@@ -148,4 +148,30 @@ describe('ProjectGroupHeader colour', () => {
         await removal.screen.unmount();
     });
 
+    it('does not let a slow icon lookup restore an icon the user removed meanwhile', async () => {
+        let finishLookup!: (value: unknown) => void;
+        resolveWorkspaceFaviconMock.mockReset();
+        resolveWorkspaceFaviconMock.mockReturnValue(new Promise((resolve) => { finishLookup = resolve; }));
+        modalPromptMock.mockResolvedValueOnce('assets/icon.svg');
+        const { screen, onSetWorkspaceIcon } = await renderHeader(createProjectHeader(null, {
+            workspaceScopeHint: { serverId: 'server_a', machineId: 'machine_a', rootPath: '/repo' },
+            workspaceIconPath: 'assets/old.svg',
+        } as Partial<ProjectHeaderItem>));
+        const menu = findWorkspaceMenu(screen);
+
+        let setting!: Promise<unknown>;
+        await act(async () => {
+            setting = menu.props.onSelect('set-icon');
+        });
+        await act(async () => {
+            await menu.props.onSelect('reset-icon');
+        });
+        await act(async () => {
+            finishLookup({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
+            await setting;
+        });
+
+        expect(onSetWorkspaceIcon.mock.calls).toEqual([['ws1', null, { serverId: 'server_a' }]]);
+        await screen.unmount();
+    });
 });

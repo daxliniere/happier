@@ -1,6 +1,6 @@
 import React from 'react';
 import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
-import { Animated, Platform, Pressable, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { Animated, Platform, Pressable, View, type GestureResponderEvent, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
 import { GestureDetector, Swipeable, type ComposedGesture, type GestureType } from 'react-native-gesture-handler';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -692,6 +692,28 @@ const stylesheet = StyleSheet.create((theme) => ({
         ...Typography.default('semiBold'),
     },
 }));
+
+const SessionWorkspaceIcon = React.memo(function SessionWorkspaceIcon(props: Readonly<{
+    uri: string;
+    size: number;
+    testID: string;
+    frameStyle: StyleProp<ViewStyle>;
+    renderFallback: () => React.ReactElement;
+}>) {
+    const [failedUri, setFailedUri] = React.useState<string | null>(null);
+    if (failedUri === props.uri) return props.renderFallback();
+    return (
+        <View testID={props.testID} style={[props.frameStyle, { width: props.size, height: props.size, borderRadius: Math.max(4, Math.round(props.size / 5)) }]}>
+            <Image
+                source={{ uri: props.uri }}
+                style={{ width: props.size, height: props.size }}
+                contentFit="cover"
+                accessibilityIgnoresInvertColors
+                onError={() => setFailedUri(props.uri)}
+            />
+        </View>
+    );
+});
 
 const SessionItemContent = React.memo(
     ({
@@ -1451,20 +1473,22 @@ const SessionItemContent = React.memo(
                                 ]}
                             />
                         ) : resolvedSessionListIdentityDisplay === 'workspaceIcon' && workspaceFavicon ? (
-                            <View
+                            <SessionWorkspaceIcon
+                                uri={workspaceFavicon.uri}
+                                size={avatarSize}
                                 testID={`session-list-workspace-icon-${resolvedSession.id}`}
-                                style={[
-                                    styles.workspaceIconFrame,
-                                    { width: avatarSize, height: avatarSize, borderRadius: Math.max(4, Math.round(avatarSize / 5)) },
-                                ]}
-                            >
-                                <Image
-                                    source={{ uri: workspaceFavicon.uri }}
-                                    style={{ width: avatarSize, height: avatarSize }}
-                                    contentFit="cover"
-                                    accessibilityIgnoresInvertColors
-                                />
-                            </View>
+                                frameStyle={styles.workspaceIconFrame}
+                                renderFallback={() => (
+                                    <SessionListIdentity
+                                        session={resolvedSession}
+                                        display="avatar"
+                                        avatarSize={avatarSize}
+                                        agentLogoSize={agentLogoSize}
+                                        monochrome={shouldRenderAvatarMonochrome}
+                                        color={sessionTitleColor}
+                                    />
+                                )}
+                            />
                         ) : (
                             <SessionListIdentity
                                 session={resolvedSession}

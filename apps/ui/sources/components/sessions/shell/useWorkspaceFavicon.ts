@@ -14,17 +14,21 @@ export function useWorkspaceFavicon(params: Readonly<{
     const machineId = params.machineId ?? null;
     const workspacePath = params.workspacePath ?? null;
     const relativePath = params.relativePath ?? undefined;
+    const workspaceIdentityRef = React.useRef<string | null>(null);
 
     React.useEffect(() => {
         let cancelled = false;
         if (!params.enabled || !machineId || !workspacePath) {
+            workspaceIdentityRef.current = null;
             setFavicon(null);
             return () => {
                 cancelled = true;
             };
         }
 
-        setFavicon(null);
+        const workspaceIdentity = [serverId ?? '', machineId, workspacePath].join('\0');
+        if (workspaceIdentityRef.current !== workspaceIdentity) setFavicon(null);
+        workspaceIdentityRef.current = workspaceIdentity;
         void resolveWorkspaceFavicon({
             enabled: params.enabled,
             serverId,

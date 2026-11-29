@@ -122,7 +122,6 @@ describe('workspaceFavicon ops', () => {
             enabled: true,
         } as const;
         await expect(resolveWorkspaceFavicon(missingInput)).resolves.toEqual({ status: 'missing' });
-        await expect(resolveWorkspaceFavicon(missingInput)).resolves.toEqual({ status: 'missing' });
 
         expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(2);
         expect(machineRpcWithServerScopeMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
@@ -133,4 +132,21 @@ describe('workspaceFavicon ops', () => {
         }));
     });
 
+    it('asks the daemon again for an explicit icon path that was missing, and shares in-flight requests', async () => {
+        const input = { serverId: 'server-a', machineId: 'machine-a', workspacePath: '/repo', relativePath: 'assets/new.png', enabled: true } as const;
+        machineRpcWithServerScopeMock
+            .mockResolvedValueOnce({ success: true, found: false })
+            .mockResolvedValueOnce({
+                success: true, found: true, relativePath: 'assets/new.png', mimeType: 'image/png', contentBase64: 'aWNvbg==', sizeBytes: 4,
+            });
+
+        const { resolveWorkspaceFavicon } = await import('./workspaceFavicon');
+        const [a, b] = await Promise.all([resolveWorkspaceFavicon(input), resolveWorkspaceFavicon(input)]);
+        expect(a).toEqual({ status: 'missing' });
+        expect(b).toEqual({ status: 'missing' });
+        expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(1);
+
+        await expect(resolveWorkspaceFavicon(input)).resolves.toMatchObject({ status: 'found', relativePath: 'assets/new.png' });
+        expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(2);
+    });
 });

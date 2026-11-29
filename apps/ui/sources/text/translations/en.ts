@@ -8269,7 +8269,7 @@ settingsSession: {
 	              identityDisplayAgentLogoTitle: 'Agent logo',
 	              identityDisplayAgentLogoSubtitle: 'Show the agent logo for each session.',
 	              identityDisplayWorkspaceIconTitle: 'Project icon',
-	              identityDisplayWorkspaceIconSubtitle: 'Show the project icon for each session.',
+	              identityDisplayWorkspaceIconSubtitle: 'Show the project icon for each session. Needs “Workspace favicons” turned on; otherwise the avatar is shown.',
 	              identityDisplayNoneTitle: 'None',
 	              identityDisplayNoneSubtitle: 'Hide the identity marker in session rows.',
 	              headerIdentityDisplayTitle: 'In-session header identity',

@@ -1,4 +1,4 @@
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 import {
@@ -363,7 +363,15 @@ async function resolveAuthorizedWorkspacePath(params: Readonly<{
     return { ok: false };
   }
   const validation = await params.authorizePath(absolutePath);
-  return validation.valid ? { ok: true, path: validation.resolvedPath } : { ok: false };
+  if (!validation.valid) return { ok: false };
+  try {
+    const [realWorkspace, realCandidate] = await Promise.all([realpath(params.workspacePath), realpath(validation.resolvedPath)]);
+    const realRelative = relative(realWorkspace, realCandidate);
+    if (realRelative === '..' || realRelative.startsWith(`..${sep}`) || isAbsolute(realRelative)) return { ok: false };
+    return { ok: true, path: realCandidate };
+  } catch {
+    return { ok: false };
+  }
 }
 
 function readMimeType(filePath: string): WorkspaceFaviconMimeTypeV1 | null {

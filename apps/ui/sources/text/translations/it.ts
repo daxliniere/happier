@@ -9021,7 +9021,7 @@ settingsSession: {
 	          identityDisplayAgentLogoTitle: 'Logo agente',
 	          identityDisplayAgentLogoSubtitle: 'Mostra il logo dell’agente per ogni sessione.',
 	          identityDisplayWorkspaceIconTitle: 'Icona del progetto',
-	          identityDisplayWorkspaceIconSubtitle: 'Mostra l’icona del progetto per ogni sessione.',
+	          identityDisplayWorkspaceIconSubtitle: 'Mostra l’icona del progetto per ogni sessione. Richiede che «Favicon degli spazi di lavoro» sia attivo; altrimenti mostra l’avatar.',
 	          identityDisplayNoneTitle: 'Nessuno',
 	          identityDisplayNoneSubtitle: 'Nascondi il marcatore di identità nelle righe delle sessioni.',
 	          headerIdentityDisplayTitle: "Identità dell'intestazione",
