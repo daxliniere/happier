@@ -326,7 +326,7 @@ export default function ArchivedSessionsScreen() {
                     isConnected: getSessionStatus(item, nowServerMs()).isConnected,
                 })
                 : null;
-            const actionIds = actionTarget ? listVisibleSessionActionIds({ target: actionTarget, surface: 'rowMenu' }) : [];
+            const actionIds = actionTarget ? listVisibleSessionActionIds({ target: actionTarget, surface: 'rowMenu', directDeleteEnabled: true }) : [];
             const canShowUnarchive = actionIds.includes(SESSION_ACTION_UNARCHIVE_ID);
 
             return (
