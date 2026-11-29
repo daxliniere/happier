@@ -18,7 +18,7 @@ Builds Linux x64 server + CLI and Happier APK + signed AAB, sequentially.
 
 Logs, RESULT.txt and SHA256SUMS go in the results directory. Failures return
 nonzero; independent stages continue. Existing results are never overwritten.
-Android uses SADDER_KEY_DIR; no passwords are printed. Nothing is published.
+Android uses HAPPIER_KEY_DIR; no passwords are printed. Nothing is published.
 EOF
 }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -64,10 +64,10 @@ if [[ "$only" != linux ]]; then
   export JAVA_HOME="${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}"
   export ANDROID_HOME="${ANDROID_HOME:-/GGGG/projects/.tools/android-sdk}"
   export ANDROID_SDK_ROOT="$ANDROID_HOME"
-  export SADDER_KEY_DIR="${SADDER_KEY_DIR:-/GGGG/projects/CONCIERGE/HAPPIER/.release-private/sadder}"
+  export HAPPIER_KEY_DIR="${HAPPIER_KEY_DIR:-/GGGG/projects/CONCIERGE/HAPPIER/.release-private/happier}"
   export PATH="$JAVA_HOME/bin:$PATH"
   need java; need jarsigner; need python3
-  [[ -r "$SADDER_KEY_DIR/sadder-upload.p12" && -r "$SADDER_KEY_DIR/sadder-upload.password" ]] || die "Missing Android signing files in SADDER_KEY_DIR"
+  [[ -r "$HAPPIER_KEY_DIR/happier-upload.p12" && -r "$HAPPIER_KEY_DIR/happier-upload.password" ]] || die "Missing Android signing files in HAPPIER_KEY_DIR"
   [[ -f "$repo/fork/scripts/android-build.sh" ]] || die "Checkout has no fork/scripts/android-build.sh"
   apksigners=("$ANDROID_HOME"/build-tools/*/apksigner)
   apksigner=${apksigners[${#apksigners[@]}-1]}
@@ -84,7 +84,7 @@ if [[ "$detach" == 1 ]]; then
   unit="happier-build-$(date -u +%Y%m%d-%H%M%S)-$$"
   systemd-run --user --unit="$unit" --collect --working-directory="$repo" \
     --setenv="PATH=$PATH" --setenv="JAVA_HOME=${JAVA_HOME:-}" \
-    --setenv="ANDROID_HOME=${ANDROID_HOME:-}" --setenv="SADDER_KEY_DIR=${SADDER_KEY_DIR:-}" \
+    --setenv="ANDROID_HOME=${ANDROID_HOME:-}" --setenv="HAPPIER_KEY_DIR=${HAPPIER_KEY_DIR:-}" \
     --setenv="XDG_CACHE_HOME=$XDG_CACHE_HOME" \
     /bin/bash "$(realpath "${BASH_SOURCE[0]}")" "${args[@]}"
   printf '\nBuild launched. Results: %s\nFollow: journalctl --user -fu %s\nStop: systemctl --user stop %s\n' "$output" "$unit" "$unit"

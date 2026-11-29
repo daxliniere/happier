@@ -7,7 +7,7 @@
 # Overrides (environment):
 #   ANDROID_HOME         default /GGGG/projects/.tools/android-sdk
 #   JAVA_HOME            default /usr/lib/jvm/java-21-openjdk-amd64
-#   SADDER_KEY_DIR       default /GGGG/projects/CONCIERGE/HAPPIER/.release-private/sadder
+#   HAPPIER_KEY_DIR       default /GGGG/projects/CONCIERGE/HAPPIER/.release-private/happier
 #   HAPPIER_FORK_BUILDS_DIR  default <repo>/dist/fork-builds
 set -euo pipefail
 
@@ -29,13 +29,13 @@ export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$PATH"
 export APP_ENV=publicdev
 export EXPO_APP_NAME=Happier
-export EXPO_ANDROID_PACKAGE=com.getbentgames.sadder
+export EXPO_ANDROID_PACKAGE=dev.happier.app.publicdev
 # Never send source maps or releases to a third-party Sentry project from a local fork build.
 export SENTRY_DISABLE_AUTO_UPLOAD=true
 export CI=1
 umask 000
 
-KEYDIR="${SADDER_KEY_DIR:-/GGGG/projects/CONCIERGE/HAPPIER/.release-private/sadder}"
+KEYDIR="${HAPPIER_KEY_DIR:-/GGGG/projects/CONCIERGE/HAPPIER/.release-private/happier}"
 BUILDS="${HAPPIER_FORK_BUILDS_DIR:-$REPO_ROOT/dist/fork-builds}"
 OUTDIR="$BUILDS/android-happier-$(cat "$REPO_ROOT/fork/VERSION")-$(date -u +%Y%m%d-%H%M%S)"
 
@@ -69,9 +69,9 @@ mkdir -p "$OUTDIR"
 cp app/build/outputs/apk/release/*.apk "$OUTDIR/Happier-debugsigned.apk"
 if [[ "$APK_ONLY" == false ]]; then
   cp app/build/outputs/bundle/release/app-release.aab "$OUTDIR/Happier-upload-signed.aab"
-  jarsigner -keystore "$KEYDIR/sadder-upload.p12" -storetype PKCS12 \
-    -storepass:file "$KEYDIR/sadder-upload.password" -keypass:file "$KEYDIR/sadder-upload.password" \
-    -sigalg SHA256withRSA -digestalg SHA-256 "$OUTDIR/Happier-upload-signed.aab" sadder-upload
+  jarsigner -keystore "$KEYDIR/happier-upload.p12" -storetype PKCS12 \
+    -storepass:file "$KEYDIR/happier-upload.password" -keypass:file "$KEYDIR/happier-upload.password" \
+    -sigalg SHA256withRSA -digestalg SHA-256 "$OUTDIR/Happier-upload-signed.aab" happier-upload
   jarsigner -verify "$OUTDIR/Happier-upload-signed.aab" | head -1
 fi
 chmod 0777 "$OUTDIR"/*

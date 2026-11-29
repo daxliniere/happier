@@ -59,8 +59,8 @@ printf aab > "$HAPPIER_FORK_BUILDS_DIR/android-test/Happier-upload-signed.aab"
   put(join(root, 'jdk/bin/java'), '#!/bin/sh\nexit 0\n', true);
   put(join(root, 'jdk/bin/jarsigner'), '#!/bin/sh\nexit 0\n', true);
   put(join(root, 'sdk/build-tools/36.0.0/apksigner'), '#!/bin/sh\nexit 0\n', true);
-  put(join(root, 'keys/sadder-upload.p12'), 'fixture');
-  put(join(root, 'keys/sadder-upload.password'), 'fixture');
+  put(join(root, 'keys/happier-upload.p12'), 'fixture');
+  put(join(root, 'keys/happier-upload.password'), 'fixture');
   spawnSync('git', ['init', '-q', repo]);
   spawnSync('git', ['-C', repo, 'add', '.']);
   spawnSync('git', ['-C', repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture']);
@@ -68,7 +68,7 @@ printf aab > "$HAPPIER_FORK_BUILDS_DIR/android-test/Happier-upload-signed.aab"
   const calls = join(root, 'calls');
   const run = (extraEnv = {}, args = []) => spawnSync('bash', [runner, '--repo', repo, '--output', output, ...args], {
     encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CALLS: calls,
-      JAVA_HOME: join(root, 'jdk'), ANDROID_HOME: join(root, 'sdk'), SADDER_KEY_DIR: join(root, 'keys'),
+      JAVA_HOME: join(root, 'jdk'), ANDROID_HOME: join(root, 'sdk'), HAPPIER_KEY_DIR: join(root, 'keys'),
       FAIL_SERVER: '0', STALE_ONLY: '0', STALE_LABEL: '0', ...extraEnv },
   });
   return { repo, output, calls, bin, put, run };
