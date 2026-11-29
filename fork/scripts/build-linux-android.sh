@@ -8,7 +8,7 @@ usage() {
 Usage: !build-linux-android.sh --repo CHECKOUT [--detach] [--only all|linux|android]
        [--output NEW_DIRECTORY] [--install] [--check]
 
-Builds Linux x64 server + CLI and Sadder APK + signed AAB, sequentially.
+Builds Linux x64 server + CLI and Happier APK + signed AAB, sequentially.
 --repo      Integrated, committed checkout to build (required; no branch guessing).
 --detach    Run as a user systemd job, surviving terminal/agent disconnection.
 --only      Build all (default), linux, or android.
@@ -156,8 +156,8 @@ if [[ "$only" != linux ]]; then
   export SENTRY_DISABLE_AUTO_UPLOAD=true
   export CI=1
   if stage android bash "$repo/fork/scripts/android-build.sh"; then
-    apks=("$output"/android/*/Sadder-debugsigned.apk)
-    aabs=("$output"/android/*/Sadder-upload-signed.aab)
+    apks=("$output"/android/*/Happier-debugsigned.apk)
+    aabs=("$output"/android/*/Happier-upload-signed.aab)
     if [[ ${#apks[@]} != 1 || ${#aabs[@]} != 1 || ! -s "${apks[0]}" || ! -s "${aabs[0]}" ]] ||
       ! "$apksigner" verify "${apks[0]}" >> "$output/logs/android.log" 2>&1 ||
       ! jarsigner -verify "${aabs[0]}" >> "$output/logs/android.log" 2>&1; then
