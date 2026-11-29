@@ -7,6 +7,7 @@
  * @module BasePermissionHandler
  */
 
+import { traceDevinPermission } from "./traceDevinPermission";
 import { logger } from "@/ui/logger";
 import { isExecutionRunPermissionRequestId } from '@/agent/executionRuns/runtime/runScopedExecutionPermissionHandler';
 import type { ApiSessionClient } from "@/api/session/sessionClient";
@@ -261,6 +262,7 @@ export abstract class BasePermissionHandler {
     }>): void {
         const { response, result, responseAllowedTools, updatedPermissions, requestSource } = params;
 
+        traceDevinPermission(this.toolTrace?.provider, response.id, 'rpc-response', { approved: response.approved, decision: response.decision });
         if (response.approved) {
             applyUpdatedPermissionsToAllowlist(this.allowedToolIdentifiers, updatedPermissions);
             applyAllowedToolsToAllowlist(this.allowedToolIdentifiers, responseAllowedTools);
