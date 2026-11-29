@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, View, useWindowDimensions } from 'react-native';
+import { Pressable, ScrollView, View, useWindowDimensions } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Text, TextInput } from '@/components/ui/text/Text';
 import { Switch } from '@/components/ui/forms/Switch';
@@ -22,6 +22,12 @@ import { Typography } from '@/constants/Typography';
 import { Icon } from '@/components/ui/icons/Icon';
 import { PressableSurface } from '@/components/ui/interaction/PressableSurface';
 import { PickerDoneButton, usePickerHostedDone } from '@/components/sessions/pickers/PickerDoneAction';
+import {
+    PickerDetailScrollFrameProvider,
+    usePickerDetailScrollFrameHeight,
+} from '@/components/sessions/pickers/pickerDetailScrollFrame';
+
+export { PickerDetailScrollFrameProvider };
 
 type WebHoverablePressableState = Readonly<{
     pressed: boolean;
@@ -79,6 +85,16 @@ export type OptionPickerOverlayProps = Readonly<{
 }>;
 
 const MOBILE_SINGLE_COLUMN_WIDTH = 560;
+
+// The trailing indicator column hangs in absolute space at the card's top-right corner, so
+// the card itself must reserve enough height for it: a single-line option (one that has no
+// selected-option controls to stretch it) is shorter than a stacked checkmark + status/favorite
+// column, and the extra icons spill past the card's bottom edge.
+const OPTION_CARD_VERTICAL_PADDING = 7;
+const OPTION_CARD_INDICATOR_TOP = 7;
+const OPTION_CARD_INDICATOR_GAP = 6;
+const OPTION_CARD_INDICATOR_SELECTION_MARK_HEIGHT = 14;
+const OPTION_CARD_INDICATOR_SLOT_HEIGHT = 20;
 
 export function OptionPickerOverlay(props: OptionPickerOverlayProps) {
     const styles = stylesheet;
@@ -338,72 +354,61 @@ export function OptionPickerOverlay(props: OptionPickerOverlayProps) {
     }, []);
 
     const selectedTileValue = customEditorVisible ? null : props.selectedValue;
-    return (
-        <View testID="model-picker-overlay" style={styles.section}>
-            <View style={[styles.row, styles.titleRowContainer]}>
-                <View style={styles.titleRow}>
-                    <Text style={styles.title}>{props.title}</Text>
-                    {props.summary ? (
-                        <View
-                            testID={props.summaryTestID ?? 'model-picker-overlay-summary'}
-                            style={styles.effectiveBlock}
-                        >
-                            {typeof props.summary === 'string'
-                                ? <Text style={styles.noteText}>{props.summary}</Text>
-                                : props.summary}
-                            {notes.map((note, idx) => (
-                                <Text key={idx} style={styles.noteText}>{note}</Text>
-                            ))}
-                        </View>
-                    ) : (props.effectiveLabel || notes.length > 0) ? (
-                        <View testID="model-picker-overlay-summary" style={styles.effectiveBlock}>
-                            {props.effectiveLabel ? (
-                                <Text style={styles.noteText}>{t('modelPickerOverlay.effectiveLabel', { label: props.effectiveLabel })}</Text>
-                            ) : null}
-                            {notes.map((note, idx) => (
-                                <Text key={idx} style={styles.noteText}>{note}</Text>
-                            ))}
-                            {probeHintText ? (
-                                <Text style={styles.noteText}>{probeHintText}</Text>
-                            ) : null}
+    const detailScrollFrameHeight = usePickerDetailScrollFrameHeight();
+    const headerRow = (
+        <View style={[styles.row, styles.titleRowContainer]}>
+            <View style={styles.titleRow}>
+                <Text style={styles.title}>{props.title}</Text>
+                {props.summary ? (
+                    <View
+                        testID={props.summaryTestID ?? 'model-picker-overlay-summary'}
+                        style={styles.effectiveBlock}
+                    >
+                        {typeof props.summary === 'string'
+                            ? <Text style={styles.noteText}>{props.summary}</Text>
+                            : props.summary}
+                        {notes.map((note, idx) => (
+                            <Text key={idx} style={styles.noteText}>{note}</Text>
+                        ))}
+                    </View>
+                ) : (props.effectiveLabel || notes.length > 0) ? (
+                    <View testID="model-picker-overlay-summary" style={styles.effectiveBlock}>
+                        {props.effectiveLabel ? (
+                            <Text style={styles.noteText}>{t('modelPickerOverlay.effectiveLabel', { label: props.effectiveLabel })}</Text>
+                        ) : null}
+                        {notes.map((note, idx) => (
+                            <Text key={idx} style={styles.noteText}>{note}</Text>
+                        ))}
+                        {probeHintText ? (
+                            <Text style={styles.noteText}>{probeHintText}</Text>
+                        ) : null}
+                    </View>
+                ) : null}
+            </View>
+            {props.headerAccessory || hostedDone || shouldRenderProbeControl ? (
+                <View style={styles.titleRowActions}>
+                    {props.headerAccessory ? (
+                        <View style={styles.headerAccessory}>
+                            {props.headerAccessory}
                         </View>
                     ) : null}
-                </View>
-                {props.headerAccessory || hostedDone || shouldRenderProbeControl ? (
-                    <View style={styles.titleRowActions}>
-                        {props.headerAccessory ? (
-                            <View style={styles.headerAccessory}>
-                                {props.headerAccessory}
-                            </View>
-                        ) : null}
-                        {hostedDone ? <PickerDoneButton onPress={hostedDone} /> : null}
-                        {shouldRenderProbeControl && probe ? (
-                            typeof probe.onRefresh === 'function' ? (
-                                <PressableSurface
-                                    testID={refreshTestID}
-                                    onPress={probe.phase === 'idle' ? probe.onRefresh : undefined}
-                                    style={styles.refreshIconButton}
-                                    styleOverride={probe.phase !== 'idle' ? transientStyles.refreshIconButtonDisabled : undefined}
-                                    focusRingRadius={9}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={refreshLabel}
-                                    webTooltip={refreshLabel}
-                                    hitSlop={6}
-                                >
-                                    {probe.phase === 'idle' ? (
-                                        <Icon name="arrow-clockwise" size={16} color={theme.colors.text.secondary} />
-                                    ) : (
-                                        <ActivitySpinner
-                                            size="small"
-                                            color={theme.colors.text.secondary}
-                                            accessibilityLabel={probe.phase === 'loading'
-                                                ? (probe.loadingAccessibilityLabel ?? t('modelPickerOverlay.loadingModelsA11y'))
-                                                : (probe.refreshingAccessibilityLabel ?? t('modelPickerOverlay.refreshingModelsA11y'))}
-                                            />
-                                    )}
-                                </PressableSurface>
-                            ) : probe.phase !== 'idle' ? (
-                                <View style={styles.refreshIconButton}>
+                    {hostedDone ? <PickerDoneButton onPress={hostedDone} /> : null}
+                    {shouldRenderProbeControl && probe ? (
+                        typeof probe.onRefresh === 'function' ? (
+                            <PressableSurface
+                                testID={refreshTestID}
+                                onPress={probe.phase === 'idle' ? probe.onRefresh : undefined}
+                                style={styles.refreshIconButton}
+                                styleOverride={probe.phase !== 'idle' ? transientStyles.refreshIconButtonDisabled : undefined}
+                                focusRingRadius={9}
+                                accessibilityRole="button"
+                                accessibilityLabel={refreshLabel}
+                                webTooltip={refreshLabel}
+                                hitSlop={6}
+                            >
+                                {probe.phase === 'idle' ? (
+                                    <Icon name="arrow-clockwise" size={16} color={theme.colors.text.secondary} />
+                                ) : (
                                     <ActivitySpinner
                                         size="small"
                                         color={theme.colors.text.secondary}
@@ -411,12 +416,27 @@ export function OptionPickerOverlay(props: OptionPickerOverlayProps) {
                                             ? (probe.loadingAccessibilityLabel ?? t('modelPickerOverlay.loadingModelsA11y'))
                                             : (probe.refreshingAccessibilityLabel ?? t('modelPickerOverlay.refreshingModelsA11y'))}
                                         />
-                                </View>
-                            ) : null
-                        ) : null}
-                    </View>
-                ) : null}
-            </View>
+                                )}
+                            </PressableSurface>
+                        ) : probe.phase !== 'idle' ? (
+                            <View style={styles.refreshIconButton}>
+                                <ActivitySpinner
+                                    size="small"
+                                    color={theme.colors.text.secondary}
+                                    accessibilityLabel={probe.phase === 'loading'
+                                        ? (probe.loadingAccessibilityLabel ?? t('modelPickerOverlay.loadingModelsA11y'))
+                                        : (probe.refreshingAccessibilityLabel ?? t('modelPickerOverlay.refreshingModelsA11y'))}
+                                    />
+                            </View>
+                        ) : null
+                    ) : null}
+                </View>
+            ) : null}
+        </View>
+    );
+
+    const listBody = (
+        <>
             {props.selectedValueHidden ? renderSelectedOptionControls() : null}
             {(filteredOptions.length > 0 || props.canEnterCustomValue) ? (
                 <>
@@ -451,6 +471,15 @@ export function OptionPickerOverlay(props: OptionPickerOverlayProps) {
                                             const canToggleFavorite = (isSelected || isFavorite)
                                                 && Boolean(props.favoriteOptions)
                                                 && (props.favoriteOptions?.isFavoritable?.(option) ?? true);
+                                            const indicatorItemHeights = [
+                                                isSelected ? OPTION_CARD_INDICATOR_SELECTION_MARK_HEIGHT : 0,
+                                                option.trailingStatusIcon ? OPTION_CARD_INDICATOR_SLOT_HEIGHT : 0,
+                                                canToggleFavorite ? OPTION_CARD_INDICATOR_SLOT_HEIGHT : 0,
+                                            ].filter((height) => height > 0);
+                                            const optionCardMinHeight = indicatorItemHeights.length === 0 ? 0
+                                                : OPTION_CARD_INDICATOR_TOP + OPTION_CARD_VERTICAL_PADDING
+                                                    + indicatorItemHeights.reduce((total, height) => total + height, 0)
+                                                    + OPTION_CARD_INDICATOR_GAP * (indicatorItemHeights.length - 1);
                                             return (
                                                 <View
                                                     key={option.value}
@@ -473,6 +502,9 @@ export function OptionPickerOverlay(props: OptionPickerOverlayProps) {
                                                             const hovered = (state as WebHoverablePressableState).hovered === true;
                                                             return [
                                                                 styles.optionCard,
+                                                                optionCardMinHeight > 0
+                                                                    ? { minHeight: optionCardMinHeight, justifyContent: 'center' }
+                                                                    : null,
                                                                 isSelected ? transientStyles.optionCardSelected : null,
                                                                 !isSelected && hovered ? transientStyles.optionCardHovered : null,
                                                                 pressed ? transientStyles.optionCardPressed : null,
@@ -640,6 +672,27 @@ export function OptionPickerOverlay(props: OptionPickerOverlayProps) {
             ) : (
                 <Text style={styles.emptyText}>{props.emptyText}</Text>
             )}
+        </>
+    );
+
+    return (
+        <View
+            testID="model-picker-overlay"
+            style={[styles.section, detailScrollFrameHeight != null ? { maxHeight: detailScrollFrameHeight } : null]}
+        >
+            {headerRow}
+            {detailScrollFrameHeight != null ? (
+                <ScrollView
+                    testID="model-picker-overlay-list-scroll"
+                    style={styles.listScroll}
+                    contentContainerStyle={styles.listScrollContent}
+                    keyboardShouldPersistTaps="handled"
+                    nestedScrollEnabled
+                    showsVerticalScrollIndicator={false}
+                >
+                    {listBody}
+                </ScrollView>
+            ) : listBody}
         </View>
     );
 }
@@ -647,6 +700,13 @@ export function OptionPickerOverlay(props: OptionPickerOverlayProps) {
 const stylesheet = StyleSheet.create((theme) => ({
     section: {
         paddingVertical: 0,
+        gap: 6,
+    },
+    listScroll: {
+        flex: 1,
+        minHeight: 0,
+    },
+    listScrollContent: {
         gap: 6,
     },
     row: {
@@ -719,7 +779,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         position: 'relative',
         borderRadius: 12,
         paddingHorizontal: 7,
-        paddingVertical: 7,
+        paddingVertical: OPTION_CARD_VERTICAL_PADDING,
         backgroundColor: theme.colors.surface.base,
     },
     optionCardContainer: {
@@ -768,32 +828,32 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
     optionCardIndicator: {
         position: 'absolute',
-        top: 7,
+        top: OPTION_CARD_INDICATOR_TOP,
         right: 7,
         zIndex: 2,
         elevation: 2,
         alignItems: 'flex-end',
         justifyContent: 'flex-start',
-        gap: 6,
+        gap: OPTION_CARD_INDICATOR_GAP,
     },
     optionCardIndicatorIcon: {
         height: 12,
     },
     optionCardSelectionMark: {
         width: 20,
-        height: 14,
+        height: OPTION_CARD_INDICATOR_SELECTION_MARK_HEIGHT,
         alignItems: 'center',
         justifyContent: 'center',
     },
     optionCardStatusIcon: {
         width: 20,
-        height: 20,
+        height: OPTION_CARD_INDICATOR_SLOT_HEIGHT,
         alignItems: 'center',
         justifyContent: 'center',
     },
     optionFavoriteButton: {
         width: 20,
-        height: 20,
+        height: OPTION_CARD_INDICATOR_SLOT_HEIGHT,
         alignItems: 'center',
         justifyContent: 'center',
     },
