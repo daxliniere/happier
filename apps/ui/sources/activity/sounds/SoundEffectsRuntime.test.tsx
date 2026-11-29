@@ -382,11 +382,19 @@ describe('SoundEffectsRuntime', () => {
         await flushPlayback();
         expect(audio.played).toEqual([]);
 
+        const clearedIssueResume = {
+            ...limitedFailure,
+            latestTurnStatus: 'in_progress' as const,
+            lastRuntimeIssue: null,
+            thinking: true,
+        };
+        await act(async () => { putSession(clearedIssueResume); });
+        await flushPlayback();
+        expect(audio.played).toEqual([]);
+
         await act(async () => {
             putSession({
-                ...limitedFailure,
-                latestTurnStatus: 'in_progress',
-                thinking: true,
+                ...clearedIssueResume,
                 meaningfulActivityAt: failure.occurredAt + 2_000,
             });
         });
