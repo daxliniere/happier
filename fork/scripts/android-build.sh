@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Local Android build of the fork as "Sadder" (Linux; needs the Android SDK, JDK 21, Bun and Yarn).
-# Produces a debug-signed APK (sideload) and an AAB signed with the Sadder upload key.
+# Local Android build of the fork as "Happier" (Linux; needs the Android SDK, JDK 21, Bun and Yarn).
+# Produces a debug-signed APK (sideload) and an AAB signed with the upload key.
 # Pass --apk-only to build the sideload APK without requiring the upload key.
 # Never uploads anything. Publishing is manual and INTERNAL TESTING ONLY; never publish publicly.
 #
@@ -28,7 +28,7 @@ export ANDROID_HOME="${ANDROID_HOME:-/GGGG/projects/.tools/android-sdk}"
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$HOME/.local/bin:$JAVA_HOME/bin:$PATH"
 export APP_ENV=publicdev
-export EXPO_APP_NAME=Sadder
+export EXPO_APP_NAME=Happier
 export EXPO_ANDROID_PACKAGE=com.getbentgames.sadder
 # Never send source maps or releases to a third-party Sentry project from a local fork build.
 export SENTRY_DISABLE_AUTO_UPLOAD=true
@@ -37,7 +37,7 @@ umask 000
 
 KEYDIR="${SADDER_KEY_DIR:-/GGGG/projects/CONCIERGE/HAPPIER/.release-private/sadder}"
 BUILDS="${HAPPIER_FORK_BUILDS_DIR:-$REPO_ROOT/dist/fork-builds}"
-OUTDIR="$BUILDS/android-sadder-$(cat "$REPO_ROOT/fork/VERSION")-$(date -u +%Y%m%d-%H%M%S)"
+OUTDIR="$BUILDS/android-happier-$(cat "$REPO_ROOT/fork/VERSION")-$(date -u +%Y%m%d-%H%M%S)"
 
 cd "$REPO_ROOT/apps/ui"
 # Keep generated native configuration in sync with this build's APP_ENV and
@@ -66,13 +66,13 @@ fi
 python3 "$SCRIPT_DIR/verify-android-assets.py" --android-project "$PWD" "${ARCHIVES[@]}"
 
 mkdir -p "$OUTDIR"
-cp app/build/outputs/apk/release/*.apk "$OUTDIR/Sadder-debugsigned.apk"
+cp app/build/outputs/apk/release/*.apk "$OUTDIR/Happier-debugsigned.apk"
 if [[ "$APK_ONLY" == false ]]; then
-  cp app/build/outputs/bundle/release/app-release.aab "$OUTDIR/Sadder-upload-signed.aab"
+  cp app/build/outputs/bundle/release/app-release.aab "$OUTDIR/Happier-upload-signed.aab"
   jarsigner -keystore "$KEYDIR/sadder-upload.p12" -storetype PKCS12 \
     -storepass:file "$KEYDIR/sadder-upload.password" -keypass:file "$KEYDIR/sadder-upload.password" \
-    -sigalg SHA256withRSA -digestalg SHA-256 "$OUTDIR/Sadder-upload-signed.aab" sadder-upload
-  jarsigner -verify "$OUTDIR/Sadder-upload-signed.aab" | head -1
+    -sigalg SHA256withRSA -digestalg SHA-256 "$OUTDIR/Happier-upload-signed.aab" sadder-upload
+  jarsigner -verify "$OUTDIR/Happier-upload-signed.aab" | head -1
 fi
 chmod 0777 "$OUTDIR"/*
 sha256sum "$OUTDIR"/*
