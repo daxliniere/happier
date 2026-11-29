@@ -8241,7 +8241,7 @@ settingsSession: {
 	                identityDisplayAgentLogoTitle: 'Logotip de l’agent',
 	                identityDisplayAgentLogoSubtitle: 'Mostra el logotip de l’agent de cada sessió.',
 	                identityDisplayWorkspaceIconTitle: 'Icona del projecte',
-	                identityDisplayWorkspaceIconSubtitle: 'Mostra la icona del projecte de cada sessió.',
+	                identityDisplayWorkspaceIconSubtitle: 'Mostra la icona del projecte de cada sessió. Cal activar «Favicons dels espais de treball»; si no, es mostra l’avatar.',
 	                identityDisplayNoneTitle: 'Cap',
 	                identityDisplayNoneSubtitle: 'Amaga el marcador d’identitat a les files de sessió.',
 	                headerIdentityDisplayTitle: 'Identitat de la capçalera',

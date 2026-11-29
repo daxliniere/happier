@@ -8691,7 +8691,7 @@ settingsSession: {
 	          identityDisplayAgentLogoTitle: 'Logo agenta',
 	          identityDisplayAgentLogoSubtitle: 'Pokaż logo agenta dla każdej sesji.',
 	          identityDisplayWorkspaceIconTitle: 'Ikona projektu',
-	          identityDisplayWorkspaceIconSubtitle: 'Pokaż ikonę projektu dla każdej sesji.',
+	          identityDisplayWorkspaceIconSubtitle: 'Pokaż ikonę projektu dla każdej sesji. Wymaga włączenia „Favikony obszarów roboczych”; w przeciwnym razie pokazywany jest awatar.',
 	          identityDisplayNoneTitle: 'Brak',
 	          identityDisplayNoneSubtitle: 'Ukryj znacznik tożsamości w wierszach sesji.',
 	          headerIdentityDisplayTitle: 'Tożsamość nagłówka sesji',

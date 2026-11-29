@@ -8231,7 +8231,7 @@ settingsSession: {
 	              identityDisplayAgentLogoTitle: 'Logo de l’agent',
 	              identityDisplayAgentLogoSubtitle: 'Affiche le logo de l’agent pour chaque session.',
 	              identityDisplayWorkspaceIconTitle: 'Icône du projet',
-	              identityDisplayWorkspaceIconSubtitle: 'Affiche l’icône du projet pour chaque session.',
+	              identityDisplayWorkspaceIconSubtitle: 'Affiche l’icône du projet pour chaque session. Nécessite d’activer « Favicons de workspace » ; sinon, l’avatar est affiché.',
 	              identityDisplayNoneTitle: 'Aucun',
 	              identityDisplayNoneSubtitle: 'Masque le marqueur d’identité dans les lignes de session.',
 	              headerIdentityDisplayTitle: 'Identité dans l’en-tête de session',

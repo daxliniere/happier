@@ -231,6 +231,11 @@ describe('settings', () => {
             expect(parsed.sessionListIdentityDisplay).toBe('agentLogo');
         });
 
+        it('accepts workspace icons for session rows without widening the in-session header setting', () => {
+            expect(settingsParse({ sessionListIdentityDisplay: 'workspaceIcon' }).sessionListIdentityDisplay).toBe('workspaceIcon');
+            expect(settingsParse({ sessionHeaderIdentityDisplay: 'workspaceIcon' }).sessionHeaderIdentityDisplay).toBe('avatar');
+        });
+
         it('defaults new settings to mesh gradient columns', () => {
             const parsed = settingsParse({});
 

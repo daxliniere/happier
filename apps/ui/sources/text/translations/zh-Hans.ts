@@ -8443,7 +8443,7 @@ settingsSession: {
 	        identityDisplayAgentLogoTitle: '代理标志',
 	        identityDisplayAgentLogoSubtitle: '显示每个会话的代理标志。',
 	        identityDisplayWorkspaceIconTitle: '项目图标',
-	        identityDisplayWorkspaceIconSubtitle: '显示每个会话的项目图标。',
+	        identityDisplayWorkspaceIconSubtitle: '显示每个会话的项目图标。需要开启“工作区图标”；否则显示头像。',
 	        identityDisplayNoneTitle: '无',
 	        identityDisplayNoneSubtitle: '隐藏会话行中的标识标记。',
 	        headerIdentityDisplayTitle: '会话页眉标识',

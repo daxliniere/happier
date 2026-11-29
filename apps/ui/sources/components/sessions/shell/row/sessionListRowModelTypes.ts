@@ -116,7 +116,7 @@ export type SessionListRowModel = Readonly<{
     isIdentityLoading: boolean;
     title: string;
     subtitle: string;
-    workspaceIcon: Readonly<{
+    workspaceIcon?: Readonly<{
         serverId: string | null;
         machineId: string;
         workspacePath: string;

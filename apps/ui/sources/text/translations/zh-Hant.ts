@@ -7417,7 +7417,7 @@ settingsSession: {
 	              identityDisplayAgentLogoTitle: '代理標誌',
 	              identityDisplayAgentLogoSubtitle: '顯示每個工作階段的代理標誌。',
 	              identityDisplayWorkspaceIconTitle: '專案圖示',
-	              identityDisplayWorkspaceIconSubtitle: '顯示每個工作階段的專案圖示。',
+	              identityDisplayWorkspaceIconSubtitle: '顯示每個工作階段的專案圖示。需要開啟「工作區圖示」；否則顯示頭像。',
 	              identityDisplayNoneTitle: '無',
 	              identityDisplayNoneSubtitle: '隱藏工作階段列中的識別標記。',
 	              headerIdentityDisplayTitle: '工作階段標頭識別',

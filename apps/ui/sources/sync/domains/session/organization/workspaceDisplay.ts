@@ -34,11 +34,11 @@ export function mergeWorkspaceDisplay(display: SessionOrganizationContentEnvelop
     const label = patch.label === undefined ? current.label : patch.label?.trim() || null;
     const color = patch.color === undefined ? current.color : parseSessionAppearanceColor(patch.color);
     const iconPath = patch.iconPath === undefined ? current.iconPath : patch.iconPath?.trim() || null;
-    if (!label && !color && !iconPath) return null;
     const value = display?.t === 'plain' && display.v && typeof display.v === 'object' && !Array.isArray(display.v)
         ? { ...display.v } as Record<string, unknown> : {};
     delete value.label;
     delete value.color;
     delete value.iconPath;
-    return { t: 'plain', v: { ...value, ...(label ? { label } : {}), ...(color ? { color } : {}), ...(iconPath ? { iconPath } : {}) } };
+    const next = { ...value, ...(label ? { label } : {}), ...(color ? { color } : {}), ...(iconPath ? { iconPath } : {}) };
+    return Object.keys(next).length === 0 ? null : { t: 'plain', v: next };
 }

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -100,6 +100,45 @@ describe('registerWorkspaceFaviconHandlers', () => {
     await expect(handler({ workspacePath: root, relativePath: '../project.svg' })).resolves.toEqual({
       success: true, found: false,
     });
+  });
+
+  it('does not follow symlinks that leave the workspace, for custom and detected icons', async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'happier-workspace-favicon-'));
+    tempDirs.push(parent);
+    const root = join(parent, 'app');
+    mkdirSync(join(root, 'icons'), { recursive: true });
+    mkdirSync(join(parent, 'other'), { recursive: true });
+    writeFileSync(join(parent, 'other', 'secret.png'), 'secret');
+    symlinkSync(join(parent, 'other', 'secret.png'), join(root, 'icons', 'private.png'));
+    symlinkSync(join(parent, 'other', 'secret.png'), join(root, 'favicon.png'));
+    const { handlers, registrar } = createRegistrar();
+    registerWorkspaceFaviconHandlers(registrar, {
+      defaultDirectory: parent,
+      accessPolicy: { kind: 'restrictedRoots', roots: [parent] },
+    });
+    const handler = handlers.get(RPC_METHODS.WORKSPACE_FAVICON_RESOLVE)!;
+
+    await expect(handler({ workspacePath: root, relativePath: 'icons/private.png' })).resolves.toEqual({ success: true, found: false });
+    await expect(handler({ workspacePath: root })).resolves.toEqual({ success: true, found: false });
+  });
+
+  it('still serves symlinks that stay inside the workspace and symlinked workspace roots', async () => {
+    const parent = mkdtempSync(join(tmpdir(), 'happier-workspace-favicon-'));
+    tempDirs.push(parent);
+    const root = join(parent, 'app');
+    mkdirSync(join(root, 'assets'), { recursive: true });
+    writeFileSync(join(root, 'assets', 'real.svg'), '<svg />');
+    symlinkSync(join(root, 'assets', 'real.svg'), join(root, 'alias.svg'));
+    symlinkSync(root, join(parent, 'link-to-app'));
+    const { handlers, registrar } = createRegistrar();
+    registerWorkspaceFaviconHandlers(registrar, {
+      defaultDirectory: parent,
+      accessPolicy: { kind: 'restrictedRoots', roots: [parent] },
+    });
+    const handler = handlers.get(RPC_METHODS.WORKSPACE_FAVICON_RESOLVE)!;
+
+    await expect(handler({ workspacePath: root, relativePath: 'alias.svg' })).resolves.toMatchObject({ success: true, found: true, relativePath: 'alias.svg' });
+    await expect(handler({ workspacePath: join(parent, 'link-to-app'), relativePath: 'assets/real.svg' })).resolves.toMatchObject({ success: true, found: true });
   });
 
   it('finds icons declared by nested package roots in monorepo workspaces', async () => {

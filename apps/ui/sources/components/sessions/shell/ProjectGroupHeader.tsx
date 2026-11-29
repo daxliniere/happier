@@ -176,6 +176,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     const [isRowHovered, setIsRowHovered] = React.useState(false);
     const [isActionsHovered, setIsActionsHovered] = React.useState(false);
     const [menuOpen, setMenuOpen] = React.useState(false);
+    const workspaceIconEditRef = React.useRef(0);
     const isWeb = Platform.OS === 'web';
     const showHoverActions = !isWeb || isRowHovered || isActionsHovered || menuOpen;
     const showChevron = !isWeb || collapsed || showHoverActions;
@@ -303,6 +304,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                 },
             );
             if (rawPath === null) return;
+            const editId = ++workspaceIconEditRef.current;
             const normalizedPath = normalizeWorkspaceIconPathInput(rawPath);
             if (!normalizedPath) {
                 Modal.alert(t('common.error'), t('sessionsList.workspaceIconInvalidPath'));
@@ -325,10 +327,12 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                 Modal.alert(t('common.error'), t('sessionsList.workspaceIconNotFound'));
                 return;
             }
+            if (editId !== workspaceIconEditRef.current) return;
             onSetWorkspaceIcon?.(workspaceKey, normalizedPath, { serverId: workspaceServerId });
             return;
         }
         if (itemId === 'reset-icon') {
+            workspaceIconEditRef.current += 1;
             onSetWorkspaceIcon?.(workspaceKey, null, { serverId: workspaceServerId });
             return;
         }

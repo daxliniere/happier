@@ -8244,7 +8244,7 @@ settingsSession: {
 	              identityDisplayAgentLogoTitle: 'Agent-Logo',
 	              identityDisplayAgentLogoSubtitle: 'Das Agent-Logo jeder Session zeigen.',
 	              identityDisplayWorkspaceIconTitle: 'Projektsymbol',
-	              identityDisplayWorkspaceIconSubtitle: 'Das Projektsymbol für jede Sitzung anzeigen.',
+	              identityDisplayWorkspaceIconSubtitle: 'Das Projektsymbol für jede Sitzung anzeigen. „Workspace-Favicons“ muss aktiviert sein, sonst wird der Avatar angezeigt.',
 	              identityDisplayNoneTitle: 'Keine',
 	              identityDisplayNoneSubtitle: 'Die Kennzeichnung in Session-Zeilen ausblenden.',
 	              headerIdentityDisplayTitle: 'Kennzeichnung in der Session-Kopfzeile',

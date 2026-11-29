@@ -32,6 +32,7 @@ export const SessionListDensitySchema = z.preprocess((raw) => {
     return raw;
 }, z.enum(['detailed', 'cozy', 'narrow']));
 export const SessionListIdentityDisplaySchema = z.enum(['avatar', 'agentLogo', 'workspaceIcon', 'none']);
+export const SessionHeaderIdentityDisplaySchema = z.enum(['avatar', 'agentLogo', 'none']);
 
 export const SessionMessageSendModeSchema = z.enum(['agent_queue', 'interrupt', 'server_pending']);
 export const SessionBusySteerSendPolicySchema = z.enum(['steer_immediately', 'server_pending']);
@@ -214,9 +215,9 @@ export const ACCOUNT_CORE_SETTING_DEFINITIONS = defineSettingDefinitions({
         analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'enum', privacy: 'safe', identityScope: 'person' },
     },
     sessionHeaderIdentityDisplay: {
-        // Same three choices, same schema as the session list's marker: the in-session header asks
-        // the user the identical question, so it must not invent a second vocabulary for it.
-        schema: SessionListIdentityDisplaySchema,
+        // Same three choices as before workspace icons were added to the session list marker: the
+        // in-session header asks the identical question and must not accept a row-only mode.
+        schema: SessionHeaderIdentityDisplaySchema,
         default: 'avatar',
         description: 'In-session header identity marker: generated avatar, agent logo, or none',
         storageScope: 'account',

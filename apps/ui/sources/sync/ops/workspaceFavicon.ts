@@ -33,7 +33,10 @@ export function resolveWorkspaceFavicon(input: ResolveWorkspaceFaviconInput): Pr
     const cached = faviconCache.get(cacheKey);
     if (cached) return cached;
 
-    const promise = resolveWorkspaceFaviconUncached(input).then(null, (error: unknown) => {
+    const promise = resolveWorkspaceFaviconUncached(input).then((result) => {
+        if (input.relativePath && result.status === 'missing' && faviconCache.get(cacheKey) === promise) faviconCache.delete(cacheKey);
+        return result;
+    }, (error: unknown) => {
         faviconCache.delete(cacheKey);
         throw error;
     });

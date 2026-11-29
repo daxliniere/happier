@@ -8949,7 +8949,7 @@ settingsSession: {
 	        identityDisplayAgentLogoTitle: 'エージェントロゴ',
 	        identityDisplayAgentLogoSubtitle: '各セッションのエージェントロゴを表示します。',
 	        identityDisplayWorkspaceIconTitle: 'プロジェクトアイコン',
-	        identityDisplayWorkspaceIconSubtitle: '各セッションのプロジェクトアイコンを表示します。',
+	        identityDisplayWorkspaceIconSubtitle: '各セッションのプロジェクトアイコンを表示します。「ワークスペースのファビコン」をオンにする必要があります。オフの場合はアバターが表示されます。',
 	        identityDisplayNoneTitle: 'なし',
 	        identityDisplayNoneSubtitle: 'セッション行の識別マーカーを非表示にします。',
 	        headerIdentityDisplayTitle: 'セッションヘッダーの識別表示',

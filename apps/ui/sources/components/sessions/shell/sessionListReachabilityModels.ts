@@ -113,6 +113,7 @@ function buildSessionReachableDisplay(input: Readonly<{
     machineKey: string;
     workspaceKey: string;
     workspaceLabel: string | null;
+    workspaceIconPath: string | null;
 }> {
     const target = readDisplayMachineTargetForSession({
         sessionId: input.item.session.id,

@@ -8675,7 +8675,7 @@ settingsSession: {
 	        identityDisplayAgentLogoTitle: 'Логотип агента',
 	        identityDisplayAgentLogoSubtitle: 'Показывать логотип агента каждой сессии.',
 	        identityDisplayWorkspaceIconTitle: 'Значок проекта',
-	        identityDisplayWorkspaceIconSubtitle: 'Показывать значок проекта для каждой сессии.',
+	        identityDisplayWorkspaceIconSubtitle: 'Показывать значок проекта для каждой сессии. Требуется включить «Фавиконы рабочих пространств»; иначе показывается аватар.',
 	        identityDisplayNoneTitle: 'Нет',
 	        identityDisplayNoneSubtitle: 'Скрыть идентификатор в строках сессий.',
 	        headerIdentityDisplayTitle: 'Идентификатор в заголовке сессии',
