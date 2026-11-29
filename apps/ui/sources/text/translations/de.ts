@@ -1164,6 +1164,12 @@ export const de: TranslationStructure = {
 	        moreActions: 'Weitere Aktionen',
 	        moreActionsHint: 'Öffnet ein Menü mit weiteren Aktionen',
 	        cancel: 'Abbrechen',
+	        primaryModifierBypassWarning: {
+	            title: 'Warnung',
+	            body: ({ modifier }: { modifier: string }) => `Wenn du ${modifier} beim Klicken auf dieses Steuerelement gedrückt hältst, wird die Bestätigung umgangen. Du musst dies nur einmal auf diesem Gerät bestätigen. Es gilt sowohl für das Stoppen von Sitzungen als auch für das Entfernen von Nachrichten.`,
+	            acknowledge: 'Verstanden',
+	            abort: 'Abbrechen',
+	        },
 	        close: 'Schließen',
 	        minimizeWindow: "Fenster minimieren",
 	        maximizeWindow: "Fenster maximieren",

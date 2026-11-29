@@ -1305,6 +1305,12 @@ export const ja: TranslationStructure = {
     moreActions: "その他の操作",
     moreActionsHint: "追加の操作メニューを開きます",
     cancel: "キャンセル",
+    primaryModifierBypassWarning: {
+        title: '警告',
+        body: ({ modifier }: { modifier: string }) => `${modifier} を押しながらこのコントロールをクリックすると、確認がスキップされます。この確認はこのデバイスで一度だけ必要です。セッションの停止とメッセージの削除の両方に適用されます。`,
+        acknowledge: '了解',
+        abort: '中止',
+    },
     close: "閉じる",
     minimizeWindow: "ウィンドウを最小化",
     maximizeWindow: "ウィンドウを最大化",

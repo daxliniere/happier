@@ -33,7 +33,7 @@ import {
     SESSION_ACTION_STOP_ID,
     SESSION_ACTION_UNARCHIVE_ID,
 } from './sessionActionIds';
-import { executeSessionAction } from './sessionActionExecution';
+import { confirmSessionStop, executeSessionAction } from './sessionActionExecution';
 import { executeSessionBulkAction, SESSION_BULK_ACTION_IDS } from './sessionBulkActionExecution';
 import { isSessionArchivePending, stopSessionAndMaybeArchive } from '../sessionStopArchiveFlow';
 import { createDeferred } from '@/dev/testkit';
@@ -133,6 +133,38 @@ describe('delete eligibility at execution', () => {
         expect(stop).not.toHaveBeenCalled();
         expect(request.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(0);
         expect(storage.getState().sessions[session.id]).toBe(session);
+    });
+
+    it('acknowledges the first modified stop click on this device before skipping later stop confirmations', async () => {
+        vi.mocked(Modal.confirm).mockClear();
+        await expect(confirmSessionStop({ primaryModifier: true })).resolves.toBe(true);
+        expect(Modal.confirm).toHaveBeenCalledWith(
+            'Warning',
+            'Holding CTRL while clicking this control will bypass confirmation. You only need to acknowledge this once on this device. It applies to both stopping sessions and removing messages.',
+            expect.objectContaining({ cancelText: 'Abort', confirmText: 'Acknowledge' }),
+        );
+
+        vi.mocked(Modal.confirm).mockClear();
+        await expect(confirmSessionStop({ primaryModifier: true })).resolves.toBe(true);
+        expect(Modal.confirm).not.toHaveBeenCalled();
+
+        vi.mocked(Modal.confirm).mockResolvedValueOnce(false);
+        await expect(confirmSessionStop({ primaryModifier: false })).resolves.toBe(false);
+        expect(Modal.confirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not stop when the first-use bypass warning is aborted', async () => {
+        vi.mocked(Modal.confirm).mockClear();
+        vi.mocked(Modal.confirm).mockResolvedValueOnce(false);
+
+        await expect(confirmSessionStop({ primaryModifier: true })).resolves.toBe(false);
+
+        expect(Modal.confirm).toHaveBeenCalledTimes(1);
+        expect(Modal.confirm).toHaveBeenCalledWith(
+            'Warning',
+            'Holding CTRL while clicking this control will bypass confirmation. You only need to acknowledge this once on this device. It applies to both stopping sessions and removing messages.',
+            expect.objectContaining({ cancelText: 'Abort', confirmText: 'Acknowledge' }),
+        );
     });
 
     it('names the session in the delete confirmation', async () => {

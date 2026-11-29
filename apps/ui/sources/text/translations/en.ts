@@ -1162,6 +1162,12 @@ export const en = {
 	        moreActions: 'More actions',
 	        moreActionsHint: 'Opens a menu with more actions',
 	        cancel: 'Cancel',
+	        primaryModifierBypassWarning: {
+	            title: 'Warning',
+	            body: ({ modifier }: { modifier: string }) => `Holding ${modifier} while clicking this control will bypass confirmation. You only need to acknowledge this once on this device. It applies to both stopping sessions and removing messages.`,
+	            acknowledge: 'Acknowledge',
+	            abort: 'Abort',
+	        },
 	        close: 'Close',
 	        minimizeWindow: "Minimize window",
 	        maximizeWindow: "Maximize window",
