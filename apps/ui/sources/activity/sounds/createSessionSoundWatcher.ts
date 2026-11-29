@@ -1,3 +1,5 @@
+import type { SessionRuntimeIssueV1 } from '@happier-dev/protocol';
+
 import { hasMeaningfulActivityAfterRuntimeIssue } from '@/components/sessions/usageLimitRecovery/sessionUsageLimitActivityStaleness';
 import { deriveSessionAttentionState } from '@/sync/domains/session/attention/deriveSessionAttentionState';
 import { derivePendingRequestFlagsFromSession } from '@/sync/domains/session/pending/listPendingSessionRequests';
@@ -11,8 +13,8 @@ type ObservedSession = Readonly<{
     record: SessionStatusRecord | undefined;
     /** Occurrence time of the newest failure reported (or present at first sighting). */
     failureAt: number | null;
-    /** Occurrence time of the usage-limit failure blocking the session, while it is blocked. */
-    usageLimitAt: number | null;
+    /** The unresolved usage-limit failure blocking the session. */
+    usageLimitIssue: SessionRuntimeIssueV1 | null;
     usageLimitResumeProven: boolean;
     /** The usage-limit failure whose resume was already reported. */
     resumedFromUsageLimitAt: number | null;
@@ -38,14 +40,14 @@ function readFailureAt(record: SessionStatusRecord | undefined): number | null {
     return typeof occurredAt === 'number' && Number.isFinite(occurredAt) ? occurredAt : null;
 }
 
-function readUsageLimitAt(record: SessionStatusRecord | undefined): number | null {
-    if (record?.lastRuntimeIssue?.source !== 'usage_limit') return null;
-    const occurredAt = record.lastRuntimeIssue.occurredAt;
-    return typeof occurredAt === 'number' && Number.isFinite(occurredAt) ? occurredAt : null;
+function readUsageLimitIssue(record: SessionStatusRecord | undefined): SessionRuntimeIssueV1 | null {
+    const issue = record?.lastRuntimeIssue;
+    return issue?.source === 'usage_limit' && Number.isFinite(issue.occurredAt) ? issue : null;
 }
 
-function hasUsageLimitResumeProof(record: SessionStatusRecord | undefined): boolean {
-    return record?.latestTurnStatus === 'in_progress' && hasMeaningfulActivityAfterRuntimeIssue(record);
+function hasUsageLimitResumeProof(record: SessionStatusRecord | undefined, issue: SessionRuntimeIssueV1 | null): boolean {
+    if (record?.latestTurnStatus !== 'in_progress' || !issue) return false;
+    return hasMeaningfulActivityAfterRuntimeIssue({ ...record, lastRuntimeIssue: issue });
 }
 
 function hasPendingRequest(record: SessionStatusRecord): boolean {
@@ -74,8 +76,10 @@ export function createSessionSoundWatcher(onEvent: (sessionId: string, event: Se
         if (previous && previous.record === record) return;
 
         const failureAt = readFailureAt(record);
-        const usageLimitAt = readUsageLimitAt(record);
-        const usageLimitResumeProven = hasUsageLimitResumeProof(record);
+        const currentUsageLimitIssue = readUsageLimitIssue(record);
+        const usageLimitIssue = currentUsageLimitIssue
+            ?? (record?.lastRuntimeIssue ? null : previous?.usageLimitIssue ?? null);
+        const usageLimitResumeProven = hasUsageLimitResumeProof(record, usageLimitIssue);
         const previousRecord = previous?.record;
         const isNewCompletion = record?.latestTurnStatus === 'completed'
             && previousRecord?.latestTurnStatus === 'in_progress'
@@ -86,7 +90,7 @@ export function createSessionSoundWatcher(onEvent: (sessionId: string, event: Se
             && (previous.failureAt === null || failureAt > previous.failureAt);
         // The failed status can linger until the new turn's status arrives, so the block being
         // resumed is the one seen before this record, or still on it.
-        const blockedAt = previous?.usageLimitAt ?? null;
+        const blockedAt = usageLimitIssue?.occurredAt ?? null;
         const isUsageLimitResume = previous !== undefined
             && blockedAt !== null
             && !previous.usageLimitResumeProven
@@ -96,7 +100,7 @@ export function createSessionSoundWatcher(onEvent: (sessionId: string, event: Se
         observed.set(sessionId, {
             record,
             failureAt: failureAt === null ? previous?.failureAt ?? null : Math.max(failureAt, previous?.failureAt ?? failureAt),
-            usageLimitAt,
+            usageLimitIssue: isUsageLimitResume ? null : usageLimitIssue,
             usageLimitResumeProven,
             resumedFromUsageLimitAt: isUsageLimitResume ? blockedAt : previous?.resumedFromUsageLimitAt ?? null,
         });
