@@ -137,7 +137,7 @@ describe('built-in ACP config', () => {
         default: null,
         'read-only': 'normal',
         'safe-yolo': 'accept-edits',
-        yolo: 'dangerous',
+        yolo: ['bypass', 'dangerous'],
         plan: null,
       },
     });
