@@ -1039,8 +1039,22 @@ export function useVisibleSessionListViewData(
     storageFilter: SessionListStorageFilter = 'all',
     options: VisibleSessionListViewDataOptions = {},
 ): SessionListViewItem[] | null {
+    return useVisibleSessionListViewDataWithSource(storageFilter, options).visible;
+}
+
+export function useVisibleSessionListViewDataWithSource(
+    storageFilter: SessionListStorageFilter = 'all',
+    options: VisibleSessionListViewDataOptions = {},
+): Readonly<{
+    visible: SessionListViewItem[] | null;
+    source: SessionListViewItem[] | null;
+}> {
     const state = useSessionListDataState(storageFilter, options);
-    return useVisibleSessionListComputation(state, storageFilter, options).visible;
+    const computation = useVisibleSessionListComputation(state, storageFilter, options);
+    return React.useMemo(() => ({
+        visible: computation.visible,
+        source: state.folderSource,
+    }), [computation.visible, state.folderSource]);
 }
 
 export function useHasHiddenInactiveSessions(
