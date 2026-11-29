@@ -100,6 +100,7 @@ import {
   type NormalizedAcpPlanSnapshot,
 } from '@/agent/acp/plans';
 import { applyProviderSessionInfoUpdate } from '@/agent/acp/runtime/providerSessionInfoState';
+import { createAcpModelChangeNotifier } from '@/agent/acp/runtime/modelChangeNotice';
 import { createSessionMediaTurnState, type SessionMediaTurnState } from '@/agent/acp/runtime/sessionMediaTurnState';
 
 const ACP_FAILURE_TRACE_ENV = 'HAPPIER_ACP_FAILURE_TRACE';
@@ -645,6 +646,18 @@ export function createAcpRuntime(params: {
   let resetInProgress = false;
   let resetFlight: Promise<void> | null = null;
   let runtimeGeneration = 0;
+  const modelChangeNotifier = createAcpModelChangeNotifier({
+    announce: (message) => {
+      params.messageBuffer.addMessage(message, 'status');
+      params.session.sendSessionEvent?.({ type: 'message', message });
+    },
+    readPublishedCatalog: () => {
+      const published = readNewestSessionModelsMetadataStateV1(
+        (params.session.getMetadataSnapshot?.() ?? null) as unknown as Record<string, unknown> | null,
+      );
+      return published?.provider === params.provider ? published.availableModels : null;
+    },
+  });
   const assertRuntimeGeneration = (expectedGeneration: number): void => {
     if (runtimeGeneration === expectedGeneration) return;
     throw new AcpSessionIdentityBindingError(
@@ -1977,6 +1990,10 @@ export function createAcpRuntime(params: {
                 reason: 'session_models_state',
                 requireAvailableModels: true,
               });
+              const payloadRecord = asRecord(msg.payload);
+              if (Array.isArray(payloadRecord?.availableModels)) {
+                modelChangeNotifier.observe(payloadRecord.currentModelId, payloadRecord.availableModels);
+              }
             }
             if ((name === 'config_options_state' || name === 'config_options_update')
               && Array.isArray(asRecord(msg.payload)?.configOptions)) {
@@ -2093,6 +2110,7 @@ export function createAcpRuntime(params: {
                 },
                 'config_options_state',
               );
+              if (derivedModels) modelChangeNotifier.observe(derivedModels.currentModelId, derivedModels.availableModels);
             }
             if (name === 'current_mode_update') {
               const payloadRecord = asRecord(msg.payload);
@@ -2129,6 +2147,7 @@ export function createAcpRuntime(params: {
                 reason: 'current_model_update',
                 preservePreviousAvailableModels: true,
               });
+              modelChangeNotifier.observe(asRecord(msg.payload)?.currentModelId);
             }
             if (name === 'thinking') {
               const payloadRecord = asRecord(msg.payload);
@@ -2538,6 +2557,7 @@ export function createAcpRuntime(params: {
         completedStartOrLoadIntentKey = null;
         sessionId = null;
         pendingProviderSessionInfo = null;
+        modelChangeNotifier.reset();
         turnState.turnInFlight = false;
         publishInFlightSteerCapabilities(false);
         resetTurnState();
@@ -2655,6 +2675,7 @@ export function createAcpRuntime(params: {
         assertRuntimeGeneration(operationGeneration);
         await applyStartupModelOverride();
         assertRuntimeGeneration(operationGeneration);
+        modelChangeNotifier.arm();
         if (params.pendingQueue?.drainAfterStartOrLoad === true && opts.deferPendingDrain !== true) {
           const controller = new AbortController();
           startupDrainController = controller;
