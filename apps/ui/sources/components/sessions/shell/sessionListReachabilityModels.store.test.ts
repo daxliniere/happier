@@ -69,11 +69,6 @@ describe('session reachability display invalidation', () => {
         expect(changed.reachableSessionDisplayByKey.get('server-a:session-1')).toBe(rowA);
         expect(changed.reachableSessionDisplayByKey.get('server-b:session-1')).not.toBe(rowB);
         expect(changed.reachableSessionDisplayByKey.get('server-b:session-1')?.workspaceSubtitle).toBe('Renamed B');
-        const iconChangedLabel = { ...label('Workspace B'), display: { t: 'plain' as const, v: { label: 'Workspace B', iconPath: 'assets/icon.svg' } } };
-        const iconChanged = buildSessionListReachabilityModels({ ...input, workspaceLabelsByLabelKey: { ...labels, [key('server-b')]: iconChangedLabel } });
-        expect(iconChanged.reachableSessionDisplayByKey.get('server-a:session-1')).toBe(rowA);
-        expect(iconChanged.reachableSessionDisplayByKey.get('server-b:session-1')).not.toBe(rowB);
-        expect(iconChanged.reachableSessionDisplayByKey.get('server-b:session-1')?.workspaceIconPath).toBe('assets/icon.svg');
         expect(buildSessionListReachabilityModels({ ...input, cache: createSessionListReachabilityModelsCache(),
             workspaceLabelsByLabelKey: { ...labels, [key('server-b')]: label('Renamed B') } })).toBe(changed);
         const iconChangedLabel = { ...label('Workspace B'), display: { t: 'plain' as const, v: { label: 'Workspace B', iconPath: 'assets/icon.svg' } } };
