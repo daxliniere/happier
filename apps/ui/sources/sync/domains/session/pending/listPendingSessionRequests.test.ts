@@ -398,6 +398,75 @@ describe('derivePendingRequestFlagsFromSession', () => {
     });
 });
 
+describe('markdown user-input prompts', () => {
+    function agentText(id: string, createdAt: number, text: string): Message {
+        return {
+            id,
+            kind: 'agent-text',
+            localId: null,
+            createdAt,
+            text,
+        } as Message;
+    }
+
+    function userText(id: string, createdAt: number, text = 'Option 1'): Message {
+        return {
+            id,
+            kind: 'user-text',
+            localId: null,
+            createdAt,
+            text,
+        } as Message;
+    }
+
+    function activeSession() {
+        return createSessionFixture({
+            active: true,
+            agentState: {
+                requests: {},
+                completedRequests: null,
+            },
+        });
+    }
+
+    const optionsPrompt = 'Which direction?\n<options>\n<option>Option 1</option>\n<option>Option 2</option>\n</options>';
+
+    it('treats a latest markdown options prompt as pending user input', () => {
+        const session = activeSession();
+        const messages = [agentText('a1', 100, optionsPrompt)];
+
+        expect(derivePendingRequestFlagsFromSession(session, messages)).toEqual({
+            hasPendingPermissionRequests: false,
+            hasPendingUserActionRequests: true,
+        });
+        expect(deriveLatestPendingRequestObservedAtFromSession(session, messages)).toBe(100);
+    });
+
+    it('clears the pending prompt when a newer user reply exists', () => {
+        const session = activeSession();
+        const messages = [
+            agentText('a1', 100, optionsPrompt),
+            userText('u1', 200),
+        ];
+
+        expect(derivePendingRequestFlagsFromSession(session, messages)).toEqual({
+            hasPendingPermissionRequests: false,
+            hasPendingUserActionRequests: false,
+        });
+        expect(deriveLatestPendingRequestObservedAtFromSession(session, messages)).toBeNull();
+    });
+
+    it('ignores option markup inside fenced code blocks', () => {
+        const session = activeSession();
+        const messages = [agentText('a1', 100, `Example:\n\`\`\`xml\n${optionsPrompt}\n\`\`\``)];
+
+        expect(derivePendingRequestFlagsFromSession(session, messages)).toEqual({
+            hasPendingPermissionRequests: false,
+            hasPendingUserActionRequests: false,
+        });
+    });
+});
+
 describe('transcript request states cache', () => {
     function pendingToolCallMessage(id: string, createdAt: number): Message {
         return {

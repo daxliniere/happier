@@ -309,6 +309,39 @@ describe('getSessionStatus', () => {
         expect(status.shouldShowStatus).toBe(true);
     });
 
+    it('returns action_required when the latest committed transcript message is a markdown options prompt', async () => {
+        const { getSessionStatus } = await import('./sessionUtils');
+        const now = 1_000_000;
+        mockStorageState.sessionMessages = {
+            s1: {
+                messages: [
+                    {
+                        kind: 'agent-text',
+                        id: 'm-options',
+                        localId: null,
+                        createdAt: now - 1_000,
+                        text: 'Which direction?\n<options>\n<option>Option 1</option>\n<option>Option 2</option>\n</options>',
+                    },
+                ],
+                messagesVersion: 1,
+            },
+        };
+        const session = createBaseSession({
+            latestTurnStatus: 'completed',
+            latestTurnStatusObservedAt: now - 900,
+            agentState: {
+                controlledByUser: null,
+                requests: {},
+                completedRequests: null,
+            },
+        });
+
+        const status = getSessionStatus(session, now, 0);
+
+        expect(status.state).toBe('action_required');
+        expect(status.statusDotColor).toBe('#FF9500');
+    });
+
     it('does not surface action_required when a session is inactive (even if stale pending flags exist)', async () => {
         const { getSessionStatus } = await import('./sessionUtils');
         const status = getSessionStatus({

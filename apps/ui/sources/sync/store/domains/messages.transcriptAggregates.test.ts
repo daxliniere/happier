@@ -88,6 +88,17 @@ function agentTextMessage(id: string, createdAt: number, text: string, usage?: R
     } as unknown as NormalizedMessage;
 }
 
+function userTextMessage(id: string, createdAt: number, text = 'Option 1'): NormalizedMessage {
+    return {
+        id,
+        localId: null,
+        createdAt,
+        isSidechain: false,
+        role: 'user',
+        content: [{ type: 'text', text }],
+    } as unknown as NormalizedMessage;
+}
+
 async function createHarness() {
     serverProfiles.activeServerId = 'server_1';
     serverProfiles.profiles = [{
@@ -185,6 +196,22 @@ describe('messages domain: transcript renderable aggregates', () => {
         expect(secondAggregate).toBe(firstAggregate);
         expect(secondAggregate.requestStates).toBe(firstRequestStates);
         expect(secondAggregate.latestCommittedMessageCreatedAt).toBe(2_200);
+    });
+
+    it('maintains markdown options prompt attention incrementally until the user replies', async () => {
+        const { domain, get } = await createHarness();
+
+        domain.applyMessages('s1', [agentTextMessage(
+            'a1',
+            2_100,
+            'Which direction?\n<options>\n<option>Option 1</option>\n<option>Option 2</option>\n</options>',
+        )]);
+        expect(get().sessionListRenderables.s1.hasPendingUserActionRequests).toBe(true);
+        expect(get().sessionListRenderables.s1.pendingRequestObservedAt).toBe(2_100);
+
+        domain.applyMessages('s1', [userTextMessage('u1', 2_200)]);
+        expect(get().sessionListRenderables.s1.hasPendingUserActionRequests).toBe(false);
+        expect(get().sessionListRenderables.s1.pendingRequestObservedAt).toBeNull();
     });
 
     it('derives the streamed renderable identically to the full-walk builder', async () => {
