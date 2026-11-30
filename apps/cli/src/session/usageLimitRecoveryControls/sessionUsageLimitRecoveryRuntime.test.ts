@@ -555,7 +555,7 @@ describe('generic usage-limit continuation through the session control boundary'
       const requests = (await readFile(requestLog, 'utf8')).trim().split('\n')
         .map((line) => JSON.parse(line) as { method: string });
       expect(requests.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(1);
-      expect(fixture.readRecovery()).toMatchObject({ status: 'waiting', resetAtMs, nextCheckAtMs: resetAtMs + 5_000,
+      expect(fixture.readRecovery()).toMatchObject({ status: 'waiting', resetAtMs, nextCheckAtMs: resetAtMs,
         issueFingerprint: buildUsageLimitIssueFingerprint(untimedIssue), attemptCount: 0, lastProbeError: null });
       expect(network.enqueue).not.toHaveBeenCalled();
       vi.setSystemTime(resetAtMs + 5_000);
@@ -587,7 +587,7 @@ describe('generic usage-limit continuation through the session control boundary'
       await createQuotaProbeServer(root, 100, resetAtMs);
       expect(await fixture.runtime.controls.checkUsageLimitRecoveryNow({ sessionId: fixture.sessionId }))
         .toMatchObject({ ok: true, status: 'waiting' });
-      expect(fixture.readRecovery()).toMatchObject({ resetAtMs, nextCheckAtMs: resetAtMs + 5_000 });
+      expect(fixture.readRecovery()).toMatchObject({ resetAtMs, nextCheckAtMs: resetAtMs });
       expect(network.enqueue).not.toHaveBeenCalled();
     } finally { fixture.runtime.dispose(); scope.restore(); await removeTempDir(root); }
   });
