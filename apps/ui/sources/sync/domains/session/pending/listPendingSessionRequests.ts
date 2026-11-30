@@ -2,6 +2,11 @@ import { readStoredSessionMessagesFromStateLike } from '@/sync/domains/messages/
 import type { TranscriptRenderableAggregate } from '@/sync/domains/messages/transcriptRenderableAggregate';
 import { canReuseTranscriptRenderableAggregateRequestStates } from '@/sync/domains/messages/transcriptRenderableAggregateReuse';
 import type { Message } from '@/sync/domains/messages/messageTypes';
+import {
+    deriveMarkdownUserInputPromptTranscriptState,
+    scanMarkdownUserInputPromptTranscriptState,
+    type MarkdownUserInputPromptTranscriptState,
+} from '@/sync/domains/session/input/markdownUserInputPrompt';
 import { readRegisteredStorageState } from '@/sync/domains/state/storageStateReaderBridge';
 import type { AgentState, Session } from '@/sync/domains/state/storageTypes';
 import { buildStableJsonSignature } from '@/sync/domains/session/metadata/sessionMetadataStability';
@@ -65,6 +70,7 @@ export type TranscriptRequestState =
  */
 export type TranscriptRequestStatesCache = {
     states?: Map<string, TranscriptRequestState>;
+    userInputPrompt?: MarkdownUserInputPromptTranscriptState;
 };
 
 const EMPTY_PENDING_REQUEST_FLAGS: PendingRequestFlags = {
@@ -237,7 +243,10 @@ export function collectTranscriptRequestStates(
 }
 
 type StoredSessionMessagesForRequestStates = Parameters<typeof readStoredSessionMessagesFromStateLike>[0] & Readonly<{
-    renderableAggregate?: Pick<TranscriptRenderableAggregate, 'requestStates' | 'completedRequestsRef'>;
+    renderableAggregate?: Pick<
+        TranscriptRenderableAggregate,
+        'requestStates' | 'completedRequestsRef' | 'latestUserInputPrompt' | 'latestUserInputResponse'
+    >;
 }>;
 
 /**
@@ -253,12 +262,22 @@ export function readStoredTranscriptRequestStatesCache(
 ): TranscriptRequestStatesCache {
     const completedRequests = (session.agentState?.completedRequests as Record<string, unknown> | null | undefined) ?? null;
     const aggregate = sessionMessages?.renderableAggregate;
+    const aggregateUserInputPrompt = aggregate
+        ? deriveMarkdownUserInputPromptTranscriptState(
+            aggregate.latestUserInputPrompt ?? null,
+            aggregate.latestUserInputResponse ?? null,
+        )
+        : undefined;
     if (aggregate?.requestStates && canReuseTranscriptRenderableAggregateRequestStates(aggregate, completedRequests)) {
-        return { states: aggregate.requestStates };
+        return { states: aggregate.requestStates, userInputPrompt: aggregateUserInputPrompt };
     }
+    const messages = readStoredSessionMessagesFromStateLike(sessionMessages);
     const states = new Map<string, TranscriptRequestState>();
-    collectTranscriptRequestStates(readStoredSessionMessagesFromStateLike(sessionMessages), completedRequests, states);
-    return { states };
+    collectTranscriptRequestStates(messages, completedRequests, states);
+    return {
+        states,
+        userInputPrompt: aggregateUserInputPrompt ?? scanMarkdownUserInputPromptTranscriptState(messages),
+    };
 }
 
 function getTranscriptRequestStates(
@@ -288,6 +307,28 @@ function getTranscriptRequestStates(
         statesCache.states = states;
     }
     return states;
+}
+
+function getTranscriptUserInputPromptState(
+    session: Session,
+    messages?: ReadonlyArray<Message>,
+    statesCache?: TranscriptRequestStatesCache,
+): MarkdownUserInputPromptTranscriptState {
+    if (statesCache?.userInputPrompt) {
+        return statesCache.userInputPrompt;
+    }
+    const state = (() => {
+        if (messages) {
+            return scanMarkdownUserInputPromptTranscriptState(messages);
+        }
+        const storageState = readRegisteredStorageState();
+        return readStoredTranscriptRequestStatesCache(storageState?.sessionMessages?.[session.id], session).userInputPrompt
+            ?? scanMarkdownUserInputPromptTranscriptState(null);
+    })();
+    if (statesCache) {
+        statesCache.userInputPrompt = state;
+    }
+    return state;
 }
 
 export function listPendingTranscriptRequests(
@@ -528,17 +569,28 @@ export function deriveLatestPendingRequestObservedAtFromSession(
         );
     }
 
+    const userInputPromptCreatedAt = getTranscriptUserInputPromptState(session, messages, statesCache).promptCreatedAt;
+    const withUserInputPromptObservedAt = (observedAt: number | null): number | null => (
+        userInputPromptCreatedAt === null
+            ? observedAt
+            : observedAt === null
+                ? userInputPromptCreatedAt
+                : Math.max(observedAt, userInputPromptCreatedAt)
+    );
+
     if (hasProjectedPendingRequestCounts(session)) {
         const pendingFlags = derivePendingRequestFlagsFromSession(session, messages, statesCache);
         if (!pendingFlags.hasPendingPermissionRequests && !pendingFlags.hasPendingUserActionRequests) {
             return null;
         }
         if (hasProjectedPendingRequests(session)) {
-            return readProjectedPendingRequestObservedAt(session);
+            return withUserInputPromptObservedAt(readProjectedPendingRequestObservedAt(session));
         }
     }
 
-    return latestPendingRequestCreatedAt(listPendingSessionRequests(session, messages, statesCache));
+    return withUserInputPromptObservedAt(
+        latestPendingRequestCreatedAt(listPendingSessionRequests(session, messages, statesCache)),
+    );
 }
 
 export function listPendingRequestListsFromSession(
@@ -574,6 +626,8 @@ export function derivePendingRequestFlagsFromSession(
         };
     }
 
+    const hasPendingUserInputPrompt = getTranscriptUserInputPromptState(session, messages, statesCache).pending;
+
     if (hasProjectedPendingRequestCounts(session)) {
         const transcriptStates = getTranscriptRequestStates(session, messages, statesCache);
         if (shouldUseProjectedPendingRequestCounts(session, transcriptStates)) {
@@ -582,17 +636,24 @@ export function derivePendingRequestFlagsFromSession(
             return {
                 hasPendingPermissionRequests: projectedFlags.hasPendingPermissionRequests,
                 hasPendingUserActionRequests:
-                    projectedFlags.hasPendingUserActionRequests || agentStateFlags.hasPendingUserActionRequests,
+                    projectedFlags.hasPendingUserActionRequests
+                    || agentStateFlags.hasPendingUserActionRequests
+                    || hasPendingUserInputPrompt,
             };
         }
         const pendingTranscriptRequests = Array.from(transcriptStates.values())
             .flatMap((state) => (state.status === 'pending' ? [state.request] : []));
         if (pendingTranscriptRequests.length === 0) {
-            return EMPTY_PENDING_REQUEST_FLAGS;
+            return {
+                hasPendingPermissionRequests: false,
+                hasPendingUserActionRequests: hasPendingUserInputPrompt,
+            };
         }
         return {
             hasPendingPermissionRequests: pendingTranscriptRequests.some((request) => request.kind !== 'user_action'),
-            hasPendingUserActionRequests: pendingTranscriptRequests.some((request) => request.kind === 'user_action'),
+            hasPendingUserActionRequests:
+                pendingTranscriptRequests.some((request) => request.kind === 'user_action')
+                || hasPendingUserInputPrompt,
         };
     }
 
@@ -603,11 +664,16 @@ export function derivePendingRequestFlagsFromSession(
 
     const requests = listPendingSessionRequests(session, messages, statesCache);
     if (requests.length === 0) {
-        return EMPTY_PENDING_REQUEST_FLAGS;
+        return {
+            hasPendingPermissionRequests: false,
+            hasPendingUserActionRequests: hasPendingUserInputPrompt,
+        };
     }
 
     return {
         hasPendingPermissionRequests: requests.some((request) => request.kind !== 'user_action'),
-        hasPendingUserActionRequests: requests.some((request) => request.kind === 'user_action'),
+        hasPendingUserActionRequests:
+            requests.some((request) => request.kind === 'user_action')
+            || hasPendingUserInputPrompt,
     };
 }

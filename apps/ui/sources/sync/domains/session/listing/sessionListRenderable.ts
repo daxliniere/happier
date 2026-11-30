@@ -14,6 +14,7 @@ import {
     derivePendingRequestFlagsFromSession,
     type TranscriptRequestStatesCache,
 } from '@/sync/domains/session/pending/listPendingSessionRequests';
+import { deriveMarkdownUserInputPromptTranscriptState } from '@/sync/domains/session/input/markdownUserInputPrompt';
 import type { Message } from '@/sync/domains/messages/messageTypes';
 import {
     buildTranscriptRenderableAggregate,
@@ -312,7 +313,15 @@ export function buildSessionListRenderableFromSession(
         }
         return null;
     })();
-    const statesCache: TranscriptRequestStatesCache = aggregate ? { states: aggregate.requestStates } : {};
+    const statesCache: TranscriptRequestStatesCache = aggregate
+        ? {
+            states: aggregate.requestStates,
+            userInputPrompt: deriveMarkdownUserInputPromptTranscriptState(
+                aggregate.latestUserInputPrompt,
+                aggregate.latestUserInputResponse,
+            ),
+        }
+        : {};
     const pending = derivePendingRequestFlagsFromSession(session, messages, statesCache);
     const latestCommittedMessageCreatedAt = aggregate ? aggregate.latestCommittedMessageCreatedAt : null;
     const latestTurnStatus = readSessionLatestTurnStatus(session);

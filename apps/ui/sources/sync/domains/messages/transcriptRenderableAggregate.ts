@@ -4,6 +4,14 @@ import {
     type TranscriptRequestState,
 } from '@/sync/domains/session/pending/listPendingSessionRequests';
 import { resolveLatestUnreadAffectingCommittedMessageSeq } from '@/sync/domains/session/readCursor/resolveSessionReadableSeq';
+import {
+    isUserInputResponseMessage,
+    messageHasMarkdownUserInputPrompt,
+    newerTranscriptOrderPosition,
+    scanMarkdownUserInputPromptTranscriptState,
+    transcriptOrderPositionFromMessage,
+} from '@/sync/domains/session/input/markdownUserInputPrompt';
+import { compareTranscriptMessagesOldestFirst, type TranscriptOrderFields } from './transcriptOrdering';
 
 import { messageAttentionImpact } from './messageUserAttention';
 import type { Message } from './messageTypes';
@@ -37,6 +45,10 @@ export type TranscriptRenderableAggregate = {
     messageCount: number;
     /** Canonical transcript request states keyed by request id. */
     requestStates: Map<string, TranscriptRequestState>;
+    /** Latest committed markdown options prompt in transcript order. */
+    latestUserInputPrompt: TranscriptOrderFields | null;
+    /** Latest committed user text response in transcript order. */
+    latestUserInputResponse: TranscriptOrderFields | null;
     /**
      * Identity of the `agentState.completedRequests` record the request states
      * were folded with. When it changes, `requestStates` must be rebuilt
@@ -83,12 +95,15 @@ export function buildTranscriptRenderableAggregate(params: Readonly<{
 
     const requestStates = new Map<string, TranscriptRequestState>();
     collectTranscriptRequestStates(params.messages, params.completedRequests, requestStates);
+    const userInputPrompt = scanMarkdownUserInputPromptTranscriptState(params.messages);
 
     return {
         latestCommittedMessageCreatedAt,
         latestUnreadAffectingMessageSeq: resolveLatestUnreadAffectingCommittedMessageSeq(params.messages),
         messageCount: params.messages.length,
         requestStates,
+        latestUserInputPrompt: userInputPrompt.latestPrompt,
+        latestUserInputResponse: userInputPrompt.latestUserResponse,
         completedRequestsRef: params.completedRequests,
     };
 }
@@ -101,6 +116,42 @@ function areTerminalStatesInterchangeable(
         && next.status === 'terminal'
         && previous.createdAt === next.createdAt
         && previous.terminalKind === next.terminalKind;
+}
+
+type TranscriptPositionWatermarkKey = 'latestUserInputPrompt' | 'latestUserInputResponse';
+
+function updateTranscriptPositionWatermark(params: Readonly<{
+    aggregate: TranscriptRenderableAggregate;
+    key: TranscriptPositionWatermarkKey;
+    previous: Message | null;
+    next: Message;
+    contributes: (message: Message | null | undefined) => boolean;
+}>): boolean {
+    const previousPosition = params.previous && params.contributes(params.previous)
+        ? transcriptOrderPositionFromMessage(params.previous)
+        : null;
+    const nextPosition = params.contributes(params.next)
+        ? transcriptOrderPositionFromMessage(params.next)
+        : null;
+    const current = params.aggregate[params.key];
+
+    if (
+        previousPosition
+        && (!nextPosition || compareTranscriptMessagesOldestFirst(previousPosition, nextPosition) !== 0)
+        && current
+        && compareTranscriptMessagesOldestFirst(previousPosition, current) === 0
+    ) {
+        if (nextPosition && compareTranscriptMessagesOldestFirst(nextPosition, previousPosition) > 0) {
+            params.aggregate[params.key] = nextPosition;
+        } else {
+            return false;
+        }
+    }
+
+    if (nextPosition) {
+        params.aggregate[params.key] = newerTranscriptOrderPosition(params.aggregate[params.key], nextPosition);
+    }
+    return true;
 }
 
 /**
@@ -152,6 +203,28 @@ export function applyMessageChangeToTranscriptRenderableAggregate(params: Readon
             : Math.max(aggregate.latestUnreadAffectingMessageSeq, nextSeq);
     }
 
+    // Markdown user-input prompt and response watermarks. These are independent
+    // maxima in canonical transcript order; a weakened current maximum requires
+    // the same full rebuild as the other non-invertible folds.
+    if (!updateTranscriptPositionWatermark({
+        aggregate,
+        key: 'latestUserInputPrompt',
+        previous,
+        next,
+        contributes: messageHasMarkdownUserInputPrompt,
+    })) {
+        return false;
+    }
+    if (!updateTranscriptPositionWatermark({
+        aggregate,
+        key: 'latestUserInputResponse',
+        previous,
+        next,
+        contributes: isUserInputResponseMessage,
+    })) {
+        return false;
+    }
+
     // Transcript request states.
     if (!messageMayContributeRequestStates(previous) && !messageMayContributeRequestStates(next)) {
         return true;
@@ -200,5 +273,7 @@ export function isTranscriptRenderableAggregate(value: unknown): value is Transc
         && Number.isFinite(candidate.messageCount)
         && (candidate.latestCommittedMessageCreatedAt === null || typeof candidate.latestCommittedMessageCreatedAt === 'number')
         && (candidate.latestUnreadAffectingMessageSeq === null || typeof candidate.latestUnreadAffectingMessageSeq === 'number')
+        && 'latestUserInputPrompt' in candidate
+        && 'latestUserInputResponse' in candidate
         && 'completedRequestsRef' in candidate;
 }
