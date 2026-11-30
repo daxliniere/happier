@@ -32,7 +32,8 @@ function defaultsFor(profileId: string) {
 
 const apiWith = (profileIds: readonly string[]) => ({
   listConnectedServiceProfiles: vi.fn(async () => ({
-    profiles: profileIds.map((profileId) => ({ profileId, status: 'connected' })),
+    serviceId: 'claude-subscription' as const,
+    profiles: profileIds.map((profileId) => ({ profileId, status: 'connected' as const })),
   })),
 });
 

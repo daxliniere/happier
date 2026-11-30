@@ -14,11 +14,11 @@ const profileBinding = (profileId: string) => ({
   },
 });
 
-function api(profiles: ReadonlyArray<{ profileId: string; status: string }> | Error) {
+function api(profiles: ReadonlyArray<{ profileId: string; status: 'connected' | 'needs_reauth' }> | Error) {
   return {
     listConnectedServiceProfiles: vi.fn(async () => {
       if (profiles instanceof Error) throw profiles;
-      return { serviceId: 'claude-subscription', profiles };
+      return { serviceId: 'claude-subscription' as const, profiles };
     }),
   };
 }

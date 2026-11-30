@@ -85,14 +85,15 @@ describe('resolveSharedStateRequiredSwitchContinuity', () => {
       cwd: '/tmp/project',
     };
 
-    it('lets the switch proceed, because there is no state to carry', async () => {
+    it('requires evidence of a refused first launch before treating missing hints as a fresh start', async () => {
       await expect(resolveSharedStateRequiredSwitchContinuity({
         ...baseInput,
         accountSettings: sharedCodexSettings(),
         warnings: ['codex_shared_state_required'],
       } as any)).resolves.toEqual({
-        mode: 'restart_rematerialize',
-        warnings: ['codex_shared_state_required'],
+        mode: 'unsupported',
+        errorCode: 'provider_session_state_unavailable_for_resume',
+        warnings: ['codex_shared_state_required', 'provider_session_state_unavailable_for_resume'],
       });
     });
 
@@ -100,7 +101,8 @@ describe('resolveSharedStateRequiredSwitchContinuity', () => {
       await expect(resolveSharedStateRequiredSwitchContinuity({
         agentId: 'codex',
         accountSettings: sharedCodexSettings(),
-      } as any)).resolves.toMatchObject({ mode: 'restart_rematerialize' });
+        failedFirstLaunch: 'retry_original_transition',
+      })).resolves.toMatchObject({ mode: 'restart_rematerialize' });
     });
 
     it('still fails closed when a session file is referenced without a resume id', async () => {
@@ -110,7 +112,8 @@ describe('resolveSharedStateRequiredSwitchContinuity', () => {
         ...baseInput,
         accountSettings: sharedCodexSettings(),
         candidatePersistedSessionFile: '/tmp/project/session.jsonl',
-      } as any)).resolves.toMatchObject({
+        failedFirstLaunch: 'retry_original_transition',
+      })).resolves.toMatchObject({
         mode: 'unsupported',
         errorCode: 'provider_session_state_unavailable_for_resume',
       });

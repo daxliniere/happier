@@ -1,14 +1,11 @@
 import type { BackendTargetRefV1, ConnectedServiceBindingsV1, ConnectedServiceId } from '@happier-dev/protocol';
 
+import { readConnectedServiceProfileHealths } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import type { Credentials } from '@/persistence';
 import { resolveSessionAgentSpawnConnectedServicesDefaults } from '@/session/services/spawn/normalizeSessionAgentSpawnActionRequest';
 import { logger } from '@/ui/logger';
 
-type ProfilesApi = Readonly<{
-  listConnectedServiceProfiles?: (input: Readonly<{ serviceId: ConnectedServiceId }>) => Promise<Readonly<{
-    profiles?: ReadonlyArray<Readonly<{ profileId: string; status?: string }>>;
-  }>>;
-}>;
+type ProfilesApi = Parameters<typeof readConnectedServiceProfileHealths>[0]['api'];
 
 export type ConnectedServicesProfilesApiFactory = (credentials: Credentials) => Promise<ProfilesApi>;
 
@@ -23,7 +20,7 @@ export type TargetConnectedServicesReadiness =
 
 async function createDefaultApi(credentials: Credentials): Promise<ProfilesApi> {
   const { ApiClient } = await import('@/api/api');
-  return await ApiClient.create(credentials) as unknown as ProfilesApi;
+  return await ApiClient.create(credentials);
 }
 
 /**
@@ -68,18 +65,11 @@ export async function checkTargetConnectedServicesReady(params: Readonly<{
   } catch {
     return { ready: true };
   }
-  if (typeof api.listConnectedServiceProfiles !== 'function') return { ready: true };
-
   for (const { serviceId, profileId } of profileBindings) {
-    let profiles: ReadonlyArray<Readonly<{ profileId: string; status?: string }>> | undefined;
-    try {
-      profiles = (await api.listConnectedServiceProfiles({ serviceId }))?.profiles;
-    } catch {
-      continue;
-    }
-    if (!Array.isArray(profiles)) continue;
-    const profile = profiles.find((candidate) => candidate.profileId === profileId);
-    const reason = !profile ? 'profile_missing' : profile.status === 'needs_reauth' ? 'needs_reauth' : null;
+    const health = (await readConnectedServiceProfileHealths({ api, serviceId, profileIds: [profileId] })).get(profileId);
+    const reason = health?.kind === 'confirmed_missing' ? 'profile_missing'
+      : health?.kind === 'present_but_unusable' && health.status === 'needs_reauth' ? 'needs_reauth'
+        : null;
     if (reason) {
       logger.warn('[AGENT TRANSITION] Target account cannot start; refusing before the source is stopped', {
         serviceId,

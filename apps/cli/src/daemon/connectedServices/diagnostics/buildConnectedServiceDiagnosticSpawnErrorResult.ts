@@ -20,12 +20,6 @@ type ConnectedServiceCredentialRefreshSpawnError = Readonly<{
   diagnostic?: unknown;
 }>;
 
-type ConnectedServiceCredentialMissingSpawnError = Readonly<{
-  name?: unknown;
-  kind?: unknown;
-  serviceId?: unknown;
-  profileId?: unknown;
-}>;
 
 function readRecord(value: unknown): Record<string, unknown> | null {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -49,26 +43,6 @@ function readCredentialRefreshSpawnError(error: unknown): ConnectedServiceCreden
   return record;
 }
 
-function readCredentialMissingSpawnError(error: unknown): ConnectedServiceCredentialMissingSpawnError | null {
-  const record = readRecord(error);
-  if (!record) return null;
-  if (readString(record.name) !== 'ConnectedServiceCredentialResolutionError') return null;
-  if (readString(record.kind) !== 'missing_credential') return null;
-  const serviceId = readString(record.serviceId);
-  const profileId = readString(record.profileId);
-  if (!serviceId || !profileId) return null;
-  return record;
-}
-
-function readProfileMissingSpawnError(error: unknown): ConnectedServiceCredentialMissingSpawnError | null {
-  const record = readRecord(error);
-  if (!record) return null;
-  if (readString(record.name) !== 'ConnectedServiceProfileMissingError') return null;
-  if (readString(record.kind) !== 'profile_missing') return null;
-  if (!readString(record.serviceId) || !readString(record.profileId)) return null;
-  return record;
-}
-
 export function buildConnectedServiceDiagnosticSpawnValidationErrorResult(input: Readonly<{
   errorMessage: string;
   uxDiagnostic: ConnectedServiceUxDiagnosticV1;
@@ -88,45 +62,40 @@ export function buildConnectedServiceCredentialSpawnErrorResult(input: Readonly<
   agentId: CatalogAgentId;
   error: unknown;
 }>): Extract<SpawnSessionResult, { type: 'error' }> | null {
-  const missingProfile = readProfileMissingSpawnError(input.error);
-  if (missingProfile) {
-    const code = CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceProfileMissing;
-    return buildConnectedServiceDiagnosticSpawnValidationErrorResult({
-      errorMessage: code,
-      uxDiagnostic: buildConnectedServiceUxDiagnostic({
-        code,
-        failurePhase: 'materialization',
-        source: 'spawn_resume',
-        agentId: input.agentId,
-        serviceId: readString(missingProfile.serviceId),
-        profileId: readString(missingProfile.profileId),
-        retryable: false,
-        diagnostics: { reason: 'profile_missing' },
-      }),
-    });
+  const resolutionError = readRecord(input.error);
+  if (readStringField(resolutionError, 'name') !== 'ConnectedServiceCredentialResolutionError') {
+    return buildConnectedServiceCredentialRefreshSpawnErrorResult(input);
   }
 
-  const missingCredential = readCredentialMissingSpawnError(input.error);
-  if (missingCredential) {
-    const code = CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialReconnectRequired;
-    return buildConnectedServiceDiagnosticSpawnValidationErrorResult({
-      errorMessage: code,
-      uxDiagnostic: buildConnectedServiceUxDiagnostic({
-        code,
-        failurePhase: 'materialization',
-        source: 'spawn_resume',
-        agentId: input.agentId,
-        serviceId: readString(missingCredential.serviceId),
-        profileId: readString(missingCredential.profileId),
-        retryable: false,
-        diagnostics: {
-          reason: 'missing_credential',
-        },
-      }),
-    });
+  const kind = readStringField(resolutionError, 'kind');
+  if (kind === 'unknown') {
+    return {
+      type: 'error',
+      errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED,
+      errorMessage: 'Happier could not verify the selected login. Try again or choose a login in Connected Accounts.',
+    };
   }
 
-  return buildConnectedServiceCredentialRefreshSpawnErrorResult(input);
+  const serviceId = readStringField(resolutionError, 'serviceId');
+  const profileId = readStringField(resolutionError, 'profileId');
+  if (!serviceId || !profileId || (kind !== 'confirmed_missing' && kind !== 'present_but_unusable')) return null;
+  const missing = kind === 'confirmed_missing';
+  const code = missing
+    ? CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceProfileMissing
+    : CONNECTED_SERVICE_UX_DIAGNOSTIC_CODES.connectedServiceCredentialReconnectRequired;
+  return buildConnectedServiceDiagnosticSpawnValidationErrorResult({
+    errorMessage: code,
+    uxDiagnostic: buildConnectedServiceUxDiagnostic({
+      code,
+      failurePhase: 'materialization',
+      source: 'spawn_resume',
+      agentId: input.agentId,
+      serviceId,
+      profileId,
+      retryable: false,
+      diagnostics: { reason: missing ? 'profile_missing' : 'missing_credential' },
+    }),
+  });
 }
 
 export function buildConnectedServiceCredentialRefreshSpawnErrorResult(input: Readonly<{
