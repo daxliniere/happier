@@ -9559,6 +9559,15 @@ settingsSession: {
               useGlobalDefault: "グローバル既定を使用",
               currently: ({ label }: { label: string }) => `現在: ${label}`,
           },
+      idleStop: {
+          title: 'アイドル状態のセッション',
+          footer: 'この時間アイドル状態が続いたセッションを停止し、メモリを解放します。会話は保持され、新しいメッセージを送ると、非アクティブなセッションの再開設定に従って再開します。使用量制限のリセットや他の自動復旧を待っているセッションは実行を続けます。',
+          triggerTitle: 'アイドル状態のセッションを停止するまで',
+          off: 'しない',
+          minutes: ({ count }: { count: number }) => `${count}分`,
+          oneHour: '1時間',
+          hours: ({ count }: { count: number }) => `${count}時間`,
+      },
       replayResume: {
         title: "リプレイ再開",
         footer:

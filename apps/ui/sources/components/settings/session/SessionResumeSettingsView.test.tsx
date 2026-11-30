@@ -175,6 +175,42 @@ describe('SessionResumeSettingsView', () => {
         expect(screen.findByTestId('settings-session-replay-maxSeedChars-range')?.props.children).toBe(expectedRange);
     });
 
+    it('offers idle-session stop presets from Never up to one day and saves the chosen minutes', async () => {
+        const mod = await import('./SessionResumeSettingsView');
+        const screen = await renderSettingsView(React.createElement(mod.default));
+        const menu = screen.findAll((node) => (
+            node.props?.itemTrigger?.title === 'settingsSession.idleStop.triggerTitle'
+        ))[0]!;
+
+        expect(menu.props.selectedId).toBe('0');
+        expect(menu.props.items.map((item: { id: string; title: string }) => [item.id, item.title])).toEqual([
+            ['0', 'settingsSession.idleStop.off'],
+            ['30', 'settingsSession.idleStop.minutes(count=30)'],
+            ['60', 'settingsSession.idleStop.oneHour'],
+            ['120', 'settingsSession.idleStop.hours(count=2)'],
+            ['240', 'settingsSession.idleStop.hours(count=4)'],
+            ['480', 'settingsSession.idleStop.hours(count=8)'],
+            ['1440', 'settingsSession.idleStop.hours(count=24)'],
+        ]);
+        act(() => {
+            menu.props.onSelect('60');
+        });
+        expect(settingsState.values.sessionIdleStopMinutes).toBe(60);
+    });
+
+    it('shows a synced idle-stop value that is not one of the presets', async () => {
+        settingsState.values.sessionIdleStopMinutes = 90;
+        const mod = await import('./SessionResumeSettingsView');
+        const screen = await renderSettingsView(React.createElement(mod.default));
+        const menu = screen.findAll((node) => (
+            node.props?.itemTrigger?.title === 'settingsSession.idleStop.triggerTitle'
+        ))[0]!;
+
+        expect(menu.props.selectedId).toBe('90');
+        expect(menu.props.items.map((item: { id: string }) => item.id)).toEqual(['0', '30', '60', '90', '120', '240', '480', '1440']);
+        expect(menu.props.items[3].title).toBe('settingsSession.idleStop.minutes(count=90)');
+    });
+
     it('does not render the recent-messages control that cannot affect any outcome', async () => {
         const mod = await import('./SessionResumeSettingsView');
         const screen = await renderSettingsView(React.createElement(mod.default));
