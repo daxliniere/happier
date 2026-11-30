@@ -97,7 +97,8 @@ export function ModelVisibilitySettingsView() {
     const entries = React.useMemo(() => getResolvedBackendCatalogEntries({
         enabledAgentIds: AGENT_IDS,
         acpCatalogSettingsV1: settings.acpCatalogSettingsV1,
-    }).filter((entry) => getAgentCore(entry.providerAgentId).model.supportsSelection === true), [settings.acpCatalogSettingsV1]);
+        backendOrderTargetKeys: settings.backendOrderTargetKeysV1,
+    }).filter((entry) => getAgentCore(entry.providerAgentId).model.supportsSelection === true), [settings.acpCatalogSettingsV1, settings.backendOrderTargetKeysV1]);
     const providerItems = React.useMemo(() => {
         const items = new Map(entries.map((entry) => [entry.targetKey, { id: entry.targetKey, title: entry.title, subtitle: entry.subtitle ?? undefined, testID: `model-visibility-provider:${entry.targetKey}` }]));
         for (const hidden of hiddenModels) {
