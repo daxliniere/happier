@@ -64,12 +64,7 @@ describe('startDaemon provider-account usage startup composition', () => {
 
     const activation = activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydration({
       ...activationServerWork(),
-      enabled: true,
-      quotaFetchers: [
-        { serviceId: 'openai-codex' },
-        { serviceId: 'openai-codex' },
-        { serviceId: 'claude-subscription' },
-      ],
+      resolvePolicy: async () => ({ serviceIds: ['openai-codex', 'openai-codex', 'claude-subscription'] as const }),
       awaitReadiness: async () => {
         order.push('readiness');
       },
@@ -82,7 +77,7 @@ describe('startDaemon provider-account usage startup composition', () => {
       onActivationError: vi.fn(),
     });
 
-    await Promise.resolve();
+    await vi.waitFor(() => expect(order).toContain('hydrate:openai-codex,claude-subscription'));
     expect(order).toEqual([
       'readiness',
       'hydrate:openai-codex,claude-subscription',
@@ -113,8 +108,7 @@ describe('startDaemon provider-account usage startup composition', () => {
 
     await expect(activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydration({
       ...activationServerWork(),
-      enabled: true,
-      quotaFetchers: [{ serviceId: 'openai-codex' }],
+      resolvePolicy: async () => ({ serviceIds: ['openai-codex'] as const }),
       awaitReadiness: async () => {},
       hydrate: async () => {
         throw hydrationError;
@@ -140,8 +134,7 @@ describe('startDaemon provider-account usage startup composition', () => {
 
     await expect(activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydration({
       ...activationServerWork(),
-      enabled: false,
-      quotaFetchers: [{ serviceId: 'openai-codex' }],
+      resolvePolicy: async () => null,
       awaitReadiness,
       hydrate,
       createCoordinator,
