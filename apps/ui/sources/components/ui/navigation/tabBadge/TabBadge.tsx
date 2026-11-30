@@ -36,13 +36,13 @@ const styles = StyleSheet.create((theme) => ({
         gap: 1,
     },
     countBadgeNeutral: {
-        backgroundColor: theme.colors.state.info.background,
+        backgroundColor: theme.colors.accent.blue,
     },
     countBadgeNeutralCompact: {
         backgroundColor: theme.colors.surface.elevated,
     },
     countTextNeutral: {
-        color: theme.colors.state.info.onTint,
+        color: theme.colors.button.primary.background,
     },
     countTextNeutralCompact: {
         color: theme.colors.text.secondary,
