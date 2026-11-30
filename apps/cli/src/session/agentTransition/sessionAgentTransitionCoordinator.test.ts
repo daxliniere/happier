@@ -983,9 +983,9 @@ describe('runSessionAgentTransition', () => {
             },
           },
         };
-        const profilesApi = (status: string) => ({
+        const profilesApi = (status: 'connected' | 'needs_reauth') => ({
           listConnectedServiceProfiles: async () => ({
-            serviceId: 'openai-codex',
+            serviceId: 'openai-codex' as const,
             profiles: [{ profileId: 'codex-main', status }],
           }),
         });
@@ -1906,7 +1906,7 @@ describe('runSessionAgentTransition', () => {
       expect(mocks.readAgentNativeResumeRecord).toHaveBeenCalledWith({
         happierSessionId: SESSION_ID,
         agentId: 'codex',
-      });
+      }, { requireConclusiveAbsence: true });
       expect(readSeedSource()).not.toHaveProperty('returningAgentLastSeenSeq');
       // And the boundary records no bound either: this one genuinely had none,
       // so a later rebuild of it IS the full replay.

@@ -1,3 +1,4 @@
+import { observeTransitionTargetSpawn } from '@/session/agentTransition/failedFirstLaunch';
 import { fanoutRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeAuth/fanoutRuntimeAuthUsageLimitRecovery';
 import { createLocalServerStormTracker, createRuntimeAuthRecoveryLocalServerGate, shouldTreatRuntimeAuthRecoveryClassificationAsLocalServerFailure } from './serverWork/localServerStorm';
 export { shouldTreatRuntimeAuthRecoveryClassificationAsLocalServerFailure } from './serverWork/localServerStorm';
@@ -1242,6 +1243,7 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
   targetMaterializedEnv?: Readonly<Record<string, string>> | null;
   cwd?: string | null;
   candidatePersistedSessionFile?: string | null;
+  failedFirstLaunch?: 'retry_original_transition';
 }>) {
   const continuity = await resolveConnectedServiceSwitchContinuity(input.agentId, {
     sessionId: input.sessionId,
@@ -1271,6 +1273,7 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
   }
   if (continuity.mode === 'restart_shared_state_required') {
     return resolveSharedStateRequiredSwitchContinuity({
+      failedFirstLaunch: input.failedFirstLaunch,
       agentId: input.agentId,
       accountSettings: input.accountSettings,
       warnings: continuity.reason ? [continuity.reason] : [],
@@ -2531,6 +2534,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         let connectedServiceAuthGroupGenerationConsumer: ConnectedServiceAuthGroupGenerationConsumer | null = null;
         let connectedServiceGenerationReconciliationTail = Promise.resolve();
         let latestConnectedServiceProjectionSnapshot: ConnectedServiceProjectionSnapshot | null = null;
+        const resolveProjectedCredentialHealth = (serviceId: ConnectedServiceId, profileId: string) =>
+          latestConnectedServiceProjectionSnapshot?.resolveCredentialHealth(serviceId, profileId) ?? { kind: 'unknown' as const };
         let connectedServiceProjectionReconciliationBaseline: ConnectedServiceProjectionSnapshot | null = null;
         let connectedServiceProjectionEpoch = 0;
         const lastReconciledProjectionEpochByRuntimeTarget = new WeakMap<ConnectedServiceRuntimeTarget, number>();
@@ -3137,6 +3142,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             }
           }
           const key = computeDaemonSpawnRequestKey(normalizedOptions);
+          let transitionLaunch: ReturnType<typeof observeTransitionTargetSpawn>;
           return await spawnRequestCoalescer.run(key, async () => {
             if (typeof normalizedOptions.accountSettingsVersionHint === 'number') {
               try {
@@ -3149,6 +3155,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               }
             }
             const normalizedExistingSessionId = typeof normalizedOptions.existingSessionId === 'string' ? normalizedOptions.existingSessionId.trim() : '';
+            if (normalizedExistingSessionId) {
+              const authorization = normalizedOptions.executionAuthorization;
+              transitionLaunch = observeTransitionTargetSpawn(
+                normalizedExistingSessionId,
+                requestedSpawnNonce,
+                authorization?.provenance === 'user_request' ? authorization.requestId : undefined,
+              );
+            }
             if (!normalizedExistingSessionId && !normalizeSpawnNonceForAck(normalizedOptions.spawnNonce)) {
               normalizedOptions = {
                 ...normalizedOptions,
@@ -3706,6 +3720,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     const connectedServiceSpawnQuotaProbeDeadlineAtMs = Date.now()
                       + DEFAULT_CONNECTED_SERVICE_QUOTA_FETCH_TIMEOUT_MS;
                     const preTurnSwitchCoordinator = createDaemonConnectedServiceAuthGroupSwitchCoordinator({
+                      resolveProjectedCredentialHealth,
                       resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
                         ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
                       }),
@@ -3871,6 +3886,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                         // Which account refused the spawn: the code alone cannot say.
                         ...readConnectedServiceSpawnFailureLogFields(credentialRefreshErrorResult),
                       });
+                      if (!effectiveResume) transitionLaunch?.credentialRefused();
                       return credentialRefreshErrorResult;
                     }
                     logger.debug('[DAEMON RUN] Connected services resolution failed', error);
@@ -4878,7 +4894,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                     };
                   }
               });
-          });
+          }).finally(() => transitionLaunch?.finish());
                 };
 
         const temporaryThrottleResumeSnapshotsBySessionId = new Map<string, TrackedSession>();
@@ -5388,6 +5404,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           ok: boolean;
           action?: string;
           errorCode?: string;
+          runtimePid?: number;
           // Failure diagnostics OR the INC-6 success continuity proof for switch telemetry.
           diagnostics?: SessionConnectedServiceAuthSwitchDiagnostics | Readonly<{ continuity: ConnectedServiceResumeContinuityProofDiagnostics }>;
         }>> => {
@@ -5411,6 +5428,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             : () => [...getCurrentChildren(), tracked];
           const agentId = resolveTrackedSessionCatalogAgentId(tracked);
           const serviceId = ConnectedServiceIdSchema.parse(generationInput.serviceId);
+          const hotApply = createSessionConnectedServiceAuthHotApply({
+            validateGroupMutationCurrentness: validateConnectedServiceGroupMutationCurrentness,
+          });
+          let hotApplyRuntimePid: number | undefined;
           // K5:fsm_switch reactive + proactive-quota auth-generation apply routes through the FSM
           // (hot-apply-in-place when eligible, else gated restart-resume with reachability + deferral).
 		          const result = await switchSessionConnectedServiceAuth({
@@ -5553,9 +5574,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 onSignalFailureLogMessage: '[DAEMON RUN] Failed to restart connected-service auth group session through shared switch primitive',
               });
             },
-            hotApply: createSessionConnectedServiceAuthHotApply({
-              validateGroupMutationCurrentness: validateConnectedServiceGroupMutationCurrentness,
-            }),
+            hotApply: (input) => {
+              hotApplyRuntimePid = input.tracked.pid;
+              return hotApply(input);
+            },
             recoverAfterRuntimeAuthSwitch: recoverTrackedSessionConnectedServiceRuntimeAuthSwitch,
             verifyProviderAccountAdoption: verifyConnectedServiceAccountAdoption,
             persistSessionBindings: async ({
@@ -5654,6 +5676,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             ? {
                 ok: true,
                 action: result.action,
+                runtimePid: hotApplyRuntimePid,
                 ...(result.verificationByServiceId
                   ? { verificationByServiceId: result.verificationByServiceId }
                   : {}),
@@ -5663,6 +5686,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             : {
                 ok: false,
                 errorCode: result.errorCode,
+                runtimePid: hotApplyRuntimePid,
                 ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
               };
         };
@@ -6210,6 +6234,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               }),
           });
           const switchCoordinator = createDaemonConnectedServiceAuthGroupSwitchCoordinator({
+            resolveProjectedCredentialHealth,
             resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
               ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
             }),
@@ -6841,6 +6866,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       resolveResumePromptMode: resolveRuntimeAuthReportResumePromptMode,
       isShuttingDown: () => shutdownInitiated || connectedServiceQuotaProducersQuiesced,
       switchCoordinator: createDaemonConnectedServiceAuthGroupSwitchCoordinator({
+        resolveProjectedCredentialHealth,
         resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
           ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
         }),
@@ -7042,6 +7068,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             cwd: inactiveCwd,
             candidatePersistedSessionFile: inactiveCandidatePersistedSessionFile,
             persistedSessionMetadata: inactivePersistedSessionMetadata,
+            failedFirstLaunch,
           }) => {
             const persistedSessionMetadata = tracked
               ? await resolvePersistedConnectedServiceSwitchSessionMetadata({
@@ -7065,6 +7092,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               runtimeAuthSelection,
             });
             return await resolveSessionConnectedServiceSwitchContinuity({
+              failedFirstLaunch,
               sessionId,
               agentId,
               serviceId,
@@ -7688,15 +7716,22 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           return { appliedRuntimeIdentityKeys: new Set<string>() };
         }
 
-        const { appliedRuntimeIdentityKeys } = await applyRefreshedConnectedServiceAuthToTargets({
+        const { appliedRuntimeIdentityKeys, restartTargets } = await applyRefreshedConnectedServiceAuthToTargets({
           event,
           applyAuth: applyRefreshedConnectedServiceAuth,
         });
 
-        await restartAfterAuthUpdated(event);
+        await restartAfterAuthUpdated({
+          ...event,
+          affectedTargets: restartTargets.map(({ target }) => target),
+          adapterRestartRequiredPids: new Set(restartTargets
+            .filter(({ reason }) => reason === 'adapter_restart_required')
+            .map(({ target }) => target.pid)),
+        });
         return { appliedRuntimeIdentityKeys };
       };
       const refreshStartup = startConnectedServiceRefreshStartup({
+        resolveProjectedCredentialHealth,
         env: process.env,
         api,
         credentials,
@@ -7772,6 +7807,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         switchReason: ConnectedServiceSessionAuthSwitchReason;
         executionAuthority: ConnectedServiceExecutionAuthorityV1;
       }>) => createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator({
+        resolveProjectedCredentialHealth,
         resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
           ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
         }),

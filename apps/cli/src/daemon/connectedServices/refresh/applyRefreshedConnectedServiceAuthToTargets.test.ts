@@ -25,7 +25,7 @@ function event(targets: Target[]) {
 
 describe('applyRefreshedConnectedServiceAuthToTargets', () => {
   it('reports the runtimes whose credential was hot applied', async () => {
-    const applyAuth = vi.fn().mockResolvedValue({ ok: true, action: 'hot_applied' });
+    const applyAuth = vi.fn().mockResolvedValue({ ok: true, action: 'hot_applied', runtimePid: 1 });
 
     const result = await applyRefreshedConnectedServiceAuthToTargets({ event: event([target('s1', 1)]), applyAuth });
 
@@ -38,7 +38,7 @@ describe('applyRefreshedConnectedServiceAuthToTargets', () => {
     // seconds for as long as the session stays live (observed: ~16,000 retries in one day).
     const applyAuth = vi.fn()
       .mockResolvedValueOnce({ ok: false, errorCode: 'hot_apply_restart_required' })
-      .mockResolvedValueOnce({ ok: true, action: 'hot_applied' });
+      .mockResolvedValueOnce({ ok: true, action: 'hot_applied', runtimePid: 2 });
 
     const result = await applyRefreshedConnectedServiceAuthToTargets({
       event: event([target('needs-restart', 1), target('hot-applies', 2)]),
@@ -49,11 +49,79 @@ describe('applyRefreshedConnectedServiceAuthToTargets', () => {
     expect([...result.appliedRuntimeIdentityKeys]).toEqual(['runtime-hot-applies']);
   });
 
+  it('passes the adapter restart instruction for the exact target while settling an adopted sibling', async () => {
+    const restartTarget = target('needs-restart', 1);
+    const applyAuth = vi.fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        errorCode: 'hot_apply_failed',
+        runtimePid: restartTarget.pid,
+        diagnostics: {
+          serviceResultsByServiceId: {
+            'claude-subscription': { status: 'failed', errorCode: 'hot_apply_restart_required' },
+          },
+        },
+      })
+      .mockResolvedValueOnce({ ok: true, action: 'hot_applied', runtimePid: 2 });
+
+    const result = await applyRefreshedConnectedServiceAuthToTargets({
+      event: event([restartTarget, target('hot-applies', 2)]),
+      applyAuth,
+    });
+
+    expect(result.restartTargets).toEqual([{ target: restartTarget, reason: 'adapter_restart_required' }]);
+    expect([...result.appliedRuntimeIdentityKeys]).toEqual(['runtime-hot-applies']);
+  });
+
+  it('hands metadata-only application to the restart policy and skips unchanged targets', async () => {
+    const metadataOnly = target('metadata-only', 1);
+    const applyAuth = vi.fn()
+      .mockResolvedValueOnce({ ok: true, action: 'metadata_updated' })
+      .mockResolvedValueOnce({ ok: true, action: 'unchanged' });
+
+    await expect(applyRefreshedConnectedServiceAuthToTargets({
+      event: event([metadataOnly, target('unchanged', 2)]),
+      applyAuth,
+    })).resolves.toEqual({
+      appliedRuntimeIdentityKeys: new Set(),
+      restartTargets: [{ target: metadataOnly, reason: 'lifecycle_policy' }],
+    });
+  });
+
+  it('runs restart policy for each eligible PID while applying once per session', async () => {
+    const otherRuntime = target('shared-session', 1);
+    const appliedRuntime = target('shared-session', 2);
+    const applyAuth = vi.fn().mockResolvedValue({
+      ok: false,
+      runtimePid: appliedRuntime.pid,
+      errorCode: 'hot_apply_failed',
+      diagnostics: {
+        serviceResultsByServiceId: {
+          'claude-subscription': { status: 'failed', errorCode: 'hot_apply_restart_required' },
+        },
+      },
+    });
+
+    const result = await applyRefreshedConnectedServiceAuthToTargets({
+      event: event([otherRuntime, appliedRuntime, target('shared-session', 3, 'unrelated')]),
+      applyAuth,
+    });
+
+    expect(applyAuth).toHaveBeenCalledTimes(1);
+    expect(result.restartTargets).toEqual([
+      { target: otherRuntime, reason: 'lifecycle_policy' },
+      { target: appliedRuntime, reason: 'adapter_restart_required' },
+    ]);
+  });
+
   it('keeps tolerating a restart that execution policy disallows', async () => {
     const applyAuth = vi.fn().mockResolvedValue({ ok: false, errorCode: 'restart_disallowed_by_execution_policy' });
 
     await expect(applyRefreshedConnectedServiceAuthToTargets({ event: event([target('s1', 1)]), applyAuth }))
-      .resolves.toEqual({ appliedRuntimeIdentityKeys: new Set() });
+      .resolves.toEqual({
+        appliedRuntimeIdentityKeys: new Set(),
+        restartTargets: [{ target: target('s1', 1), reason: 'lifecycle_policy' }],
+      });
   });
 
   it('still fails on a genuine application failure so it is retried', async () => {
