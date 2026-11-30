@@ -23,7 +23,11 @@ export {
   assertConnectedServiceCredentialRecordBinding,
 } from '@happier-dev/protocol';
 
-import { ConnectedServiceCredentialUnsupportedFormatError, type ConnectedServiceCredentialApi } from '@/api/connectedServices/connectedServiceCredentialApi';
+import {
+  ConnectedServiceAuthGroupGenerationConflictError,
+  ConnectedServiceCredentialUnsupportedFormatError,
+  type ConnectedServiceCredentialApi,
+} from '@/api/connectedServices/connectedServiceCredentialApi';
 import { requireEncryptionCredentials, type Credentials } from '@/persistence';
 import { logger } from '@/ui/logger';
 import { serializeAxiosErrorForLog } from '@/api/client/serializeAxiosErrorForLog';
@@ -88,7 +92,10 @@ export class ConnectedServiceCredentialResolutionError extends Error {
 }
 
 function throwCredentialReadError(binding: CredentialBinding, error: unknown): never {
-  if (error instanceof ConnectedServiceCredentialBindingMismatchError) throw error;
+  if (error instanceof ConnectedServiceCredentialBindingMismatchError
+    || error instanceof ConnectedServiceAuthGroupGenerationConflictError) {
+    throw error;
+  }
   throw new ConnectedServiceCredentialResolutionError(
     binding,
     error instanceof ConnectedServiceCredentialUnsupportedFormatError ? 'present_but_unusable' : 'unknown',

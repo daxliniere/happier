@@ -28,6 +28,7 @@ export type ApplyRefreshedConnectedServiceAuth = (input: Readonly<{
   ok: boolean;
   action?: string;
   errorCode?: string;
+  runtimePid?: number;
   diagnostics?: SessionConnectedServiceAuthSwitchDiagnostics | Readonly<{ continuity: unknown }>;
 }>>;
 
@@ -45,12 +46,12 @@ export async function applyRefreshedConnectedServiceAuthToTargets(params: Readon
   restartTargets: readonly DeferredRefreshRestart[];
 }>> {
   const { event } = params;
-  const attemptedSessionIds = new Set<string>();
+  const resultsBySessionId = new Map<string, Awaited<ReturnType<ApplyRefreshedConnectedServiceAuth>>>();
   const restartTargets: DeferredRefreshRestart[] = [];
   const appliedRuntimeIdentityKeys = new Set<string>();
   for (const target of event.affectedTargets) {
     const sessionId = String(target.sessionId ?? '').trim();
-    if (!sessionId || attemptedSessionIds.has(sessionId)) continue;
+    if (!sessionId) continue;
     const selection = target.selectionsByServiceId.get(event.binding.serviceId);
     if (!selection) continue;
     const activeProfileId = selection.kind === 'profile'
@@ -58,18 +59,21 @@ export async function applyRefreshedConnectedServiceAuthToTargets(params: Readon
       : selection.activeProfileId;
     if (activeProfileId !== event.binding.profileId) continue;
 
-    attemptedSessionIds.add(sessionId);
-    const result = await params.applyAuth({
-      sessionId,
-      serviceId: event.binding.serviceId,
-      groupId: selection.kind === 'group' ? selection.groupId : null,
-      activeProfileId,
-      generation: selection.kind === 'group' ? selection.generation : null,
-      credentialRevision: event.credentialRevision,
-      reason: event.trigger,
-      switchReason: 'automatic_runtime_failure',
-      fromProfileId: activeProfileId,
-    });
+    let result = resultsBySessionId.get(sessionId);
+    if (!result) {
+      result = await params.applyAuth({
+        sessionId,
+        serviceId: event.binding.serviceId,
+        groupId: selection.kind === 'group' ? selection.groupId : null,
+        activeProfileId,
+        generation: selection.kind === 'group' ? selection.generation : null,
+        credentialRevision: event.credentialRevision,
+        reason: event.trigger,
+        switchReason: 'automatic_runtime_failure',
+        fromProfileId: activeProfileId,
+      });
+      resultsBySessionId.set(sessionId, result);
+    }
     if (!result.ok) {
       const diagnostics = result.diagnostics;
       const serviceResult = diagnostics && 'serviceResultsByServiceId' in diagnostics
@@ -78,7 +82,10 @@ export async function applyRefreshedConnectedServiceAuthToTargets(params: Readon
       const partialState = diagnostics && 'partialState' in diagnostics ? diagnostics.partialState : undefined;
       if (result.errorCode === 'hot_apply_failed' && !partialState
         && serviceResult?.status === 'failed' && serviceResult.errorCode === 'hot_apply_restart_required') {
-        restartTargets.push({ target, reason: 'adapter_restart_required' });
+        restartTargets.push({
+          target,
+          reason: result.runtimePid === target.pid ? 'adapter_restart_required' : 'lifecycle_policy',
+        });
         continue;
       }
       if (
@@ -90,18 +97,12 @@ export async function applyRefreshedConnectedServiceAuthToTargets(params: Readon
       }
       throw new Error(`connected_service_refreshed_auth_application_failed:${result.errorCode ?? 'unknown'}`);
     }
-    if (result.action === 'metadata_updated') {
+    if (result.action === 'metadata_updated' || (result.action === 'hot_applied' && result.runtimePid !== target.pid)) {
       restartTargets.push({ target, reason: 'lifecycle_policy' });
       continue;
     }
-    if (result.action !== 'hot_applied') continue;
-    for (const affectedTarget of event.affectedTargets) {
-      if (
-        affectedTarget.sessionId === sessionId
-        && affectedTarget.pid === target.pid
-      ) {
-        appliedRuntimeIdentityKeys.add(affectedTarget.runtimeIdentityKey);
-      }
+    if (result.action === 'hot_applied') {
+      appliedRuntimeIdentityKeys.add(target.runtimeIdentityKey);
     }
   }
   return { appliedRuntimeIdentityKeys, restartTargets };

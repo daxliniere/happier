@@ -5371,6 +5371,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           ok: boolean;
           action?: string;
           errorCode?: string;
+          runtimePid?: number;
           // Failure diagnostics OR the INC-6 success continuity proof for switch telemetry.
           diagnostics?: SessionConnectedServiceAuthSwitchDiagnostics | Readonly<{ continuity: ConnectedServiceResumeContinuityProofDiagnostics }>;
         }>> => {
@@ -5394,6 +5395,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             : () => [...getCurrentChildren(), tracked];
           const agentId = resolveTrackedSessionCatalogAgentId(tracked);
           const serviceId = ConnectedServiceIdSchema.parse(generationInput.serviceId);
+          const hotApply = createSessionConnectedServiceAuthHotApply({
+            validateGroupMutationCurrentness: validateConnectedServiceGroupMutationCurrentness,
+          });
+          let hotApplyRuntimePid: number | undefined;
           // K5:fsm_switch reactive + proactive-quota auth-generation apply routes through the FSM
           // (hot-apply-in-place when eligible, else gated restart-resume with reachability + deferral).
 		          const result = await switchSessionConnectedServiceAuth({
@@ -5536,9 +5541,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 onSignalFailureLogMessage: '[DAEMON RUN] Failed to restart connected-service auth group session through shared switch primitive',
               });
             },
-            hotApply: createSessionConnectedServiceAuthHotApply({
-              validateGroupMutationCurrentness: validateConnectedServiceGroupMutationCurrentness,
-            }),
+            hotApply: (input) => {
+              hotApplyRuntimePid = input.tracked.pid;
+              return hotApply(input);
+            },
             recoverAfterRuntimeAuthSwitch: recoverTrackedSessionConnectedServiceRuntimeAuthSwitch,
             verifyProviderAccountAdoption: verifyConnectedServiceAccountAdoption,
             persistSessionBindings: async ({
@@ -5637,6 +5643,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             ? {
                 ok: true,
                 action: result.action,
+                runtimePid: hotApplyRuntimePid,
                 ...(result.verificationByServiceId
                   ? { verificationByServiceId: result.verificationByServiceId }
                   : {}),
@@ -5646,6 +5653,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             : {
                 ok: false,
                 errorCode: result.errorCode,
+                runtimePid: hotApplyRuntimePid,
                 ...(result.diagnostics ? { diagnostics: result.diagnostics } : {}),
               };
         };

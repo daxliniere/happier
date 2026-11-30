@@ -9,7 +9,10 @@ import {
   resolveConnectedServiceCredentials,
   resolveConnectedServiceCredentialsWithRevisions,
 } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
-import type { ConnectedServiceCredentialApi } from '@/api/connectedServices/connectedServiceCredentialApi';
+import {
+  ConnectedServiceAuthGroupGenerationConflictError,
+  type ConnectedServiceCredentialApi,
+} from '@/api/connectedServices/connectedServiceCredentialApi';
 import type { Credentials } from '@/persistence';
 
 describe('resolveConnectedServiceCredentials', () => {
@@ -271,6 +274,20 @@ describe('resolveConnectedServiceCredentials', () => {
       profileId: 'work',
     });
     expect(listConnectedServiceProfiles).not.toHaveBeenCalled();
+  });
+
+  it('lets the recovery scheduler retry an exact credential read that raced a group generation change', async () => {
+    const conflict = new ConnectedServiceAuthGroupGenerationConflictError(2);
+    const api = {
+      getAccountEncryptionMode: async () => 'e2ee' as const,
+      getConnectedServiceCredentialSealed: async () => { throw conflict; },
+    };
+
+    await expect(resolveConnectedServiceCredentialsWithRevisions({
+      credentials: { token: 't', encryption: { type: 'legacy', secret: new Uint8Array(32) } },
+      api,
+      bindings: [{ serviceId: 'openai-codex', profileId: 'work' }],
+    })).rejects.toBe(conflict);
   });
 
   it('falls back to plaintext credentials when the account-mode probe errors', async () => {

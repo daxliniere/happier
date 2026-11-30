@@ -25,7 +25,7 @@ function event(targets: Target[]) {
 
 describe('applyRefreshedConnectedServiceAuthToTargets', () => {
   it('reports the runtimes whose credential was hot applied', async () => {
-    const applyAuth = vi.fn().mockResolvedValue({ ok: true, action: 'hot_applied' });
+    const applyAuth = vi.fn().mockResolvedValue({ ok: true, action: 'hot_applied', runtimePid: 1 });
 
     const result = await applyRefreshedConnectedServiceAuthToTargets({ event: event([target('s1', 1)]), applyAuth });
 
@@ -38,7 +38,7 @@ describe('applyRefreshedConnectedServiceAuthToTargets', () => {
     // seconds for as long as the session stays live (observed: ~16,000 retries in one day).
     const applyAuth = vi.fn()
       .mockResolvedValueOnce({ ok: false, errorCode: 'hot_apply_restart_required' })
-      .mockResolvedValueOnce({ ok: true, action: 'hot_applied' });
+      .mockResolvedValueOnce({ ok: true, action: 'hot_applied', runtimePid: 2 });
 
     const result = await applyRefreshedConnectedServiceAuthToTargets({
       event: event([target('needs-restart', 1), target('hot-applies', 2)]),
@@ -55,13 +55,14 @@ describe('applyRefreshedConnectedServiceAuthToTargets', () => {
       .mockResolvedValueOnce({
         ok: false,
         errorCode: 'hot_apply_failed',
+        runtimePid: restartTarget.pid,
         diagnostics: {
           serviceResultsByServiceId: {
             'claude-subscription': { status: 'failed', errorCode: 'hot_apply_restart_required' },
           },
         },
       })
-      .mockResolvedValueOnce({ ok: true, action: 'hot_applied' });
+      .mockResolvedValueOnce({ ok: true, action: 'hot_applied', runtimePid: 2 });
 
     const result = await applyRefreshedConnectedServiceAuthToTargets({
       event: event([restartTarget, target('hot-applies', 2)]),
@@ -85,6 +86,32 @@ describe('applyRefreshedConnectedServiceAuthToTargets', () => {
       appliedRuntimeIdentityKeys: new Set(),
       restartTargets: [{ target: metadataOnly, reason: 'lifecycle_policy' }],
     });
+  });
+
+  it('runs restart policy for each eligible PID while applying once per session', async () => {
+    const otherRuntime = target('shared-session', 1);
+    const appliedRuntime = target('shared-session', 2);
+    const applyAuth = vi.fn().mockResolvedValue({
+      ok: false,
+      runtimePid: appliedRuntime.pid,
+      errorCode: 'hot_apply_failed',
+      diagnostics: {
+        serviceResultsByServiceId: {
+          'claude-subscription': { status: 'failed', errorCode: 'hot_apply_restart_required' },
+        },
+      },
+    });
+
+    const result = await applyRefreshedConnectedServiceAuthToTargets({
+      event: event([otherRuntime, appliedRuntime, target('shared-session', 3, 'unrelated')]),
+      applyAuth,
+    });
+
+    expect(applyAuth).toHaveBeenCalledTimes(1);
+    expect(result.restartTargets).toEqual([
+      { target: otherRuntime, reason: 'lifecycle_policy' },
+      { target: appliedRuntime, reason: 'adapter_restart_required' },
+    ]);
   });
 
   it('keeps tolerating a restart that execution policy disallows', async () => {
