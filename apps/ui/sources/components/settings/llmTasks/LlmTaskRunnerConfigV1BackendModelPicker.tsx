@@ -43,6 +43,7 @@ export function LlmTaskRunnerConfigV1BackendModelPicker(props: Readonly<{
   const enabledAgentIds = useEnabledAgentIds();
   const acpCatalogSettings = useSetting('acpCatalogSettingsV1') as AcpCatalogSettingsV1 | undefined;
   const backendEnabledByTargetKey = useSetting('backendEnabledByTargetKey') as Record<string, boolean> | undefined;
+  const backendOrderTargetKeys = useSetting('backendOrderTargetKeysV1');
   const machines = useAllMachines();
   const recentMachinePaths = useSetting('recentMachinePaths') as any[] | undefined;
   const [openMenu, setOpenMenu] = React.useState<null | 'backend' | 'model'>(null);
@@ -50,11 +51,12 @@ export function LlmTaskRunnerConfigV1BackendModelPicker(props: Readonly<{
   const modelId = normalizeNonEmptyString(props.value?.modelId) ?? 'default';
   const backendEntries = React.useMemo(() => {
     return getResolvedBackendCatalogEntries({
+      backendOrderTargetKeys,
       enabledAgentIds,
       acpCatalogSettingsV1: acpCatalogSettings ?? { v: 2, backends: [] },
       backendEnabledByTargetKey,
     });
-  }, [acpCatalogSettings, backendEnabledByTargetKey, enabledAgentIds]);
+  }, [acpCatalogSettings, backendEnabledByTargetKey, enabledAgentIds, backendOrderTargetKeys]);
   const selectedBackendEntry = React.useMemo(() => {
     const target = props.value?.backendTarget;
     if (!target) return null;
