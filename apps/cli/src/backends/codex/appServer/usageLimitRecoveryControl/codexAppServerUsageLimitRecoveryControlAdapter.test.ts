@@ -124,8 +124,11 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
     }));
   });
 
-  it('returns the check result while the fresh daemon observation is still in flight', async () => {
-    const rawSnapshot = { primary: { used_percent: 42 } };
+  it.each([
+    { usedPercent: 42, status: 'ready', resetAtMs: null },
+    { usedPercent: 100, status: 'waiting', resetAtMs: 102_000 },
+  ])('returns $status while daemon reporting is in flight and dates the reset from the observation', async ({ usedPercent, status, resetAtMs }) => {
+    const rawSnapshot = { primary: { used_percent: usedPercent, resets_in_seconds: 60 } };
     let nowMs = 42_000;
     const runWithControlClient: RunWithControlClient = async (params) => {
       const value = await params.run(createClient(async () => rawSnapshot));
@@ -160,7 +163,11 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
 
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
     try {
-      await expect(adapter.checkNow?.(createParams(metadata))).resolves.toMatchObject({ ok: true, status: 'ready' });
+      await expect(adapter.checkNow?.(createParams(metadata))).resolves.toMatchObject({
+        ok: true,
+        status,
+        ...(resetAtMs !== null ? { metadata: { sessionUsageLimitRecoveryV1: { resetAtMs } } } : {}),
+      });
     } finally {
       clock.mockRestore();
     }
@@ -344,7 +351,7 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
         sessionUsageLimitRecoveryV1: {
           status: 'waiting',
           attemptCount: 0,
-          nextCheckAtMs: Date.parse('2026-05-18T10:00:00.000Z') + 5_000,
+          nextCheckAtMs: Date.parse('2026-05-18T10:00:00.000Z'),
         },
       },
     });
@@ -402,7 +409,7 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
     expect(controlClientCalls).toEqual([]);
   });
 
-  it('keeps retry-after-derived check timing when Codex remains exhausted without a reset timestamp', async () => {
+  it('clears stale check timing when Codex confirms exhaustion without a reset timestamp', async () => {
     const runWithControlClient: RunWithControlClient = async (params) => ({
       ok: true,
       value: await params.run(createClient(async () => ({
@@ -445,7 +452,7 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
         sessionUsageLimitRecoveryV1: {
           status: 'waiting',
           resetAtMs: null,
-          nextCheckAtMs: 1_700_000_120_000,
+          nextCheckAtMs: null,
         },
       },
     });
