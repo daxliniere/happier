@@ -210,8 +210,23 @@ export function createProviderAccountUsageStore(options: Readonly<{
 
   function resolveBySource(source: ConnectedServiceUsageSourceV1): ProviderAccountUsageSnapshotV1 | null {
     const recordId = sourceRecordIdsByKey.get(sourceKey(source));
-    if (!recordId) return null;
-    return snapshotsByRecordId.get(resolveRedirect(recordId)) ?? null;
+    if (recordId) return snapshotsByRecordId.get(resolveRedirect(recordId)) ?? null;
+    // Recovery callers know the group binding but not its generation. Fall back to
+    // the latest recorded generation for that exact group membership so a waiting
+    // group session still finds its current account record.
+    if (source.bindingKind === 'group_member' && (source.groupGeneration ?? null) === null) {
+      let latest: { generation: number; recordId: string } | null = null;
+      for (const [candidateRecordId, sources] of sourcesByRecordId) {
+        for (const candidate of sources) {
+          if (candidate.bindingKind !== 'group_member' || candidate.serviceId !== source.serviceId
+            || candidate.profileId !== source.profileId || candidate.groupId !== source.groupId) continue;
+          const generation = candidate.groupGeneration ?? 0;
+          if (!latest || generation > latest.generation) latest = { generation, recordId: candidateRecordId };
+        }
+      }
+      if (latest) return snapshotsByRecordId.get(resolveRedirect(latest.recordId)) ?? null;
+    }
+    return null;
   }
 
   function retainSourcesForProfile(input: Parameters<ProviderAccountUsageStore['retainSourcesForProfile']>[0]): void {

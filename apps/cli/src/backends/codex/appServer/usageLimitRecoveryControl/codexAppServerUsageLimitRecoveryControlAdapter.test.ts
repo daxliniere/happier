@@ -124,18 +124,24 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
     }));
   });
 
-  it('reports fresh rate-limit observations to the daemon evidence seam without failing the check', async () => {
-    const rawSnapshot = { primary: { used_percent: 42 } };
-    const runWithControlClient: RunWithControlClient = async (params) => ({
-      ok: true,
-      value: await params.run(createClient(async () => rawSnapshot)),
-    });
+  it.each([
+    { usedPercent: 42, status: 'ready', resetAtMs: null },
+    { usedPercent: 100, status: 'waiting', resetAtMs: 102_000 },
+  ])('returns $status while daemon reporting is in flight and dates the reset from the observation', async ({ usedPercent, status, resetAtMs }) => {
+    const rawSnapshot = { primary: { used_percent: usedPercent, resets_in_seconds: 60 } };
+    let nowMs = 42_000;
+    const runWithControlClient: RunWithControlClient = async (params) => {
+      const value = await params.run(createClient(async () => rawSnapshot));
+      // The temporary client may take time to close after the provider response.
+      nowMs = 43_000;
+      return { ok: true, value };
+    };
     const reportRateLimitSnapshot = vi.fn(async (_input: Readonly<{
       sessionId: string;
       rawSnapshot: unknown;
       env: NodeJS.ProcessEnv;
       session: Readonly<{ getMetadataSnapshot?: () => unknown }>;
-    }>) => {});
+    }>) => new Promise<void>(() => {}));
     const adapter = createCodexAppServerUsageLimitRecoveryControlAdapter({
       runWithControlClient,
       reportRateLimitSnapshot,
@@ -155,10 +161,20 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
       },
     };
 
-    await expect(adapter.checkNow?.(createParams(metadata))).resolves.toMatchObject({ ok: true, status: 'ready' });
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+    try {
+      await expect(adapter.checkNow?.(createParams(metadata))).resolves.toMatchObject({
+        ok: true,
+        status,
+        ...(resetAtMs !== null ? { metadata: { sessionUsageLimitRecoveryV1: { resetAtMs } } } : {}),
+      });
+    } finally {
+      clock.mockRestore();
+    }
     expect(reportRateLimitSnapshot).toHaveBeenCalledWith(expect.objectContaining({
       sessionId: 'sess_1',
       rawSnapshot,
+      nowMs: 42_000,
     }));
     const reportInput = reportRateLimitSnapshot.mock.calls[0]?.[0];
     expect(reportInput?.env.CODEX_HOME).toBe('/native-codex-home');
@@ -335,7 +351,7 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
         sessionUsageLimitRecoveryV1: {
           status: 'waiting',
           attemptCount: 0,
-          nextCheckAtMs: Date.parse('2026-05-18T10:00:00.000Z') + 5_000,
+          nextCheckAtMs: Date.parse('2026-05-18T10:00:00.000Z'),
         },
       },
     });
@@ -393,7 +409,7 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
     expect(controlClientCalls).toEqual([]);
   });
 
-  it('keeps retry-after-derived check timing when Codex remains exhausted without a reset timestamp', async () => {
+  it('clears stale check timing when Codex confirms exhaustion without a reset timestamp', async () => {
     const runWithControlClient: RunWithControlClient = async (params) => ({
       ok: true,
       value: await params.run(createClient(async () => ({
@@ -436,7 +452,7 @@ describe('codexAppServerUsageLimitRecoveryControlAdapter', () => {
         sessionUsageLimitRecoveryV1: {
           status: 'waiting',
           resetAtMs: null,
-          nextCheckAtMs: 1_700_000_120_000,
+          nextCheckAtMs: null,
         },
       },
     });

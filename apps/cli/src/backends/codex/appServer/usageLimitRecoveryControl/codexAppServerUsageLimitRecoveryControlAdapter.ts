@@ -20,7 +20,7 @@ import type {
   SessionUsageLimitRecoveryControlAdapter as GenericSessionUsageLimitRecoveryControlAdapter,
   SessionUsageLimitRecoveryControlAdapterParams,
 } from '@/session/usageLimitRecoveryControls/sessionUsageLimitRecoveryControlTypes';
-import { deriveUsageLimitRecoveryTiming, USAGE_LIMIT_RECOVERY_RESET_MARGIN_MS } from '@/session/usageLimitRecoveryControls/deriveUsageLimitRecoveryTiming';
+import { deriveUsageLimitRecoveryTiming } from '@/session/usageLimitRecoveryControls/deriveUsageLimitRecoveryTiming';
 import { resolveUsageLimitRecoveryMaxAttemptsExhaustion } from '@/session/usageLimitRecoveryControls/resolveUsageLimitRecoveryMaxAttemptsExhaustion';
 import { resolveUsageLimitRecoverySelectedAuthFromIssue } from '@/session/usageLimitRecoveryControls/usageLimitRecoverySelectedAuth';
 import type { CodexAppServerControlClientResult } from '../control/withCodexAppServerControlClient';
@@ -48,14 +48,15 @@ type CodexAppServerUsageLimitRecoveryControlResult =
   | Readonly<{ ok: true; status: 'ready' | 'waiting'; metadata: MetadataRecord }>
   | Readonly<{ ok: false; errorCode: string; error: string }>;
 
+type RateLimitObservation = Readonly<{ rawSnapshot: unknown; observedAtMs: number }>;
 type RunWithControlClient = (params: Readonly<{
   cwd: string;
   metadata?: unknown;
   accountSettings?: Readonly<Record<string, unknown>> | null;
   processEnv?: NodeJS.ProcessEnv;
   timeoutMs?: number | null;
-  run: (client: CodexAppServerClient) => Promise<unknown>;
-}>) => Promise<CodexAppServerControlClientResult<unknown>>;
+  run: (client: CodexAppServerClient) => Promise<RateLimitObservation>;
+}>) => Promise<CodexAppServerControlClientResult<RateLimitObservation>>;
 
 type ResetCreditAuth = Readonly<{
   accessToken: string;
@@ -171,9 +172,8 @@ function buildNextIntent(params: Readonly<{
     ...params.intent,
     status: 'waiting',
     attemptCount,
-    resetAtMs: params.resetAtMs ?? params.intent.resetAtMs,
-    nextCheckAtMs: params.resetAtMs !== null ? params.resetAtMs + USAGE_LIMIT_RECOVERY_RESET_MARGIN_MS
-      : params.intent.nextCheckAtMs ?? params.intent.resetAtMs,
+    resetAtMs: params.resetAtMs,
+    nextCheckAtMs: params.resetAtMs,
     lastProbeError: null,
     ...(params.recoveryCredits ? { recoveryCredits: params.recoveryCredits } : {}),
   };
@@ -209,6 +209,7 @@ async function resolveConnectedServiceResetCreditAuthDefault(
 type ReportRateLimitSnapshot = (input: Readonly<{
   sessionId: string;
   rawSnapshot: unknown;
+  nowMs: number;
   env: NodeJS.ProcessEnv;
   session: Readonly<{ getMetadataSnapshot?: () => unknown }>;
 }>) => Promise<unknown>;
@@ -300,33 +301,38 @@ export function createCodexAppServerUsageLimitRecoveryControlAdapter(deps: Reado
       cwd,
       metadata: params.metadata,
       accountSettings: null,
-      run: async (client) => await readCodexRateLimitsSnapshot({
-        request: async (_method, requestParams) => await client.request('account/rateLimits/read', requestParams),
-      }),
+      run: async (client) => {
+        const rawSnapshot = await readCodexRateLimitsSnapshot({
+          request: async (_method, requestParams) => await client.request('account/rateLimits/read', requestParams),
+        });
+        return { rawSnapshot, observedAtMs: Date.now() };
+      },
     });
     if (!controlResult.ok) return stableError(controlResult.errorCode);
+    const { rawSnapshot, observedAtMs } = controlResult.value;
 
     // Every successful probe is genuine fresh provider evidence. Report it through
     // the canonical daemon quota-observation seam so the account usage store (and
     // early-recovery fan-out for other waiting sessions on this account) sees it.
     // Reporting is best-effort: the probe result must never depend on daemon reachability.
-    if (reportRateLimitSnapshot) try {
-      await reportRateLimitSnapshot({
+    if (reportRateLimitSnapshot) {
+      void Promise.resolve().then(() => reportRateLimitSnapshot({
         sessionId: params.sessionId,
-        rawSnapshot: controlResult.value,
+        rawSnapshot,
+        nowMs: observedAtMs,
         env: resolveProcessEnv(params),
         session: { getMetadataSnapshot: () => params.metadata },
+      })).catch((error: unknown) => {
+        logger.debug('[codex-usage-limit-recovery] Failed to report rate-limit observation (non-fatal)', error);
       });
-    } catch (error) {
-      logger.debug('[codex-usage-limit-recovery] Failed to report rate-limit observation (non-fatal)', error);
     }
 
-    const exhausted = isCodexRateLimitSnapshotExhausted(controlResult.value);
+    const exhausted = isCodexRateLimitSnapshotExhausted(rawSnapshot);
     const recoveryCredits = await readRecoveryCreditsForIntent(params, intent);
     const nextIntent = buildNextIntent({
       intent,
       exhausted,
-      resetAtMs: readCodexRateLimitRecoveryResetAtMs(controlResult.value),
+      resetAtMs: readCodexRateLimitRecoveryResetAtMs(rawSnapshot, observedAtMs),
       recoveryCredits,
     });
     return {
@@ -416,6 +422,7 @@ export const codexAppServerUsageLimitRecoveryControlAdapter =
         session: input.session,
         sessionId: input.sessionId,
         rawSnapshot: input.rawSnapshot,
+        nowMs: input.nowMs,
       });
     },
   });
