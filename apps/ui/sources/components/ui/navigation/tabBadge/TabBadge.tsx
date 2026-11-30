@@ -41,6 +41,9 @@ const styles = StyleSheet.create((theme) => ({
     countBadgeNeutralCompact: {
         backgroundColor: theme.colors.surface.elevated,
     },
+    countTextNeutral: {
+        color: theme.colors.button.primary.background,
+    },
     countTextNeutralCompact: {
         color: theme.colors.text.secondary,
     },
@@ -147,7 +150,12 @@ export function TabBadge(props: TabBadgeProps): React.ReactElement {
                     props.style ?? null,
                 ]}
             >
-                <Text style={[styles.countText, props.size === 'compact' ? styles.compactText : null, props.size === 'compact' && props.tone === 'neutral' ? styles.countTextNeutralCompact : null]}>{formatBadgeCount(props.value, props.max)}</Text>
+                <Text style={[
+                    styles.countText,
+                    props.size === 'compact' ? styles.compactText : null,
+                    props.tone === 'neutral' ? styles.countTextNeutral : null,
+                    props.size === 'compact' && props.tone === 'neutral' ? styles.countTextNeutralCompact : null,
+                ]}>{formatBadgeCount(props.value, props.max)}</Text>
             </View>
         );
     }
