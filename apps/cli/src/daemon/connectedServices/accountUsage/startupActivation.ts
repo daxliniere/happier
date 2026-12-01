@@ -5,6 +5,12 @@ import type {
 
 import type { DaemonServerWorkRequest, DaemonServerWorkScheduler } from '../../serverWork/types';
 
+/**
+ * Starts the daemon's quota worker. Whether quotas are enabled is resolved inside the retried
+ * activation: a relay that is unreachable at daemon startup is retried until it answers, so
+ * on-demand usage refreshes resume once it is back. A relay that explicitly disables quotas
+ * (`resolvePolicy` returns null) leaves the worker off without retrying.
+ */
 export async function activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydration<
   TPolicy extends Readonly<{ serviceIds: readonly ConnectedServiceId[] }>,
   TCoordinator extends Readonly<{

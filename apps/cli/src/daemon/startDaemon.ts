@@ -7938,6 +7938,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               { min: 0, max: 30 * 60_000 },
             );
             void activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydration({
+              // Asked inside the retried activation: an unreachable relay at startup is retried,
+              // while a relay that turns both features off leaves the worker off.
               resolvePolicy: async () => {
                 const probe = { env: process.env, serverUrl: configuration.serverUrl };
                 const [quotasEnabled, subscriptionEnabled] = await Promise.all([
@@ -7950,8 +7952,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 const fetchers = createConnectedServiceAccountFetchers(process.env);
                 const quotaFetchers = quotasEnabled ? fetchers.quotaFetchers : [];
                 const subscriptionFetchers = subscriptionEnabled ? fetchers.subscriptionFetchers : [];
-                return { quotasEnabled, subscriptionEnabled, quotaFetchers, subscriptionFetchers,
-                  serviceIds: [...quotaFetchers, ...subscriptionFetchers].map((fetcher) => fetcher.serviceId) };
+                return {
+                  quotasEnabled,
+                  subscriptionEnabled,
+                  quotaFetchers,
+                  subscriptionFetchers,
+                  serviceIds: [...quotaFetchers, ...subscriptionFetchers].map((fetcher) => fetcher.serviceId),
+                };
               },
               serverWorkScheduler: daemonServerWorkScheduler,
               retry: {

@@ -27,7 +27,7 @@ function createActivation() {
   let started = false;
   const coordinator = { scheduleCurrentSourceRefresh: (sources: unknown) => { refreshSources = sources; order.push('schedule'); } };
   const input = {
-    resolvePolicy: async () => ({ serviceIds: ['openai-codex' as const] }),
+    resolvePolicy: async () => ({ serviceIds: ['openai-codex' as const, 'openai-codex' as const] }),
     serverWorkScheduler: scheduler,
     retry: {
       signal: abort.signal,
@@ -63,6 +63,7 @@ describe('provider-account usage startup activation', () => {
   it('starts the worker once after an unavailable feature endpoint recovers', async () => {
     vi.useFakeTimers();
     const h = createActivation();
+    // The relay is the network boundary: unavailable at daemon startup, then back with quotas on.
     const fetch = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValue(Response.json({ features: { connectedServices: { enabled: true, quotas: { enabled: true } } }, capabilities: {} }));
     vi.stubGlobal('fetch', fetch);
@@ -79,6 +80,15 @@ describe('provider-account usage startup activation', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(h.order).toEqual(['ready', 'hydrate', 'create', 'schedule', 'loop']);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('stays off without retrying when the relay explicitly disables quotas', async () => {
+    const h = createActivation();
+    const resolvePolicy = vi.fn(async () => null);
+    await expect(activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydration({ ...h.input, resolvePolicy }))
+      .resolves.toEqual({ status: 'disabled' });
+    expect(resolvePolicy).toHaveBeenCalledTimes(1);
+    expect(h.order).toEqual([]);
   });
 
   it('constructs and starts quota policy only after real inventory hydration', async () => {

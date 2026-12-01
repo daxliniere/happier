@@ -15,7 +15,8 @@ export async function resolveConnectedServicesQuotasDaemonEnabled(params: {
 
   const snapshot = resolved.serverSnapshot;
   if (resolved.decision.state === 'unknown' && snapshot?.status === 'error') {
-    // Preserve the probe outcome for the daemon scheduler instead of latching an offline startup as disabled.
+    // The relay could not be asked (offline, timed out, 5xx). Throw so the daemon's work scheduler
+    // retries, instead of latching an offline startup as "quotas disabled" for the daemon's life.
     throw Object.assign(new Error(`Quota feature discovery failed: ${snapshot.reason}`), {
       status: snapshot.httpStatus,
       retryable: snapshot.reason === 'network' || snapshot.reason === 'timeout',
