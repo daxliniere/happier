@@ -19,7 +19,9 @@ vi.mock('react-native-unistyles', async () => {
     const { createUnistylesMock } = await import('@/dev/testkit/mocks/unistyles');
     return createUnistylesMock();
 });
-vi.mock('react-native-safe-area-context', () => ({
+// Native boundary: render tests have no SafeAreaProvider. Keep the real context exports.
+vi.mock('react-native-safe-area-context', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-native-safe-area-context')>()),
     useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 vi.mock('expo-secure-store', () => ({ getItemAsync: async () => null }));
