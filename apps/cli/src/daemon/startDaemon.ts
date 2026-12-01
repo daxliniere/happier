@@ -7682,15 +7682,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       connectedServiceRefreshCoordinator = refreshStartup.coordinator;
       connectedServiceRefreshLoopHandle = refreshStartup.loopHandle;
 
-      const connectedServicesQuotasEnabled = await resolveConnectedServicesQuotasDaemonEnabled({
-        env: process.env,
-        serverUrl: configuration.serverUrl,
-      });
-      connectedServicesSubscriptionEnabled = await resolveConnectedServicesQuotasDaemonEnabled({
-        env: process.env,
-        serverUrl: configuration.serverUrl,
-        featureId: 'connectedServices.subscription',
-      });
       const quotaGroupFreshnessMs = resolvePositiveIntEnv(
         process.env.HAPPIER_CONNECTED_SERVICES_AUTH_GROUP_QUOTA_FRESHNESS_MS,
         5 * 60_000,
@@ -7763,7 +7754,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           surfaceConnectedServiceAccountSwitchOutcomeForSession({ sessionId: input.sessionId, event });
         },
       });
-      if (connectedServicesQuotasEnabled || connectedServicesSubscriptionEnabled) {
+      {
             const quotasTickMs = resolvePositiveIntEnv(
               process.env.HAPPIER_CONNECTED_SERVICES_QUOTAS_TICK_MS,
               60_000,
@@ -7799,12 +7790,29 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               quotaGroupFreshnessMs,
               { min: 0, max: 30 * 60_000 },
             );
-            const accountFetchers = createConnectedServiceAccountFetchers(process.env);
-            const quotaFetchers = connectedServicesQuotasEnabled ? accountFetchers.quotaFetchers : [];
-            const subscriptionFetchers = connectedServicesSubscriptionEnabled ? accountFetchers.subscriptionFetchers : [];
-
             void activateConnectedServiceQuotaAutomationAfterProviderAccountUsageHydration({
-              enabled: true,
+              // Asked inside the retried activation: an unreachable relay at startup is retried,
+              // while a relay that turns both features off leaves the worker off.
+              resolvePolicy: async () => {
+                const probe = { env: process.env, serverUrl: configuration.serverUrl };
+                const [quotasEnabled, subscriptionEnabled] = await Promise.all([
+                  resolveConnectedServicesQuotasDaemonEnabled(probe),
+                  resolveConnectedServicesQuotasDaemonEnabled({ ...probe, featureId: 'connectedServices.subscription' }),
+                ]);
+                if (connectedServiceQuotaActivationAbort.signal.aborted) return null;
+                connectedServicesSubscriptionEnabled = subscriptionEnabled;
+                if (!quotasEnabled && !subscriptionEnabled) return null;
+                const fetchers = createConnectedServiceAccountFetchers(process.env);
+                const quotaFetchers = quotasEnabled ? fetchers.quotaFetchers : [];
+                const subscriptionFetchers = subscriptionEnabled ? fetchers.subscriptionFetchers : [];
+                return {
+                  quotasEnabled,
+                  subscriptionEnabled,
+                  quotaFetchers,
+                  subscriptionFetchers,
+                  serviceIds: [...quotaFetchers, ...subscriptionFetchers].map((fetcher) => fetcher.serviceId),
+                };
+              },
               serverWorkScheduler: daemonServerWorkScheduler,
               retry: {
                 signal: connectedServiceQuotaActivationAbort.signal,
@@ -7812,7 +7820,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 maxDelayMs: failureBackoffMaxMs,
                 jitterMs: failureBackoffMinMs * failureBackoffJitterPct,
               },
-              quotaFetchers: [...quotaFetchers, ...subscriptionFetchers],
               awaitReadiness: async () => {
                 await refreshAccountSettingsForMinimumVersion({
                   credentials,
@@ -7838,7 +7845,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   },
                 })
               ).hydration,
-              createCoordinator: () => new ConnectedServiceQuotasCoordinator({
+              createCoordinator: ({ quotasEnabled, subscriptionEnabled, quotaFetchers, subscriptionFetchers }) => new ConnectedServiceQuotasCoordinator({
               resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
                 ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
               }),
@@ -7847,8 +7854,8 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               runtimeRegistry: connectedServiceRuntimeRegistry,
               quotaFetchers,
               subscriptionFetchers,
-              subscriptionEnabled: connectedServicesSubscriptionEnabled,
-              quotasEnabled: connectedServicesQuotasEnabled,
+              subscriptionEnabled,
+              quotasEnabled,
               fetchTimeoutMs,
               discoveryEnabled,
               discoveryIntervalMs,
@@ -8142,7 +8149,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 return loopHandle;
               },
               onActivationError: (error) => {
-                logger.warn('[DAEMON RUN] Connected-service quota policy remains disabled because startup hydration failed', {
+                logger.warn('[DAEMON RUN] Connected-service quota policy remains disabled because startup activation failed', {
                   error: serializeAxiosErrorForLog(error),
                 });
               },
