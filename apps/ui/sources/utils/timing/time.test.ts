@@ -131,4 +131,34 @@ describe('createBackoff', () => {
             vi.useRealTimers();
         }
     });
+
+    it('does not retry a deliberately aborted operation', async () => {
+        vi.useFakeTimers();
+        try {
+            const backoff = createBackoff({
+                minDelay: 0,
+                maxDelay: 0,
+                maxFailureCount: 8,
+            });
+            const abortError = new Error('aborted');
+            abortError.name = 'AbortError';
+            const callback = vi.fn(async () => {
+                throw abortError;
+            });
+
+            const settled = backoff(callback)
+                .then(() => ({ ok: true as const }))
+                .catch((error: unknown) => ({ ok: false as const, error }));
+            await vi.runAllTimersAsync();
+
+            const result = await settled;
+            if (result.ok) {
+                throw new Error('Expected backoff to reject');
+            }
+            expect(result.error).toBe(abortError);
+            expect(callback).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
