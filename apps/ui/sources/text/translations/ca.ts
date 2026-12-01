@@ -4712,6 +4712,8 @@ export const ca: TranslationStructure = {
         showFlavorIconsDescription: "Mostrar icones del proveïdor d'IA als avatars de sessió",
         coloredUsageRings: "Anells d'ús amb color",
         coloredUsageRingsDescription: "Els anells passen de verd (ple) a vermell (buit) a mesura que es consumeix l'ús",
+        headerLogoConnectionStatus: "El logotip mostra l'estat de la connexió",
+        headerLogoConnectionStatusDescription: "El logotip es torna gris, verd, taronja o vermell segons la connexió i obre el menú de connexió. Amaga el títol i el text de connexió del costat. Només en aquest dispositiu.",
         compactSessionView: 'Vista compacta de sessions',
         compactSessionViewDescription: 'Mostra les sessions actives en un disseny més compacte',
         compactSessionViewMinimal: 'Vista compacta mínima',

@@ -4623,6 +4623,8 @@ export const de: TranslationStructure = {
         showFlavorIconsDescription: 'Icons der KI-Provider auf Session-Avataren anzeigen',
         coloredUsageRings: "Farbige Nutzungsringe",
         coloredUsageRingsDescription: "Ringe wechseln von Grün (voll) zu Rot (leer), je weniger übrig ist",
+        headerLogoConnectionStatus: "Logo zeigt Verbindungsstatus",
+        headerLogoConnectionStatusDescription: "Das Logo wird je nach Verbindung grau, grün, orange oder rot und öffnet das Verbindungsmenü. Blendet Titel und Verbindungstext daneben aus. Nur auf diesem Gerät.",
         compactSessionView: 'Kompakte Session-Ansicht',
         compactSessionViewDescription: 'Aktive Sessions kompakter anzeigen',
         compactSessionViewMinimal: 'Minimal kompakte Ansicht',
