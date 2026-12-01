@@ -4741,12 +4741,40 @@ export class ConnectedServiceQuotasCoordinator {
           snapshot: local, now, signal: AbortSignal.timeout(this.fetchTimeoutMs),
         });
         if (!native) continue;
-        const result = await this.fetchQuotaSnapshot({
-          fetcher, serviceId: fetcher.serviceId, profileId: native.record.profileId, record: native.record,
-          // A native credential is read from the provider's own files, so it has no stored revision.
-          credentialRevision: null, force: true,
-        });
-        if (result.type !== 'result' || !result.snapshot || isQuotaUnknownFallbackSnapshot(result.snapshot)) continue;
+        let result: QuotaSnapshotFetchResult;
+        try {
+          result = await this.fetchQuotaSnapshot({
+            fetcher, serviceId: fetcher.serviceId, profileId: native.record.profileId, record: native.record,
+            // A native credential is read from the provider's own files, so it has no stored revision.
+            credentialRevision: null, force: true,
+          });
+          if (result.type !== 'result' || !result.snapshot || isQuotaUnknownFallbackSnapshot(result.snapshot)) {
+            throw new ConnectedServiceQuotaFetchError('Native quota refresh returned no provider observation', {
+              quotaFetchErrorCode: result.type === 'timeout' ? 'network' : 'malformed',
+            });
+          }
+        } catch (error) {
+          // Only the native reader that proved this account may settle its refresh request.
+          // Keep the provider observation and its meters; publish the attempt outcome separately.
+          const failureAt = Math.max(0, Math.trunc(this.now()));
+          const code = error instanceof ConnectedServiceQuotaFetchError ? error.quotaFetchErrorCode : 'network';
+          const status = error instanceof ConnectedServiceQuotaFetchError ? error.status : null;
+          if ((this.failureStateByBindingKey.get(key)?.nextAllowedAt ?? 0) <= failureAt) {
+            this.applyFailureBackoff({ now: failureAt, key, retryAfterMs: readQuotaRetryAfterMs(error),
+              retryAfterBackoffMinMs: fetcher.pollPolicy?.retryAfterBackoffMinMs });
+          }
+          this.accountUsageStore?.recordSnapshot(local);
+          const failure: ProviderAccountUsageSnapshotV1 = {
+            ...local, observedAtMs: failureAt, state: 'error_last_known_good',
+            diagnostics: [{ kind: 'provider_http', code, observedAtMs: failureAt,
+              ...(status !== null ? { status } : {}) }],
+          };
+          this.accountUsageStore?.recordSnapshot(failure);
+          await this.accountUsagePersistence.recordInBandSnapshot(
+            this.accountUsageStore?.resolveRecordId(recordId) ?? failure, { forceFreshness: true },
+          );
+          continue;
+        }
         const identity = readCredentialAccountIdentity(native.record);
         const snapshot = buildProviderAccountUsageSnapshotFromConnectedServiceQuotaObservation({ snapshot: {
           ...result.snapshot, providerId: native.providerId,

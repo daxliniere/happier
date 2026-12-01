@@ -40,4 +40,30 @@ describe('provider account usage plaintext transport', () => {
     const usageRequest = fetchMock.mock.calls.find(([url]) => String(url).includes('/provider-account-usage/'));
     expect(new Headers(usageRequest?.[1]?.headers).get('Accept')).toBe(PROVIDER_ACCOUNT_SUBSCRIPTION_ACCEPT);
   });
+  it('passes refresh cancellation through to the transport', async () => {
+    const recordId = buildProviderAccountUsageRecordId({
+      providerId: 'codex', accountSubjectId: 'account', subjectKind: 'account', quotaScope: 'account',
+    });
+    let requestSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes(`/provider-account-usage/${recordId}/refresh`)) {
+        requestSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) } as Response);
+    }));
+
+    const { requestProviderAccountUsageRefreshPlain } = await import('./apiProviderAccountUsageV3');
+    const controller = new AbortController();
+    void requestProviderAccountUsageRefreshPlain(
+      { token: 'token', secret: 'secret' }, { recordId }, { signal: controller.signal },
+    ).catch(() => undefined);
+    for (let i = 0; i < 10 && !requestSignal; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(requestSignal).toBeDefined();
+    controller.abort();
+    expect(requestSignal?.aborted).toBe(true);
+  });
+
 });

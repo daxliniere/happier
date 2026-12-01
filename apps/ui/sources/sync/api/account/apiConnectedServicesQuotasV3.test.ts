@@ -166,4 +166,28 @@ describe('apiConnectedServicesQuotasV3', () => {
     const ok = await requestConnectedServiceQuotaSnapshotRefreshV3(credentials, { serviceId: 'openai-codex', profileId: 'work' });
     expect(ok).toBe(false);
   });
+  it('passes refresh cancellation through to the transport', async () => {
+    mockServerConfig();
+    let requestSignal: AbortSignal | undefined;
+    vi.stubGlobal('fetch', vi.fn((input: unknown, init?: RequestInit) => {
+      if (matchServerFetchUrl('https://api.example.test/v3/connect/openai-codex/profiles/work/quotas/refresh').asymmetricMatch(String(input))) {
+        requestSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({ ok: true }) } as Response);
+    }));
+
+    const { requestConnectedServiceQuotaSnapshotRefreshV3 } = await import('./apiConnectedServicesQuotasV3');
+    const controller = new AbortController();
+    void requestConnectedServiceQuotaSnapshotRefreshV3(
+      credentials, { serviceId: 'openai-codex', profileId: 'work' }, { signal: controller.signal },
+    ).catch(() => undefined);
+    for (let i = 0; i < 10 && !requestSignal; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    expect(requestSignal).toBeDefined();
+    controller.abort();
+    expect(requestSignal?.aborted).toBe(true);
+  });
+
 });

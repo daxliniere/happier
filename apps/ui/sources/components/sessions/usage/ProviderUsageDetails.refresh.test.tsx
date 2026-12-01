@@ -131,4 +131,49 @@ describe('usage refresh indicator', () => {
         expect(screen.findAllByType(ActivitySpinner)).toHaveLength(0);
         await screen.unmount();
     });
+
+    it('stops showing a native refresh when its request never responds', async () => {
+        let requestSignal: AbortSignal | undefined;
+        api.request.mockImplementation((_credentials: unknown, _params: unknown, opts?: { signal?: AbortSignal }) => {
+            requestSignal = opts?.signal;
+            return new Promise<boolean>(() => {});
+        });
+        const screen = await renderScreen(<ProviderUsageDetails viewModel={gauge(`acct:${recordId}`)} />);
+        let settled!: Promise<string>;
+        await act(async () => {
+            const done = refreshProviderAccountUsage({ credentials: auth.credentials, credentialScope, recordId, mode: 'plain' });
+            settled = done.then(() => 'resolved', () => 'rejected');
+        });
+        expect(screen.findAllByType(ActivitySpinner)).toHaveLength(1);
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+        expect(screen.findAllByType(ActivitySpinner)).toHaveLength(0);
+        await expect(settled).resolves.toBe('rejected');
+        expect(requestSignal?.aborted).toBe(true);
+        await screen.unmount();
+    });
+
+    it('stops showing a connected-account refresh when its request never responds', async () => {
+        let requestSignal: AbortSignal | undefined;
+        api.requestQuota.mockImplementation((_credentials: unknown, _params: unknown, opts?: { signal?: AbortSignal }) => {
+            requestSignal = opts?.signal;
+            return new Promise<boolean>(() => {});
+        });
+        const screen = await renderScreen(<ProviderUsageDetails viewModel={gauge('work')} />);
+        const key = buildQuotaSnapshotScopeKey(credentialScope, 'openai-codex', 'work');
+        let done!: Promise<void>;
+        await act(async () => {
+            done = refreshQuotaSnapshot(key, {
+                credentials: auth.credentials, credentialScope, serviceId: 'openai-codex', profileId: 'work',
+                resolveAccountMode: async () => 'plain',
+            });
+        });
+        expect(screen.findAllByType(ActivitySpinner)).toHaveLength(1);
+
+        await act(async () => { await vi.advanceTimersByTimeAsync(31_000); });
+        expect(screen.findAllByType(ActivitySpinner)).toHaveLength(0);
+        await done;
+        expect(requestSignal?.aborted).toBe(true);
+        await screen.unmount();
+    });
 });

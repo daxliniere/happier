@@ -85,6 +85,9 @@ export function createBackoff(
                 // Duck-typed to avoid coupling this util to higher-level error classes.
                 if (e && typeof e === 'object') {
                     const obj = e as Record<string, unknown>;
+                    if (obj.name === 'AbortError') {
+                        return false;
+                    }
                     if (obj.name === 'HappyError' && obj.code === 'endpoint_offline') {
                         return false;
                     }

@@ -11,6 +11,7 @@ import {
 } from '@/sync/api/account/apiProviderAccountUsageV3';
 import type { ConnectedServiceQuotaReadMetadata } from '@/sync/api/account/connectedServiceQuotaReadMetadata';
 import type { CredentialScopedAccountMode } from '@/sync/domains/connectedServices/connectedServiceQuotaSnapshotStore';
+import { withRefreshRequestDeadline } from '@/sync/domains/connectedServices/withRefreshRequestDeadline';
 
 import { readProviderAccountUsageSnapshotFromCache, writeProviderAccountUsageSnapshotToCache } from './cache';
 import { openProviderAccountUsageSnapshot } from './openProviderAccountUsageSnapshot';
@@ -97,10 +98,15 @@ async function performProviderAccountUsageRefresh(params: RefreshParams): Promis
         credentialScope: params.credentialScope,
         recordId: params.recordId,
     })?.fetchedAtMs ?? 0;
-    let requested = params.mode === 'plain'
-        ? await requestProviderAccountUsageRefreshPlain(params.credentials, { recordId: params.recordId })
-        : false;
-    if (!requested) requested = await requestProviderAccountUsageRefreshSealed(params.credentials, { recordId: params.recordId });
+    const requested = await withRefreshRequestDeadline(async (signal) => {
+        let accepted = params.mode === 'plain'
+            ? await requestProviderAccountUsageRefreshPlain(params.credentials, { recordId: params.recordId }, { signal })
+            : false;
+        if (!accepted && !signal.aborted) {
+            accepted = await requestProviderAccountUsageRefreshSealed(params.credentials, { recordId: params.recordId }, { signal });
+        }
+        return accepted;
+    });
     if (!requested) return false;
 
     const deadlineMs = Date.now() + REFRESH_WAIT_MS;
