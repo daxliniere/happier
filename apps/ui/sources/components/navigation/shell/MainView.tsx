@@ -2,7 +2,7 @@ import { AppLockHeaderButton } from '@/components/appLock/AppLockHeaderButton';
 import * as React from 'react';
 import { View, Pressable } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useSocketStatus } from '@/sync/domains/state/storage';
+import { useLocalSetting, useSocketStatus } from '@/sync/domains/state/storage';
 import { ActivitySpinner, HERO_SPINNER_SIZE } from '@/components/ui/feedback/ActivitySpinner';
 import {
     useVisibleSessionListPaneState,
@@ -393,6 +393,9 @@ const PhoneMainViewContent = React.memo(function PhoneMainViewContent({
     return <PhoneTabbedMainViewContent isTablet={isTablet} pathname={pathname} />;
 });
 
+const renderPlainLogo = () => <HeaderLogo />;
+const renderStatusLogo = () => <ConnectionStatusControl variant="logo" />;
+
 const PhoneTabbedMainViewContent = React.memo(function PhoneTabbedMainViewContent({
     isTablet,
     pathname,
@@ -401,6 +404,8 @@ const PhoneTabbedMainViewContent = React.memo(function PhoneTabbedMainViewConten
     pathname: string;
 }>) {
     const { theme } = useUnistyles();
+    // Per device: the logo shows connection status and opens the connection menu.
+    const logoShowsConnectionStatus = useLocalSetting('headerLogoConnectionStatus');
     const friendsEnabled = useFriendsEnabled();
     const inboxEnabled = useInboxAvailable();
     const voiceEnabled = useFeatureEnabled('voice');
@@ -466,12 +471,13 @@ const PhoneTabbedMainViewContent = React.memo(function PhoneTabbedMainViewConten
                 <Header
                     title={(
                         <>
-                            <HeaderTitle activeTab={headerTab} />
+                            {/* With the status logo, the logo carries the connection status and menu. */}
+                            {logoShowsConnectionStatus ? null : <HeaderTitle activeTab={headerTab} />}
                             {headerTab === 'sessions' ? <ProviderUsageStrip /> : null}
                         </>
                     )}
                     headerRight={() => <HeaderRight activeTab={headerTab} />}
-                    headerLeft={() => <HeaderLogo />}
+                    headerLeft={logoShowsConnectionStatus ? renderStatusLogo : renderPlainLogo}
                     headerContentStyle={styles.phoneHeaderContent}
                     headerShadowVisible={false}
                     headerTransparent={true}

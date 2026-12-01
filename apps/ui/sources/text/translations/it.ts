@@ -5284,6 +5284,8 @@ export const it: TranslationStructure = {
       "Mostra le icone del provider IA sugli avatar di sessione",
     coloredUsageRings: "Anelli di utilizzo colorati",
     coloredUsageRingsDescription: "Gli anelli passano da verde (pieno) a rosso (vuoto) man mano che l'uso cala",
+    headerLogoConnectionStatus: "Il logo mostra lo stato della connessione",
+    headerLogoConnectionStatusDescription: "Il logo diventa grigio, verde, arancione o rosso in base alla connessione e apre il menu di connessione. Nasconde il titolo e il testo di connessione accanto. Solo su questo dispositivo.",
     compactSessionView: "Vista sessioni compatta",
     compactSessionViewDescription:
       "Mostra le sessioni attive in un layout più compatto",

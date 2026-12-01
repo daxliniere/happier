@@ -4623,6 +4623,8 @@ export const fr: TranslationStructure = {
         showFlavorIconsDescription: 'Afficher les icônes de provider IA sur les avatars de session',
         coloredUsageRings: "Anneaux d'utilisation colorés",
         coloredUsageRingsDescription: "Les anneaux passent du vert (plein) au rouge (vide) à mesure que l'usage diminue",
+        headerLogoConnectionStatus: "Le logo indique l'état de la connexion",
+        headerLogoConnectionStatusDescription: "Le logo devient gris, vert, orange ou rouge selon la connexion et ouvre le menu de connexion. Masque le titre et le texte de connexion à côté. Sur cet appareil uniquement.",
         compactSessionView: 'Vue de session compacte',
         compactSessionViewDescription: 'Afficher les sessions actives dans une mise en page plus compacte',
         compactSessionViewMinimal: 'Vue compacte minimale',

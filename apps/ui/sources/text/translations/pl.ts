@@ -4962,6 +4962,8 @@ export const pl: TranslationStructure = {
       "Wyświetlaj ikony dostawcy AI na awatarach sesji",
     coloredUsageRings: "Kolorowe pierścienie użycia",
     coloredUsageRingsDescription: "Pierścienie zmieniają kolor z zielonego (pełny) na czerwony (pusty) w miarę zużycia",
+    headerLogoConnectionStatus: "Logo pokazuje stan połączenia",
+    headerLogoConnectionStatusDescription: "Logo zmienia kolor na szary, zielony, pomarańczowy lub czerwony zależnie od połączenia i otwiera menu połączenia. Ukrywa tytuł i tekst połączenia obok. Tylko na tym urządzeniu.",
     compactSessionView: "Kompaktowy widok sesji",
     compactSessionViewDescription:
       "Pokazuj aktywne sesje w bardziej zwartym układzie",
