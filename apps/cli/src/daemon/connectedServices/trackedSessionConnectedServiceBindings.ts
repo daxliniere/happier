@@ -15,6 +15,15 @@ export function resolveTrackedConnectedServiceBindingsRaw(
   return tracked.spawnOptions?.connectedServices ?? tracked.happySessionMetadataFromLocalWebhook?.connectedServices;
 }
 
+/** Whether the session uses a connected profile or group for this service, rather than its native login. */
+export function hasTrackedConnectedServiceBinding(input: Readonly<{
+  tracked: TrackedConnectedServiceBindingSource;
+  serviceId: ConnectedServiceId;
+}>): boolean {
+  return parseConnectedServiceBindingSelections(resolveTrackedConnectedServiceBindingsRaw(input.tracked))
+    .some((selection) => selection.serviceId === input.serviceId);
+}
+
 export function hasTrackedConnectedServiceGroupBinding(input: Readonly<{
   tracked: TrackedConnectedServiceBindingSource;
   serviceId: ConnectedServiceId;

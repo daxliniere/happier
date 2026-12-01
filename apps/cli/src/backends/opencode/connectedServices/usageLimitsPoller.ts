@@ -6,7 +6,12 @@ import { fetchCurrentOpenCodeUsageSnapshot } from './usageLimits';
 
 const POLL_INTERVAL_MS = 5 * 60_000;
 
-export type OpenCodeUsagePollSession = Readonly<{ sessionId: string; directory: string }>;
+export type OpenCodeUsagePollSession = Readonly<{
+  sessionId: string;
+  directory: string;
+  /** Bound to a connected OpenCode Console profile, so the local Go key is not its account. */
+  usesConnectedConsoleProfile?: boolean;
+}>;
 
 export function createOpenCodeUsageLimitsPoller(params: Readonly<{
   getSessions: () => readonly OpenCodeUsagePollSession[];
@@ -15,7 +20,12 @@ export function createOpenCodeUsageLimitsPoller(params: Readonly<{
   persistence: Pick<ProviderAccountUsagePersistenceScheduler, 'recordInBandSnapshot'> | null;
   publishRecordId: (input: Readonly<{ sessionId: string; recordId: string }>) => Promise<void>;
   now?: () => number;
-  fetchSnapshot?: (input: Readonly<{ directory: string; now: number; signal: AbortSignal }>) => Promise<ProviderAccountUsageSnapshotV1 | null>;
+  fetchSnapshot?: (input: Readonly<{
+    directory: string;
+    now: number;
+    signal: AbortSignal;
+    env?: NodeJS.ProcessEnv | null;
+  }>) => Promise<ProviderAccountUsageSnapshotV1 | null>;
 }>): () => Promise<void> {
   const now = params.now ?? Date.now;
   const fetchSnapshot = params.fetchSnapshot ?? fetchCurrentOpenCodeUsageSnapshot;
@@ -47,6 +57,7 @@ export function createOpenCodeUsageLimitsPoller(params: Readonly<{
           directory,
           now: currentTime,
           signal: AbortSignal.timeout(15_000),
+          ...(session.usesConnectedConsoleProfile ? { env: null } : {}),
         });
         if (!snapshot) return;
         await recordProviderAccountUsageSnapshotForSession({

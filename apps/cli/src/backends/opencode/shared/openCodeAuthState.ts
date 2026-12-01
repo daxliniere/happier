@@ -6,6 +6,7 @@ import {
   resolveOpenAiCodexOauthClientId,
   resolveOpenAiCodexOauthTokenUrl,
 } from '@/daemon/connectedServices/shared/oauthConfig';
+import { buildNativeProviderAccountUsageSourceProfileId } from '@/daemon/connectedServices/accountUsage/nativeSourceIdentity';
 
 type OpenCodeAuthFile = Readonly<{
   openai?: unknown;
@@ -33,6 +34,30 @@ function resolveOpenCodeOauthRefreshTokenProbeTimeoutMs(env: NodeJS.ProcessEnv =
     return parsed;
   }
   return DEFAULT_OPENCODE_OAUTH_REFRESH_TOKEN_PROBE_TIMEOUT_MS;
+}
+
+export type OpenCodePersonalApiCredential = Readonly<{
+  token: string;
+  profileId: string;
+}>;
+
+/** Reads the native personal Go key without importing or exposing it. */
+export function readOpenCodePersonalApiCredential(env: NodeJS.ProcessEnv = process.env): OpenCodePersonalApiCredential | null {
+  const parsed = readJsonFileSafe(resolveOpenCodeAuthJsonPath(env));
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const entry = (parsed as Record<string, unknown>).opencode;
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const credential = entry as Readonly<{ type?: unknown; key?: unknown }>;
+  const token = credential.type === 'api' && typeof credential.key === 'string' ? credential.key.trim() : '';
+  if (!token) return null;
+  return {
+    token,
+    profileId: buildNativeProviderAccountUsageSourceProfileId({
+      kind: 'localCredential',
+      providerId: 'opencode',
+      material: token,
+    }),
+  };
 }
 
 export function readOpenCodeOauthRefreshToken(env: NodeJS.ProcessEnv = process.env): string | null {
