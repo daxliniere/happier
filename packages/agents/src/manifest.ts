@@ -170,6 +170,8 @@ export const AGENTS_CORE = {
         cloudConnect: null,
         connectedServices: {
             supportedServiceIds: ['openai-codex', 'openai', 'claude-subscription', 'anthropic'],
+            // OpenCode's own usage is its Go/Console account; the logins it borrows are other providers' usage.
+            usageServiceIds: ['opencode-console'],
             sessionAuthSwitch: {
                 continuityMode: 'restart_same_home',
                 supportedTransitions: ['native_to_connected', 'connected_to_native', 'connected_to_connected'],
