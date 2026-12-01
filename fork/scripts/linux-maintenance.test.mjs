@@ -83,6 +83,19 @@ test('install reads build-runner version and supplies an exact verified rollback
   assert.equal(readFileSync(f.calls, 'utf8').trim(), `update|${backup}|${output}|0.2.20-beta1.4`);
 });
 
+test('install accepts a point-release beta version such as beta1.8.1', t => {
+  const f = setup(t);
+  const backup = f.complete('full-20261103-120000');
+  const output = join(f.root, 'built release');
+  mkdirSync(output, { recursive: true });
+  mkdirSync(join(output, 'cli'));
+  serverArchive(output, '0.2.21-beta1.8.1');
+  writeFileSync(join(output, 'RESULT.txt'), 'Version: 0.2.21-beta1.8.1\nSUCCESS\n');
+  const result = f.run('install', [output]);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(readFileSync(f.calls, 'utf8').trim(), `update|${backup}|${output}|0.2.21-beta1.8.1`);
+});
+
 test('install refuses a server whose web app carries a stale version label, before touching anything', t => {
   const f = setup(t);
   f.complete('full-20261103-120000');

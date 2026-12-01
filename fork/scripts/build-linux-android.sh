@@ -52,7 +52,7 @@ export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$repo/dist/fork-cache}"
 build_tmp=$(mktemp -d /tmp/fork-build.XXXXXX)
 export TMPDIR="$build_tmp"
 trap 'rm -rf -- "$build_tmp"' EXIT
-[[ "$version" =~ ^0\.2\.[0-9]+-(fork\.[0-9]+|beta[0-9]+\.[0-9]+)$ ]] || die "Invalid fork/VERSION: $version"
+[[ "$version" =~ ^0\.2\.[0-9]+-(fork\.[0-9]+|beta[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]] || die "Invalid fork/VERSION: $version"
 node "$repo/fork/scripts/check-build-version.mjs" "$repo"
 [[ -z "$(git -C "$repo" status --porcelain --untracked-files=normal)" ]] || die "Checkout has uncommitted work. Integrate/commit it before a release build."
 [[ -d "$repo/node_modules" && ! -L "$repo/node_modules" || "$install" == 1 ]] || die "Use --install for a checkout with missing/shared-symlink dependencies"

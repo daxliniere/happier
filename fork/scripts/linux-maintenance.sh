@@ -56,7 +56,7 @@ if [[ "$action" == install ]]; then
     [[ -z "$version" || "$version" == "$recorded" ]] || die 'Version differs from the build result'
     version=$recorded
   fi
-  [[ "$version" =~ ^0\.2\.[0-9]+-(fork\.[0-9]+|beta[0-9]+\.[0-9]+)$ ]] || die 'Supply VERSION for a legacy release-assets folder'
+  [[ "$version" =~ ^0\.2\.[0-9]+-(fork\.[0-9]+|beta[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]] || die 'Supply VERSION for a legacy release-assets folder'
   [[ -d "$release/server" && -d "$release/cli" ]] || die 'Build folder needs server/ and cli/'
   # Never install a web app whose embedded fork label differs from the version being installed
   # (beta1.4 served 0.2.19-fork.39). Checked before anything is stopped or replaced.

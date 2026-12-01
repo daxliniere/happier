@@ -138,6 +138,19 @@ test('beta build labels are accepted by the release prerequisite check', t => {
   assert.ok(!existsSync(f.calls));
 });
 
+test('point-release beta labels such as beta1.8.1 are accepted by the release prerequisite check', t => {
+  const f = fixture(t);
+  f.put(join(f.repo, 'fork/VERSION'), '0.2.21-beta1.8.1\n');
+  f.put(join(f.repo, 'fork/RELEASE'), '0.2.21-beta1.8.1\n');
+  f.put(join(f.repo, 'fork/build-version.json'), '{"version":"0.2.21-beta1.8.1","release":"0.2.21-beta1.8.1"}');
+  f.put(join(f.repo, 'apps/cli/package.json'), '{"happierForkVersion":"0.2.21-beta1.8.1","happierForkRelease":"0.2.21-beta1.8.1"}');
+  spawnSync('git', ['-C', f.repo, 'add', '.']);
+  spawnSync('git', ['-C', f.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'point release']);
+  const result = f.run({}, ['--check']);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.ok(!existsSync(f.calls));
+});
+
 test('detached launch preserves the selected checkout and output as separate arguments', t => {
   const f = fixture(t);
   f.put(join(f.bin, 'systemd-run'), '#!/bin/sh\nprintf "%s\\n" "$@" > "$CALLS"\n', true);
