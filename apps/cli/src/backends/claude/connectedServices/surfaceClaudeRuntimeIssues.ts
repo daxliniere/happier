@@ -484,6 +484,21 @@ function buildClaudeRuntimeExtraUsageMeter(
 }
 
 /**
+ * A rejection that names no window and carries no figure is the limit some measured window already
+ * shows as exhausted; listing it too would show the same limit twice ("Usage limit — left"). It
+ * stays only when nothing measured explains it, as the sole evidence that a limit was hit.
+ */
+function withoutExplainedUnnamedRejection(
+    meters: readonly ConnectedServiceQuotaSnapshotV1['meters'][number][],
+): ConnectedServiceQuotaSnapshotV1['meters'][number][] {
+    const explained = meters.some((meter) => meter.remainingPct === 0
+        && meter.providerLimitId !== undefined && resolveClaudeUsageWindowLabel(meter.providerLimitId) !== null);
+    if (!explained) return [...meters];
+    return meters.filter((meter) => meter.remainingPct !== null
+        || (meter.providerLimitId !== undefined && resolveClaudeUsageWindowLabel(meter.providerLimitId) !== null));
+}
+
+/**
  * One quota snapshot per provider observation. Every window observed together must be in the same
  * snapshot: the account-usage record it feeds is replaced wholesale, not merged per meter.
  */
@@ -521,7 +536,7 @@ function buildClaudeRuntimeQuotaSnapshot(params: Readonly<{
             observedAtMs: params.fetchedAt,
         },
         meters: [
-            ...params.windows.map((window) => buildClaudeRuntimeQuotaMeter(window, source)),
+            ...withoutExplainedUnnamedRejection(params.windows.map((window) => buildClaudeRuntimeQuotaMeter(window, source))),
             ...(extraUsageMeter ? [extraUsageMeter] : []),
         ],
     };
