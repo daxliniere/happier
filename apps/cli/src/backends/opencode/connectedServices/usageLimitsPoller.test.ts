@@ -80,4 +80,26 @@ describe('createOpenCodeUsageLimitsPoller', () => {
 
     await vi.waitFor(() => expect(publishRecordId).toHaveBeenCalledTimes(2));
   });
+
+  it('never reads the local Go key for a session bound to a connected OpenCode Console profile', async () => {
+    const fetchSnapshot = vi.fn(async (_input: Readonly<{ directory: string; env?: NodeJS.ProcessEnv | null }>) => null);
+    const poll = createOpenCodeUsageLimitsPoller({
+      getSessions: () => [
+        { sessionId: 'native', directory: '/a' },
+        { sessionId: 'connected', directory: '/b', usesConnectedConsoleProfile: true },
+      ],
+      getChildren: () => [],
+      store: createProviderAccountUsageStore(),
+      persistence: null,
+      publishRecordId: vi.fn(async () => {}),
+      fetchSnapshot,
+      now: () => 10_000_000,
+    });
+
+    await poll();
+
+    const envBySession = new Map(fetchSnapshot.mock.calls.map(([input]) => [input.directory, input.env]));
+    expect(envBySession.get('/a')).toBeUndefined();
+    expect(envBySession.get('/b')).toBeNull();
+  });
 });
