@@ -42,6 +42,14 @@ vi.mock('@/backends/claude/sessionControls/probeClaudeInstalledRuntimeCapabiliti
   };
 });
 
+// The launch-model resolver asks the Anthropic model inventory (a network/CLI probe) before every
+// `claude-*` launch. A static result means "no verified inventory", so the requested model passes
+// through unchanged and no test waits on, or fails inside, a real probe.
+vi.mock('@/backends/claude/models/resolveClaudeModelCatalog', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/backends/claude/models/resolveClaudeModelCatalog')>(),
+  resolveClaudeModelCatalogResolution: vi.fn(async () => ({ models: [], source: 'static' as const })),
+}));
+
 vi.mock('@/backends/claude/localPermissions/localPermissionBridge', () => ({
   DEFAULT_LOCAL_PERMISSION_HOOK_RESPONSE: {
     continue: true,
@@ -260,6 +268,7 @@ vi.mock('@/ui/logger', () => ({
     infoFile: vi.fn(),
     infoDeveloper: vi.fn(),
     warn: vi.fn(),
+    warnFile: vi.fn(),
     getLogPath: vi.fn(() => '/tmp/happier.log'),
     logFilePath: '/tmp/happier.log',
   },
@@ -834,6 +843,7 @@ describe('runClaude fast-start', () => {
       const actual = await importOriginal<typeof import('@/backends/claude/models/resolveClaudeModelCatalog')>();
       return {
         ...actual,
+        resolveClaudeModelCatalogResolution: vi.fn(async () => ({ models: [], source: 'static' as const })),
         resolveClaudeModelCatalog: vi.fn(() => {
           catalogRequested.resolve();
           return catalogResult.promise;
