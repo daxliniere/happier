@@ -22,8 +22,9 @@ describe('Tauri updater endpoints', () => {
         expect(previewConfig.plugins.updater.endpoints).toEqual([
             'https://github.com/happier-dev/happier/releases/download/ui-desktop-preview/latest.json',
         ]);
+        // Fork: the dev desktop build updates from the fork's own release feed (c4b0ccc1d36).
         expect(publicdevConfig.plugins.updater.endpoints).toEqual([
-            'https://github.com/happier-dev/happier/releases/download/ui-desktop-dev/latest.json',
+            'https://github.com/daxliniere/happier/releases/download/ui-desktop-dev/latest.json',
         ]);
     });
 });

@@ -18,6 +18,7 @@ describe('bulkTransferPipeline (public API)', () => {
             'listDaemonPromptAssetTypes',
             'listDaemonPromptRegistryAdapters',
             'listDaemonPromptRegistrySources',
+            'resolveDaemonSessionFileDownloadUrl',
             'scanDaemonPromptRegistrySource',
             'shouldPreferScopedMachineRpcForBulkTransfer',
             'uploadBulkJsonPayload',

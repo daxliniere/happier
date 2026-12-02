@@ -88,7 +88,12 @@ describe('SetupMark', () => {
         );
         const quarterOffset = Number(quarter.findByTestId('mark:arc')?.props.strokeDashoffset);
         const halfOffset = Number(half.findByTestId('mark:arc')?.props.strokeDashoffset);
-        const circumference = 2 * Math.PI * 31;
+        // Read the radius the ring actually drew: CapacityRing owns its stroke scaling, so the
+        // fraction contract is offset = circumference * (1 - fraction) for whatever radius it uses.
+        const radius = Number(quarter.findByTestId('mark:arc')?.props.r);
+        expect(radius).toBeGreaterThan(0);
+        expect(Number(half.findByTestId('mark:arc')?.props.r)).toBe(radius);
+        const circumference = 2 * Math.PI * radius;
         expect(quarterOffset).toBeCloseTo(circumference * 0.75, 5);
         expect(halfOffset).toBeCloseTo(circumference * 0.5, 5);
     });
