@@ -81,6 +81,7 @@ const GROUPS = [
       'transcript.selection.copy': 'Copy the selected messages',
       'transcript.selection.sendToSession': 'Send the selection to another session',
       'transcript.selection.cancel': 'Cancel the selection',
+      'find.open': 'Find in transcript',
     },
   },
   {
