@@ -36,9 +36,15 @@ describe('TokenStorage (web) with the app lock', () => {
     beforeEach(() => {
         vi.resetModules();
         vi.spyOn(console, 'error').mockImplementation(() => {});
+        // Cross-window boundary: each test models ONE window. A simulated restart re-imports the
+        // modules in the same process, so the pre-restart instance would still answer the new
+        // instance's peer 'request' with its key over BroadcastChannel and unlock it, which a real
+        // restart (no surviving window) cannot do. The runtime treats a missing channel as no peers.
+        vi.stubGlobal('BroadcastChannel', undefined);
     });
 
     afterEach(async () => {
+        vi.unstubAllGlobals();
         vi.restoreAllMocks();
         storage?.restore();
         storage = null;
