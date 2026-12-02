@@ -10,10 +10,12 @@ import { installNewSessionComponentsCommonModuleMocks } from './newSessionCompon
 
 installNewSessionComponentsCommonModuleMocks({
     storage: () => createStorageModuleStub({
-        useSetting: () => ({
-            v: 2,
-            backends: [{ id: 'custom-acp', title: 'Custom ACP', command: 'custom-acp', args: [] }],
-        }),
+        useSetting: (key: string) => key === 'acpCatalogSettingsV1'
+            ? {
+                v: 2,
+                backends: [{ id: 'custom-acp', title: 'Custom ACP', command: 'custom-acp', args: [] }],
+            }
+            : key === 'backendOrderTargetKeysV1' ? [] : undefined,
     }),
     text: () => createTextModuleMock({ translate: (key) => key }),
 });

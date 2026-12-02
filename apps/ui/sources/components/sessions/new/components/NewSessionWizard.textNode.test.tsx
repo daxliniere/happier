@@ -43,10 +43,15 @@ vi.mock('react-native-keyboard-controller', () => ({
     }),
 }));
 
-vi.mock('react-native-safe-area-context', () => ({
-    useSafeAreaFrame: () => ({ width: mockEnv.windowWidth, height: 600, x: 0, y: 0 }),
-    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
-}));
+vi.mock('react-native-safe-area-context', async () => {
+    const React = await import('react');
+    return {
+        SafeAreaInsetsContext: React.createContext<unknown>(null),
+        SafeAreaFrameContext: React.createContext<unknown>(null),
+        useSafeAreaFrame: () => ({ width: mockEnv.windowWidth, height: 600, x: 0, y: 0 }),
+        useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+    };
+});
 
 // `react-native-reanimated` is a testkit-owned boundary: `sources/dev/vitestSetup.ts`
 // already installs `createReanimatedModuleMock()` for every suite. This file used to
