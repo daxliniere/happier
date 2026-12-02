@@ -465,11 +465,14 @@ export async function readCodexAppServerSessionControls(params: Readonly<{
         currentServiceTier: params.currentServiceTier,
     });
     const availableModels = modelMasks.map(({ isDefault, ...entry }) => entry);
-    const modelsObserved = modelsResponse !== null && modelsResponse.length === availableModels.length;
+    // Observed: the provider answered with a usable catalog (valid entries are kept, malformed ones dropped).
+    const modelsObserved = modelsResponse !== null && (modelsResponse.length === 0 || availableModels.length > 0);
+    // Complete: no entry was dropped, so a requested model missing from the list is genuinely unavailable.
+    const modelsComplete = modelsResponse !== null && modelsResponse.length === availableModels.length;
     const offeredDefault = modelMasks.find((entry) => entry.isDefault)?.id ?? availableModels[0]?.id ?? null;
     let modelFallback = resolveUnavailableSessionModel({
         requestedModelId: params.currentModelId,
-        offeredModels: modelsObserved ? availableModels : null,
+        offeredModels: modelsComplete ? availableModels : null,
         preferredModelId: offeredDefault,
     });
     if (modelFallback) {
