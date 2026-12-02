@@ -15,7 +15,7 @@ import { ICON_CIRCLE_INK_RATIO } from '@/components/ui/feedback/ActivitySpinner'
 import { Icon, ICON_SIZE, type IconName } from '@/components/ui/icons/Icon';
 import { resolveMotionPresentation } from '@/components/ui/motion/reducedMotionTable';
 import { StatusTransition } from '@/components/ui/motion/StatusTransition';
-import { CapacityRing } from '@/components/ui/progress/CapacityRing';
+import { CapacityRing, resolveCapacityRingGeometry } from '@/components/ui/progress/CapacityRing';
 import { useIsHostVisible } from '@/hooks/ui/useIsHostVisible';
 import { useReducedMotionPreference } from '@/hooks/ui/useReducedMotionPreference';
 
@@ -135,7 +135,8 @@ export function SetupMark(props: SetupMarkProps): React.ReactElement {
         };
     }, [lapRunning, rotation, sweepLapMs, sweepStartDeg]);
 
-    const radius = (RING_PX - RING_STROKE_PX) / 2;
+    const ringGeometry = resolveCapacityRingGeometry(RING_PX, RING_STROKE_PX);
+    const radius = ringGeometry.radius;
     const circumference = 2 * Math.PI * radius;
     const glyph = resolveGlyph(props.phase, props.stage);
     const markKey = props.phase === 'working' ? `working:${props.stage}` : props.phase;
@@ -183,7 +184,7 @@ export function SetupMark(props: SetupMarkProps): React.ReactElement {
                             fill="none"
                             stroke={arcInk}
                             strokeOpacity={HIGHLIGHT_OPACITY}
-                            strokeWidth={RING_STROKE_PX}
+                            strokeWidth={ringGeometry.strokeWidth}
                             strokeLinecap="round"
                             strokeDasharray={`${circumference * HIGHLIGHT_ARC_FRACTION * remainingFraction} ${circumference}`}
                             transform={`rotate(-90 ${RING_PX / 2} ${RING_PX / 2})`}

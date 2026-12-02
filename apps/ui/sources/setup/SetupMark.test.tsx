@@ -86,16 +86,16 @@ describe('SetupMark', () => {
         const half = await renderScreen(
             <SetupMark phase="working" stage="service" completedFraction={0.5} accessibilityLabel="step" testID="mark" />,
         );
-        const quarterOffset = Number(quarter.findByTestId('mark:arc')?.props.strokeDashoffset);
-        const halfOffset = Number(half.findByTestId('mark:arc')?.props.strokeDashoffset);
-        // Read the radius the ring actually drew: CapacityRing owns its stroke scaling, so the
-        // fraction contract is offset = circumference * (1 - fraction) for whatever radius it uses.
-        const radius = Number(quarter.findByTestId('mark:arc')?.props.r);
-        expect(radius).toBeGreaterThan(0);
-        expect(Number(half.findByTestId('mark:arc')?.props.r)).toBe(radius);
+        const arc = quarter.findByTestId('mark:arc');
+        const radius = Number(arc?.props.r);
         const circumference = 2 * Math.PI * radius;
+        const quarterOffset = Number(arc?.props.strokeDashoffset);
+        const halfOffset = Number(half.findByTestId('mark:arc')?.props.strokeDashoffset);
         expect(quarterOffset).toBeCloseTo(circumference * 0.75, 5);
         expect(halfOffset).toBeCloseTo(circumference * 0.5, 5);
+        // The highlight travels the same circle as the arc and track, so every ring circle shares its radius.
+        const ringRadii = new Set(quarter.tree.root.findAll((node) => String(node.type) === 'Circle').map((node) => node.props.r));
+        expect([...ringRadii]).toEqual([radius]);
     });
 
     it('keeps the completed arc in the progress ink when setup stops', async () => {

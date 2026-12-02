@@ -44,6 +44,15 @@ export function getConcentricCapacityRingSize(innerRingSize: number, ringCount: 
     return innerRingSize + Math.max(0, ringCount - 1) * 2 * (strokeWidth + RING_GAP);
 }
 
+/**
+ * The outer ring's stroke and radius for a requested size and stroke. Overlays that travel the same
+ * circle (for example SetupMark's highlight) must use this, so they sit exactly on the arc.
+ */
+export function resolveCapacityRingGeometry(size: number, requestedStrokeWidth: number): Readonly<{ strokeWidth: number; radius: number }> {
+    const strokeWidth = requestedStrokeWidth * 1.25;
+    return { strokeWidth, radius: (size - strokeWidth) / 2 };
+}
+
 function clamp01(value: number): number {
     if (!Number.isFinite(value)) return 0;
     if (value <= 0) return 0;
@@ -54,9 +63,8 @@ function clamp01(value: number): number {
 export function CapacityRing(props: CapacityRingProps) {
     const { theme } = useUnistyles();
     const size = props.size ?? 40;
-    const strokeWidth = (props.strokeWidth ?? 3) * 1.25;
+    const { strokeWidth, radius: outerRadius } = resolveCapacityRingGeometry(size, props.strokeWidth ?? 3);
     const trackColor = props.trackColor ?? theme.colors.border.default;
-    const outerRadius = (size - strokeWidth) / 2;
 
     const arcs: NonNullable<CapacityRingProps['rings']> = props.rings && props.rings.length > 0
         ? props.rings
