@@ -51,6 +51,15 @@ const { fromModuleMock, trackingState, fontAwesomeFontMock, ioniconsFontMock } =
 }));
 
 vi.mock('react-native-quick-base64', () => ({}));
+// Native boundary: the app-lock gate reads device-local secure storage on boot.
+vi.mock('expo-secure-store', () => ({
+    getItemAsync: async () => null,
+    setItemAsync: async () => {},
+    deleteItemAsync: async () => {},
+}));
+vi.mock('@react-native-async-storage/async-storage', () => ({
+    default: { getItem: async () => null, setItem: async () => {}, removeItem: async () => {} },
+}));
 vi.mock('@react-native-masked-view/masked-view', () => ({
     __esModule: true,
     default: (props: any) => React.createElement('MaskedView', props, props.children),
