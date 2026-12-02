@@ -176,7 +176,7 @@ describe('Session settings session list density', () => {
         expect(identityDropdown).toBeTruthy();
         expect(identityDropdown?.props?.selectedId).toBe('agentLogo');
         expect(identityDropdown?.props?.itemTrigger?.itemProps?.testID).toBe('settings-session-sessionListIdentityDisplay-trigger');
-        expect(identityDropdown?.props?.items?.map((item: any) => item.id)).toEqual(['avatar', 'agentLogo', 'none']);
+        expect(identityDropdown?.props?.items?.map((item: any) => item.id)).toEqual(['avatar', 'agentLogo', 'workspaceIcon', 'none']);
         expect(identityDropdown?.props?.items?.[1]?.title).toBe('settingsSession.sessionList.identityDisplayAgentLogoTitle');
 
         await act(async () => {
