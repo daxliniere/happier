@@ -81,6 +81,12 @@ vi.mock('@/components/ui/lists/ItemRowActions', () => ({
     },
 }));
 
+// Native boundary: render tests have no SafeAreaProvider (ProviderUsageStrip reads insets). Keep the real context exports.
+vi.mock('react-native-safe-area-context', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-native-safe-area-context')>()),
+    useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+
 // Keep app drag eligibility and bridge behavior real; replace only native IPC.
 vi.mock('@/utils/platform/tauri', () => ({
     isTauriDesktop: () => true,
