@@ -102,6 +102,7 @@ installSessionShellCommonModuleMocks({
   },
   storage: async () => {
     const { createStorageModuleStub, createStorageStoreMock } = await import('@/dev/testkit/mocks/storage');
+    const { localSettingsDefaults } = await import('@/sync/domains/settings/localSettings');
     return createStorageModuleStub({
       storage: createStorageStoreMock({
         sessions: { s1: sessionState.session },
@@ -125,7 +126,7 @@ installSessionShellCommonModuleMocks({
         if (key === 'detailsPaneWidthPx') return 520;
         if (key === 'detailsPaneWidthBasisPx') return 1200;
         if (key === 'sessionsRightPaneDefaultOpen') return false;
-        return null;
+        return (localSettingsDefaults as Record<string, unknown>)[key] ?? null;
       },
       useLocalSettingMutable: () => [null, vi.fn()],
       useSetting: () => null,

@@ -273,7 +273,9 @@ installSessionShellCommonModuleMocks({
             },
             ...sessionStateOverrides.current,
         };
+        const { localSettingsDefaults } = await import('@/sync/domains/settings/localSettings');
         const localSettingsFixture: Partial<LocalSettings> = {
+            ...localSettingsDefaults,
             acknowledgedCliVersions: {},
             uiMultiPanePanelsEnabled: false,
             detailsPaneTabsBehavior: 'preview',

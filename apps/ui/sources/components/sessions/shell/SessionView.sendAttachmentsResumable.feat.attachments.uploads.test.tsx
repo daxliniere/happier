@@ -495,6 +495,7 @@ installSessionShellCommonModuleMocks({
     },
     storage: async () => {
         const { createStorageModuleStub, createStorageStoreStub } = await import('@/dev/testkit/mocks/storage');
+        const { localSettingsDefaults } = await import('@/sync/domains/settings/localSettings');
         const { settingsDefaults } = await import('@/sync/domains/settings/settings');
         const module = createStorageModuleStub({
             storage: createStorageStoreStub(() => ({
@@ -581,7 +582,7 @@ installSessionShellCommonModuleMocks({
                 if (key === 'rightPaneWidthBasisPx') return 1200;
                 if (key === 'detailsPaneWidthPx') return 520;
                 if (key === 'detailsPaneWidthBasisPx') return 1200;
-                return null;
+                return (localSettingsDefaults as Record<string, unknown>)[key] ?? null;
             },
             useLocalSettingMutable: () => [null, vi.fn()],
             useSettingMutable: () => [null, vi.fn()],
