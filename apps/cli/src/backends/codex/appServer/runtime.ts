@@ -1797,12 +1797,12 @@ export function createCodexAppServerRuntime(params: Readonly<{
         return null;
     };
 
-    const publishThreadId = (isExistingResume = false): void => {
+    const publishThreadId = (isExistingResume = false): Promise<void> => {
         if (!canPublishSessionResumeIdentity({
             isExistingResume,
             hasResumeEvidence: nativeReadyThreadId !== null && nativeReadyThreadId === threadId,
-        })) return;
-        void publishCodexSessionIdMetadata({
+        })) return Promise.resolve();
+        return publishCodexSessionIdMetadata({
             session: params.session,
             getCodexThreadId: () => threadId,
             backendMode: 'appServer',
@@ -1824,7 +1824,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // A provider turn acknowledgement is the first boundary that proves the fresh thread has
         // accepted work, so only then may its id become Happier's durable resume identity.
         nativeReadyThreadId = candidate.threadId;
-        publishThreadId();
+        void publishThreadId();
         const deferred = deferredUnacknowledgedTerminalNotifications.get(observedTurnId) ?? null;
         clearDeferredUnacknowledgedTerminalNotificationsForOwner(candidate.promise);
         return deferred?.ownerPromise === candidate.promise ? deferred : null;
@@ -1837,7 +1837,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         const nextThreadId = trimSessionId(requestedThreadId);
         if (!nextThreadId) return;
         threadId = nextThreadId;
-        publishThreadId(true);
+        void publishThreadId(true);
     };
 
     const publishSessionControls = async (
@@ -3571,7 +3571,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
 
         nativeReadyThreadId = activeThreadId;
-        publishThreadId();
+        void publishThreadId();
 
         pendingTurnStartSeqInclusive = readLastObservedMessageSeq(params.session);
         activeTurnHasMeaningfulContextWindowRecoveryActivity = false;
@@ -3855,7 +3855,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                                 if (!activeTurn || !notificationMatchesPendingTurn(notificationParams, notificationTurnId)) {
                                     return;
                                 }
-                                publishThreadId();
+                                void publishThreadId();
                                 await bindActiveNativeTurnIdFromProviderActivity(activeTurn, notificationParams, {
                                     turnId: notificationTurnId,
                                 });
@@ -3874,7 +3874,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                                 if (nextThreadId && nextThreadId !== threadId) {
                                     threadId = nextThreadId;
                                     nativeReadyThreadId = nextThreadId;
-                                    publishThreadId();
+                                    void publishThreadId();
                                 }
                                 startDetachedProviderProjection('turn/started:context-window', () => (
                                     publishRuntimeContextWindow(readCodexRuntimeContextWindowTokens(notificationParams))
@@ -4394,7 +4394,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (options.publishThreadIdImmediately !== false) {
             nativeReadyThreadId = nextThreadId;
-            publishThreadId();
+            void publishThreadId();
         }
         await publishActivePermissionProfile(startOrLoadResponse);
         const attachmentGeneration = ++sessionAttachmentGeneration;
@@ -4561,7 +4561,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
             nativeReadyThreadId = attachedThreadId;
         }
-        publishThreadId();
+        // The attached CLI and later remote resumes read the published identity, so settle it here.
+        // A failed write is retried by the next call and must not fail the attach.
+        await publishThreadId();
         return attachedThreadId;
     };
 
