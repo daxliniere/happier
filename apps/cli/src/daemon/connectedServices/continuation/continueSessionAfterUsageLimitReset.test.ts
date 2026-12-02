@@ -36,6 +36,7 @@ import { createDaemonControlApp } from '@/daemon/controlServer';
 import { SPAWN_SESSION_ERROR_CODES } from '@happier-dev/protocol';
 import type { ApiClient } from '@/api/api';
 import { ConnectedServiceRefreshCoordinator } from '../refresh/ConnectedServiceRefreshCoordinator';
+import { USAGE_LIMIT_RECOVERY_RESET_MARGIN_MS } from '@/session/usageLimitRecoveryControls/deriveUsageLimitRecoveryTiming';
 import { classifyCodexConnectedServiceAuthFailure } from '@/backends/codex/connectedServices/classifyCodexConnectedServiceAuthFailure';
 import { buildObservedFailureMemberRuntimeState } from '../accountGroups/memberRuntimeState';
 import { resolveConnectedServiceRuntimeAuthFailureStatusMessage } from '../runtimeAuth/resolveConnectedServiceRuntimeAuthFailureStatusMessage';
@@ -1235,8 +1236,8 @@ describe('continueSessionAfterUsageLimitReset', () => {
       usageLimit: { ...issue.usageLimit!, connectedService: null } };
     const input = fixture({ active: false, lastRuntimeIssue: nativeIssue });
     const metadata = { agentRuntimeDescriptorV1: { v: 1, providerId: provider } };
-    const adapter = provider === 'pi' ? createPiUsageLimitRecoveryControlAdapter({ nowMs: () => 200 })
-      : createOpenCodeUsageLimitRecoveryControlAdapter({ nowMs: () => 200 });
+    const adapter = provider === 'pi' ? createPiUsageLimitRecoveryControlAdapter({ nowMs: () => 200 + USAGE_LIMIT_RECOVERY_RESET_MARGIN_MS })
+      : createOpenCodeUsageLimitRecoveryControlAdapter({ nowMs: () => 200 + USAGE_LIMIT_RECOVERY_RESET_MARGIN_MS });
     const ready = await adapter.checkNow!({ credentials, token: 'token', sessionId,
       rawSession: input.rawSession, metadata, currentMachineId: null, sessionMachineId: null, cwd: null,
       ctx: { encryptionKey: new Uint8Array(32), encryptionVariant: 'legacy' }, mode: 'plain', resumePromptMode: 'standard' }) as { ok: boolean; status: string; metadata: Record<string, unknown> };
