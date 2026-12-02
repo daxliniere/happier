@@ -203,6 +203,7 @@ function createBoundaryProps() {
             showPinnedServerBadge: false,
             agentActivityCountEnabled: false,
             tagsEnabled: true,
+            directDeleteEnabled: false,
             sessionTagsByKey: {},
             allKnownTags: [],
             pinnedSessionKeys: [],

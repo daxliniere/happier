@@ -175,6 +175,7 @@ function createRowPresentationSettings(params: Readonly<{
         showPinnedServerBadge: false,
         agentActivityCountEnabled: false,
         tagsEnabled: false,
+        directDeleteEnabled: false,
         sessionTagsByKey: {},
         allKnownTags: [],
         pinnedSessionKeys: [],

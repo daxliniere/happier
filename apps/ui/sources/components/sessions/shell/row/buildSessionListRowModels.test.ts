@@ -111,6 +111,7 @@ function createSettings(
         showPinnedServerBadge: true,
         agentActivityCountEnabled: false,
         tagsEnabled: true,
+        directDeleteEnabled: false,
         sessionTagsByKey: {},
         allKnownTags: [],
         pinnedSessionKeys: [],

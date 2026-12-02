@@ -218,6 +218,7 @@ function createMetadataPendingRowModel(id: string): SessionListRowModel {
         tags: [],
         allKnownTags: [],
         tagsEnabled: false,
+        directDeleteEnabled: false,
         currentUserId: 'u1',
         showServerBadge: false,
         compact: false,
