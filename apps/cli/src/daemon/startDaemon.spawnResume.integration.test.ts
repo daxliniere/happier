@@ -342,6 +342,7 @@ const harness = vi.hoisted(() => {
     enqueueDaemonTerminalExactTurnEnd: vi.fn(async () => {}),
     setRPCHandlers: vi.fn(),
     onUpdate: vi.fn(),
+    onProviderAccountUsageRefreshRequested: vi.fn(() => () => {}),
     onAccountSettingsVersionHint: vi.fn(() => () => {}),
     onPendingSessionActivationHint: vi.fn((listener) => {
       pendingSessionActivationHintListenerRef = listener;

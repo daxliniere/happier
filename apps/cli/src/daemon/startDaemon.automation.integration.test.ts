@@ -305,6 +305,7 @@ const harness = vi.hoisted(() => {
         }
       };
     }),
+    onProviderAccountUsageRefreshRequested: vi.fn(() => () => {}),
     onAccountSettingsVersionHint: vi.fn((listener: (hint: { settingsVersion: number | null; source: string }) => void) => {
       accountSettingsVersionHintListeners.push(listener);
       return () => {
@@ -599,7 +600,8 @@ vi.mock('@/persistence', async (importOriginal) => {
   };
 });
 
-vi.mock('@/settings/accountSettings/bootstrapAccountSettingsContext', () => ({
+vi.mock('@/settings/accountSettings/bootstrapAccountSettingsContext', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/settings/accountSettings/bootstrapAccountSettingsContext')>(),
   bootstrapAccountSettingsContext: harness.bootstrapAccountSettingsContext,
 }));
 
@@ -1999,18 +2001,21 @@ describe('startDaemon automation wiring (integration)', () => {
 
   it('records daemon Claude startup but returns a retryable failure when the generation consumer is unavailable', async () => {
     const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
-    const quotaReadiness = createDeferred<boolean>();
+    // Quota policy discovery is asynchronous and no longer delays startup, so the window before the
+    // generation consumer exists is held open by the one awaited startup step that precedes it:
+    // the direct-peer transfer server start.
+    const directPeerServerStart = createDeferred<{ port: number; stop: () => Promise<void> }>();
+    const previousDirectPeerServerEnabled = process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_SERVER_ENABLED;
+    process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_SERVER_ENABLED = '1';
     const pid = 7420;
     let run: Promise<void> | null = null;
     let app: Awaited<ReturnType<typeof createCapturedDaemonControlApp>> | null = null;
     harness.setAutoShutdownAfterAutomationStart(false);
 
     try {
-      const quotasEnabledModule = await import(
-        './connectedServices/quotas/resolveConnectedServicesQuotasDaemonEnabled'
-      );
-      vi.mocked(quotasEnabledModule.resolveConnectedServicesQuotasDaemonEnabled)
-        .mockImplementationOnce(async () => await quotaReadiness.promise);
+      const directPeerModule = await import('@/machines/transfer/directPeerTransport');
+      vi.mocked(directPeerModule.startDirectPeerTransferServer)
+        .mockImplementationOnce(async () => await directPeerServerStart.promise);
       const webhook = await installActualDaemonClaudeReadinessWebhook(pid);
 
       const { startDaemon } = await import('./startDaemon');
@@ -2050,7 +2055,12 @@ describe('startDaemon automation wiring (integration)', () => {
         }),
       });
     } finally {
-      quotaReadiness.resolve(true);
+      directPeerServerStart.resolve({ port: 46001, stop: async () => {} });
+      if (previousDirectPeerServerEnabled === undefined) {
+        delete process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_SERVER_ENABLED;
+      } else {
+        process.env.HAPPIER_MACHINE_TRANSFER_DIRECT_PEER_SERVER_ENABLED = previousDirectPeerServerEnabled;
+      }
       if (app) await app.close();
       harness.requestShutdown('happier-cli');
       if (run) await run;
