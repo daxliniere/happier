@@ -20,13 +20,11 @@ installSessionDetailsPanelCommonModuleMocks({
         });
     },
     storage: async () => {
-        const { createStorageModuleStub } = await import('@/dev/testkit/mocks/storage');
+        const { createStorageModuleStub, createUseLocalSettingMock } = await import('@/dev/testkit/mocks/storage');
         return createStorageModuleStub({
-            useLocalSetting: (key: string) => {
-                if (key === 'detailsPaneTabsBehavior') return 'preview';
-                if (key === 'uiMultiPanePanelsEnabled') return true;
-                return undefined;
-            },
+            useLocalSetting: createUseLocalSettingMock({
+                values: { detailsPaneTabsBehavior: 'preview', uiMultiPanePanelsEnabled: true },
+            }),
             useSession: () => ({ active: true, metadata: { path: sessionPathMock, machineId: 'm1' } }),
             useMachine: () => null,
             useSessionProjectScmSnapshot: () => scmSnapshotMock,
