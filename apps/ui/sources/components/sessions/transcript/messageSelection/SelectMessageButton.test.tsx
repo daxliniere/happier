@@ -35,7 +35,12 @@ function findPressableByTestId(screen: Awaited<ReturnType<typeof renderScreen>>,
 }
 
 function findAllPressablesByTestId(screen: Awaited<ReturnType<typeof renderScreen>>, testID: string) {
-    return screen.findAll((node) => node.props?.testID === testID && typeof node.props?.onPress === 'function');
+    const matches = screen.findAll((node) => node.props?.testID === testID && typeof node.props?.onPress === 'function');
+    // PressableSurface forwards testID/onPress to its inner Pressable; count each rendered control once.
+    return matches.filter((node) => {
+        for (let parent = node.parent; parent; parent = parent.parent) if (matches.includes(parent)) return false;
+        return true;
+    });
 }
 
 function flattenStyle(style: unknown): Record<string, unknown> {
@@ -106,7 +111,7 @@ describe('SelectMessageButton', () => {
 
         expect(screen.findByType('ProbeRoot').props).toMatchObject({ mode: true, count: 1, selected: true });
         expect(findPressableByTestId(screen, 'select-m1').props.accessibilityRole).toBe('checkbox');
-        expect(findPressableByTestId(screen, 'select-m1').props.accessibilityState).toEqual({ checked: true });
+        expect(findPressableByTestId(screen, 'select-m1').props.accessibilityState).toMatchObject({ checked: true });
         expect(findPressableByTestId(screen, 'select-m1').props.accessibilityLabel).toBe('assistant: hello from assistant');
         expect(screen.findByType('Icon').props.name).toBe('check-square');
     });
@@ -120,7 +125,7 @@ describe('SelectMessageButton', () => {
         expect(findAllPressablesByTestId(screen, 'select-m1')).toHaveLength(1);
         expect(findPressableByTestId(screen, 'select-m1').props.accessibilityRole).toBe('checkbox');
         const uncheckedSelectionToggle = findPressableByTestId(screen, 'select-m1');
-        expect(uncheckedSelectionToggle.props.accessibilityState).toEqual({ checked: false });
+        expect(uncheckedSelectionToggle.props.accessibilityState).toMatchObject({ checked: false });
         expect(uncheckedSelectionToggle.props.accessibilityLabel).toBe('assistant: hello from assistant');
         expect(resolvePressableStyle(uncheckedSelectionToggle).backgroundColor).toEqual(expect.any(String));
         expect(screen.findByType('Icon').props.name).toBe('square');

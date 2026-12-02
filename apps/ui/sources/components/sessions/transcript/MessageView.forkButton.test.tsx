@@ -426,9 +426,14 @@ describe('MessageView (fork button)', () => {
         <MessageView message={message} metadata={null} sessionId="s1" interaction={allowedInteraction} />,
       );
     });
-    expect(screen.tree.root.findAll(
+    const forkPressables = screen.tree.root.findAll(
       (node) => node.props?.testID === 'transcript-message-fork:m1' && typeof node.props?.onPress === 'function',
-    )).toHaveLength(1);
+    );
+    // PressableSurface forwards testID/onPress to its inner Pressable; count each rendered control once.
+    expect(forkPressables.filter((node) => {
+      for (let parent = node.parent; parent; parent = parent.parent) if (forkPressables.includes(parent)) return false;
+      return true;
+    })).toHaveLength(1);
   });
 
   it('keeps the committed fork grant authoritative through an abandoned same-session denied render', async () => {

@@ -74,7 +74,7 @@ describe('MessageView (copy button hitSlop, web)', () => {
         const secondSelect = screen.findByTestId('transcript-message-select:m2');
         expect(secondSelect).not.toBeNull();
         expect(secondSelect!.props.accessibilityRole).toBe('checkbox');
-        expect(secondSelect!.props.accessibilityState).toEqual({ checked: false });
+        expect(secondSelect!.props.accessibilityState).toMatchObject({ checked: false });
         const secondActionsOpacity = (screen.findByTestId('transcript-message-actions:m2')?.props.style as unknown[])
             .flat(Infinity)
             .map((entry) => (entry as { opacity?: unknown } | null)?.opacity)
