@@ -19,12 +19,16 @@ let scopeState: any = {
 };
 
 installSessionDetailsPanelCommonModuleMocks({
-    storage: async () => ({
-        useLocalSetting: (key: string) => {
-            if (key === 'embeddedTerminalDockLocation') return embeddedTerminalDockLocation;
-            return null;
-        },
-    }),
+    storage: async () => {
+        const { createUseLocalSettingMock } = await import('@/dev/testkit/mocks/storage');
+        const useLocalSetting = createUseLocalSettingMock();
+        return {
+            useLocalSetting: ((key: string) => {
+                if (key === 'embeddedTerminalDockLocation') return embeddedTerminalDockLocation;
+                return useLocalSetting(key as never);
+            }) as typeof useLocalSetting,
+        };
+    },
     text: async () => {
         const { createTextModuleMock } = await import('@/dev/testkit/mocks/text');
         return createTextModuleMock({
