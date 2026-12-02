@@ -71,7 +71,9 @@ export function installSessionRouteCommonModuleMocks(
         return createUnistylesMock();
     });
 
-    vi.mock('react-native-safe-area-context', () => ({
+    vi.mock('react-native-safe-area-context', async (importOriginal) => ({
+        // Popover reads the real context exports; route tests only fake the insets hook.
+        ...(await importOriginal<typeof import('react-native-safe-area-context')>()),
         useSafeAreaInsets: () =>
             sessionRouteModuleState.options.safeAreaInsets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 },
     }));
