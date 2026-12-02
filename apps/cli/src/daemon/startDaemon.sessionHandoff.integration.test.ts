@@ -40,6 +40,7 @@ const harness = vi.hoisted(() => {
         enqueueDaemonTerminalExactTurnEnd: vi.fn(async () => {}),
         setRPCHandlers: vi.fn(),
         onUpdate: vi.fn(),
+        onProviderAccountUsageRefreshRequested: vi.fn(() => () => {}),
         onAccountSettingsVersionHint: vi.fn(() => () => {}),
         onConnectedServicesProjectionChange: vi.fn(() => () => {}),
         onConnectionStateChange: vi.fn(() => () => {}),
