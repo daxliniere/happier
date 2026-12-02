@@ -475,6 +475,7 @@ export function buildSessionListRowModel(input: BuildSessionListRowModelInput): 
         tags: settings.sessionTagsByKey[rowKey] ?? [],
         allKnownTags: settings.allKnownTags,
         tagsEnabled: settings.tagsEnabled,
+        directDeleteEnabled: settings.directDeleteEnabled,
         currentUserId: settings.currentUserId,
         showServerBadge: isPinned ? settings.showPinnedServerBadge : settings.showServerBadge,
         compact: settings.compact,

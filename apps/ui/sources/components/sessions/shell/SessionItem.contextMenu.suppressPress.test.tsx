@@ -363,7 +363,8 @@ describe('SessionItem context menu press suppression', () => {
             await act(async () => hoverContainer?.props.onPointerEnter());
         }
         const menus = screen.tree.root.findAllByType('DropdownMenu' as React.ElementType);
-        expect(menus).toHaveLength(1);
+        // Web mounts the hover "more" menu beside the open context menu; native has only the context menu.
+        expect(menus).toHaveLength(platform === 'web' ? 2 : 1);
         expect(hasCopyDebugInformationMenuItem(menus[0].props.items)).toBe(true);
         await act(async () => {
             await menus[0].props.onSelect('session.copyDebugInformation');

@@ -169,7 +169,7 @@ describe('SessionItem server-scoped mutations', () => {
         modalConfirmSpy.mockResolvedValueOnce(false);
         const session = createSessionFixture({ id: 'direct-delete-menu', active: true });
         const screen = await renderScreen(
-            <SessionItem session={session} serverId="server_d" selected={false}
+            <SessionItem session={session} serverId="server_d" directDeleteEnabled selected={false}
                 isFirst isLast isSingle variant="default" compact={false}
                 nativeContextMenuOpen onNativeContextMenuOpenChange={vi.fn()} />,
         );

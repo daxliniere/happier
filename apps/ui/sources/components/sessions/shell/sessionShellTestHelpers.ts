@@ -41,6 +41,7 @@ export type SessionItemTestRowModelInput = Readonly<{
     tags?: readonly string[];
     allKnownTags?: readonly string[];
     tagsEnabled?: boolean;
+    directDeleteEnabled?: boolean;
     hideInactiveSessions?: boolean;
     activityTimeMode?: 'meaningful' | 'updatedAt';
 }>;
@@ -158,6 +159,7 @@ export function createSessionItemTestRowModel(
         tags: [...(input.tags ?? [])],
         allKnownTags: [...(input.allKnownTags ?? [])],
         tagsEnabled: input.tagsEnabled ?? false,
+        directDeleteEnabled: input.directDeleteEnabled ?? false,
         currentUserId: input.currentUserId ?? 'u1',
         showServerBadge: input.showServerBadge ?? false,
         compact: input.compact ?? false,

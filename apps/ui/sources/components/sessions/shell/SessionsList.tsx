@@ -627,6 +627,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
     const sessionListUpdatedSessionAnimation = useSetting('sessionListUpdatedSessionAnimation');
     const backgroundWorkAttentionMode = normalizeSessionListBackgroundWorkAttentionMode(useSetting('sessionListBackgroundWorkAttentionModeV1'));
     const sessionListAgentActivityCountEnabled = useSetting('sessionListAgentActivityCountEnabled');
+    const sessionListDirectDeleteEnabled = useSetting('sessionListDirectDeleteEnabled');
     const sessionListIdentityDisplay = useSessionListIdentityDisplay();
     const sessionListActiveColorMode = useSetting('sessionListActiveColorModeV1');
     const sessionListSectionModeRaw = useSetting('sessionListSectionModeV1');
@@ -931,6 +932,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             showPinnedServerBadge,
             agentActivityCountEnabled: sessionListAgentActivityCountEnabled === true,
             tagsEnabled: sessionTagsEnabled === true,
+            directDeleteEnabled: sessionListDirectDeleteEnabled === true,
             sessionTagsByKey: sessionTagsV1 ?? EMPTY_SESSION_TAGS_BY_KEY,
             allKnownTags,
             pinnedSessionKeys: pinnedKeyList,
@@ -959,6 +961,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         pinnedKeyList,
         reachableSessionDisplayByKeyRecord,
         sessionListAgentActivityCountEnabled,
+        sessionListDirectDeleteEnabled,
         sessionListActiveColorMode,
         sessionListIdentityDisplay,
         sessionListWorkingIndicatorStyle,
@@ -2073,6 +2076,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         rowLabelsSignature,
         sessionListActiveColorMode: rowPresentationSettings.activeColorMode,
         sessionListAgentActivityCountEnabled: rowPresentationSettings.agentActivityCountEnabled,
+        sessionListDirectDeleteEnabled: rowPresentationSettings.directDeleteEnabled,
         sessionListHideInactiveSessions: rowPresentationSettings.hideInactiveSessions,
         sessionListIdentityDisplay: rowPresentationSettings.identityDisplay,
         sessionListOrderingMode,
@@ -2110,6 +2114,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         rowLabelsSignature,
         rowPresentationSettings.activeColorMode,
         rowPresentationSettings.agentActivityCountEnabled,
+        rowPresentationSettings.directDeleteEnabled,
         rowPresentationSettings.hideInactiveSessions,
         rowPresentationSettings.identityDisplay,
         rowPresentationSettings.statusColors,

@@ -61,6 +61,7 @@ export type SessionListRowPresentationSettings = Readonly<{
      */
     agentActivityCountEnabled: boolean;
     tagsEnabled: boolean;
+    directDeleteEnabled: boolean;
     sessionTagsByKey: Readonly<Record<string, readonly string[]>>;
     allKnownTags: readonly string[];
     pinnedSessionKeys: readonly string[];
@@ -160,6 +161,7 @@ export type SessionListRowModel = Readonly<{
     tags: readonly string[];
     allKnownTags: readonly string[];
     tagsEnabled: boolean;
+    directDeleteEnabled: boolean;
     currentUserId: string | null;
     showServerBadge: boolean;
     compact: boolean;

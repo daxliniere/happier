@@ -102,6 +102,28 @@ describe('useSessionRowActionMenu', () => {
         expect(onSelectCustomMenuItem).toHaveBeenCalledWith('session.copyDebugInformation');
     });
 
+    it('lists the select action once in the narrow web context menu', async () => {
+        const target = createRowTarget();
+        const hook = await renderHook(() => useSessionRowActionMenu({
+            target,
+            sessionName: 'Session 1',
+            hideInactiveSessions: false,
+            iconColor: '#999',
+            activeTags: [],
+            knownTags: [],
+            tagsEnabled: false,
+            selectionModeAvailable: true,
+            selectionModeActive: false,
+            onEnterSelectionMode: vi.fn(),
+            isNativeMobile: false,
+            isMobileLayout: true,
+            setContextMenuOpen: vi.fn(),
+            openTagsMenuFromContext: vi.fn(),
+        }));
+
+        expect(hook.getCurrent().contextMenuItems.filter((item) => item.id === 'selection.select')).toHaveLength(1);
+    });
+
     it('offers a session colour beside the frequent session actions and writes the chosen colour', async () => {
         const onChange = vi.fn<(color: SessionAppearanceColor | null) => void>();
         const hook = await renderRowMenu({
