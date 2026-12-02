@@ -31,6 +31,7 @@ export function SessionFileWindowScreen(): React.ReactElement {
     );
     const hydrationState = useHydrateSessionForRoute(sessionId, 'SessionFileWindow.ensureSessionVisible', hydrationOptions);
     const title = target?.path.split('/').at(-1) ?? '';
+    const screenOptions = React.useMemo(() => ({ headerShown: false, title }), [title]);
 
     const screenOptions = React.useMemo(() => ({ headerShown: false, title }), [title]);
     let body: React.ReactElement;
