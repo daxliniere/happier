@@ -62,6 +62,7 @@ type StablePresentationSettingsRefs = Readonly<{
     showPinnedServerBadge: SessionListRowPresentationSettings['showPinnedServerBadge'];
     agentActivityCountEnabled: SessionListRowPresentationSettings['agentActivityCountEnabled'];
     tagsEnabled: SessionListRowPresentationSettings['tagsEnabled'];
+    directDeleteEnabled: SessionListRowPresentationSettings['directDeleteEnabled'];
     sessionTagsByKey: SessionListRowPresentationSettings['sessionTagsByKey'];
     allKnownTags: SessionListRowPresentationSettings['allKnownTags'];
     pinnedSessionKeys: SessionListRowPresentationSettings['pinnedSessionKeys'];
@@ -131,6 +132,7 @@ function buildStablePresentationSettingsRefs(
         showPinnedServerBadge: settings.showPinnedServerBadge,
         agentActivityCountEnabled: settings.agentActivityCountEnabled,
         tagsEnabled: settings.tagsEnabled,
+        directDeleteEnabled: settings.directDeleteEnabled,
         sessionTagsByKey: settings.sessionTagsByKey,
         allKnownTags: settings.allKnownTags,
         pinnedSessionKeys: settings.pinnedSessionKeys,
@@ -163,6 +165,7 @@ function areStablePresentationSettingsRefsEqual(
         && previous.showPinnedServerBadge === next.showPinnedServerBadge
         && previous.agentActivityCountEnabled === next.agentActivityCountEnabled
         && previous.tagsEnabled === next.tagsEnabled
+        && previous.directDeleteEnabled === next.directDeleteEnabled
         && previous.sessionTagsByKey === next.sessionTagsByKey
         && previous.allKnownTags === next.allKnownTags
         && previous.pinnedSessionKeys === next.pinnedSessionKeys
@@ -221,6 +224,7 @@ function buildInputSignature(input: Readonly<{
     appendSignaturePart(parts, settings.showPinnedServerBadge ? 1 : 0);
     appendSignaturePart(parts, settings.agentActivityCountEnabled ? 1 : 0);
     appendSignaturePart(parts, settings.tagsEnabled ? 1 : 0);
+    appendSignaturePart(parts, settings.directDeleteEnabled ? 1 : 0);
     appendSignatureList(parts, rowTags);
     appendSignatureList(parts, settings.allKnownTags);
     appendSignaturePart(parts, settings.pinnedSessionKeys.includes(rowKey) ? 1 : 0);

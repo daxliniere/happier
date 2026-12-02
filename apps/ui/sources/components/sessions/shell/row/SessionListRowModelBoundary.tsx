@@ -343,6 +343,7 @@ const SessionListRowModelBoundaryContent = React.memo(function SessionListRowMod
             allKnownTags={rowModel.allKnownTags}
             onSetTags={onSetTags}
             tagsEnabled={rowModel.tagsEnabled}
+            directDeleteEnabled={rowModel.directDeleteEnabled}
             onSetSessionAppearance={props.onSetSessionAppearance}
             selected={rowModel.isSelected}
             isFirst={rowModel.adjacency.isFirst}

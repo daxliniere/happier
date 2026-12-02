@@ -110,6 +110,7 @@ export function useSessionRowActionMenu(params: Readonly<{
     activeTags: readonly string[];
     knownTags: readonly string[];
     tagsEnabled: boolean;
+    directDeleteEnabled?: boolean;
     onSetTags?: ((newTags: string[]) => void) | null;
     onTogglePinned?: (() => void) | null;
     onMoveToFolder?: () => void;
@@ -135,7 +136,7 @@ export function useSessionRowActionMenu(params: Readonly<{
     closeMenus?: () => void;
 }>): SessionRowActionMenuState {
     const target = params.target;
-    const directDeleteEnabled = useSetting('sessionListDirectDeleteEnabled');
+    const directDeleteEnabled = params.directDeleteEnabled === true;
     const [customColorPickerLoading, setCustomColorPickerLoading] = React.useState(false);
     const appearanceMenu = React.useMemo(
         () => (params.appearance ? { ...params.appearance, customPickerLoading: customColorPickerLoading } : null),
@@ -401,7 +402,8 @@ export function useSessionRowActionMenu(params: Readonly<{
     const contextMenuItems = React.useMemo((): DropdownMenuItem[] => {
         if (!params.isNativeMobile && !params.isMobileLayout) return [];
         const items: DropdownMenuItem[] = [];
-        if (params.selectionModeAvailable === true && typeof params.onEnterSelectionMode === 'function') {
+        const moreMenuOffersSelect = moreMenuItems.some((item) => item.id === 'selection.select');
+        if (!moreMenuOffersSelect && params.selectionModeAvailable === true && typeof params.onEnterSelectionMode === 'function') {
             items.push({
                 id: 'selection.select',
                 title: t('sessionsList.selectionSelectAction'),

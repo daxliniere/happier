@@ -138,6 +138,7 @@ type SessionItemBaseProps = Readonly<{
     allKnownTags?: readonly string[];
     onSetTags?: ((newTags: string[]) => void) | null;
     tagsEnabled?: boolean;
+    directDeleteEnabled?: boolean;
     /** The list's canonical session-colour writer; absent hides the row's colour action. */
     onSetSessionAppearance?: SetSessionAppearance | null;
     selected?: boolean;
@@ -735,6 +736,7 @@ const SessionItemContent = React.memo(
         allKnownTags,
         onSetTags,
         tagsEnabled,
+        directDeleteEnabled,
         onSetSessionAppearance,
         selected,
         isFirst,
@@ -1167,6 +1169,7 @@ const SessionItemContent = React.memo(
             activeTags,
             knownTags,
             tagsEnabled: tagsEnabled === true,
+            directDeleteEnabled: directDeleteEnabled === true,
             onSetTags,
             onTogglePinned,
             onMoveToFolder,
@@ -2016,6 +2019,7 @@ function SessionItemFromRowModel(props: SessionItemProps & { rowModel: SessionLi
             tags={itemProps.tags ?? [...rowModel.tags]}
             allKnownTags={itemProps.allKnownTags ?? [...rowModel.allKnownTags]}
             tagsEnabled={itemProps.tagsEnabled ?? rowModel.tagsEnabled}
+            directDeleteEnabled={itemProps.directDeleteEnabled ?? rowModel.directDeleteEnabled}
             selected={itemProps.selected ?? rowModel.isSelected}
             isFirst={itemProps.isFirst ?? rowModel.adjacency.isFirst}
             isLast={itemProps.isLast ?? rowModel.adjacency.isLast}
