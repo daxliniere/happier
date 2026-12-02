@@ -45,7 +45,7 @@
   "agents.AGENTS.opencode.whatItDoes.0": "OpenCode és l’agent de programació al terminal de SST, i porta la seva pròpia capa de proveïdors: l’apuntes a un model al qual ja tens accés i condueix aquest model contra el teu repositori. `happier opencode` executa el mateix binari amb les mateixes credencials d’`opencode auth`, al mateix directori.",
   "agents.AGENTS.opencode.whatItDoes.1": "Happier hi posa els dispositius. Una sessió que has començat en un terminal d’una habitació es pot llegir i respondre des d’un telèfon en una altra, i la transcripció es xifra al teu ordinador abans d’anar enlloc.",
   "agents.AGENTS.opencode.faq.0.q": "Cal que ja tingui OpenCode instal·lat?",
-  "agents.AGENTS.opencode.faq.0.a": "No necessàriament. Happier prefereix l’`opencode` del teu PATH, i pot instal·lar el paquet `opencode-ai` al seu propi directori si no n’hi ha cap. La teva instal·lació mai no es reemplaça ni s’actualitza a esquena teva.",
+  "agents.AGENTS.opencode.faq.0.a": "No necessàriament. Happier prefereix l’`opencode` del teu PATH, i pot instal·lar el paquet `@opencode/cli` al seu propi directori si no n’hi ha cap. La teva instal·lació mai no es reemplaça ni s’actualitza a esquena teva.",
   "agents.AGENTS.opencode.faq.1.q": "Happier canvia amb quin proveïdor parla OpenCode?",
   "agents.AGENTS.opencode.faq.1.a": "No. OpenCode manté la seva pròpia configuració de proveïdors i les seves pròpies credencials; Happier l’engega i llegeix la conversa. Si tens diversos proveïdors configurats a `opencode auth`, això continua sent el que decideix on va la petició.",
   "agents.AGENTS.opencode.faq.2.q": "Puc autoallotjar la part que transporta les meves sessions?",

@@ -45,7 +45,7 @@
   "agents.AGENTS.opencode.whatItDoes.0": "OpenCode 是 SST 的终端编码智能体，并且自带供应商层：你把它指向你已经有访问权限的模型，它就用那个模型来处理你的仓库。`happier opencode` 用同样的 `opencode auth` 凭据、在同样的目录里运行同样的可执行文件。",
   "agents.AGENTS.opencode.whatItDoes.1": "Happier 提供的是设备。你在某个房间的终端里开始的会话，可以在另一个房间用手机读取和回复，而对话记录在离开你的电脑之前就已在本机加密。",
   "agents.AGENTS.opencode.faq.0.q": "我需要事先装好 OpenCode 吗？",
-  "agents.AGENTS.opencode.faq.0.a": "不一定。Happier 优先使用你 PATH 上的 `opencode`，如果没有，它可以把 `opencode-ai` 包安装到自己的目录里。你自己的安装绝不会被背着你替换或升级。",
+  "agents.AGENTS.opencode.faq.0.a": "不一定。Happier 优先使用你 PATH 上的 `opencode`，如果没有，它可以把 `@opencode/cli` 包安装到自己的目录里。你自己的安装绝不会被背着你替换或升级。",
   "agents.AGENTS.opencode.faq.1.q": "Happier 会改变 OpenCode 连接哪个供应商吗？",
   "agents.AGENTS.opencode.faq.1.a": "不会。OpenCode 保留自己的供应商配置和自己的凭据；Happier 只是启动它并读取对话。如果你在 `opencode auth` 里设置了多个供应商，决定请求发往何处的仍然是它。",
   "agents.AGENTS.opencode.faq.2.q": "承载我会话的那部分可以自托管吗？",
