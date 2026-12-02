@@ -144,11 +144,11 @@ function restoreClaudeSelectionEnv(previous: string | undefined): void {
 
 describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
   it.each([
-    { utilization: 100, planType: null, providerLimitId: 'seven_day', invalid: false },
-    { utilization: 101, planType: null, providerLimitId: 'seven_day', invalid: true },
-    { utilization: Number.NaN, planType: null, providerLimitId: 'seven_day', invalid: true },
-    { utilization: 100, planType: '', providerLimitId: 'seven_day', invalid: true },
-    { utilization: 100, planType: null, providerLimitId: '', invalid: true },
+    { utilization: 100, planType: null, providerLimitId: 'seven_day', invalid: false as const },
+    { utilization: 101, planType: null, providerLimitId: 'seven_day', invalid: 'utilization' as const },
+    { utilization: Number.NaN, planType: null, providerLimitId: 'seven_day', invalid: 'utilization' as const },
+    { utilization: 100, planType: '', providerLimitId: 'seven_day', invalid: 'planType' as const },
+    { utilization: 100, planType: null, providerLimitId: '', invalid: 'providerLimitId' as const },
   ])('queues a terminal failure despite invalid optional provider values ($utilization, $planType, $providerLimitId)', async ({ utilization, planType, providerLimitId, invalid }) => {
     const previous = installClaudeSelectionEnv();
     const warn = vi.spyOn(logger, 'warnFile').mockImplementation(() => {});
@@ -192,7 +192,11 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
       expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty('providerObservedAtMs');
       expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty('sourceProviderAccountId');
       expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty('usageLimitNoteKind');
-      if (invalid) expect(failed.mutation.payload.issue).not.toHaveProperty('usageLimit');
+      // Only the invalid field is dropped; valid sibling diagnostics are preserved.
+      if (invalid) expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty(invalid);
+      if (invalid && invalid !== 'providerLimitId') {
+        expect(failed.mutation.payload.issue?.usageLimit).toMatchObject({ providerLimitId: 'seven_day' });
+      }
       expect(mockNotifyDaemonConnectedServiceRuntimeAuthFailure).toHaveBeenCalled();
       expect(lifecycle.hasActiveTurn()).toBe(false);
     } finally { restoreClaudeSelectionEnv(previous); warn.mockRestore(); }
