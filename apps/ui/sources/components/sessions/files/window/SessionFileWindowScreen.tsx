@@ -32,6 +32,7 @@ export function SessionFileWindowScreen(): React.ReactElement {
     const hydrationState = useHydrateSessionForRoute(sessionId, 'SessionFileWindow.ensureSessionVisible', hydrationOptions);
     const title = target?.path.split('/').at(-1) ?? '';
 
+    const screenOptions = React.useMemo(() => ({ headerShown: false, title }), [title]);
     let body: React.ReactElement;
     if (!target || isSessionRouteHydrationMissing(hydrationState)) {
         body = <SessionInvalidLinkFallback />;
@@ -54,7 +55,7 @@ export function SessionFileWindowScreen(): React.ReactElement {
 
     return (
         <View testID="session-file-window" style={{ flex: 1, backgroundColor: theme.colors.surface.base }}>
-            <Stack.Screen options={{ headerShown: false, title }} />
+            <Stack.Screen options={screenOptions} />
             {body}
         </View>
     );
