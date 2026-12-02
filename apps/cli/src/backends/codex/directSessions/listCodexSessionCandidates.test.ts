@@ -1,3 +1,4 @@
+import type { createReadStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, symlink, writeFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -374,17 +375,17 @@ describe('listCodexSessionCandidates', () => {
     await utimes(oldest, new Date('2026-01-01T00:00:00.000Z'), new Date('2026-01-01T00:00:00.000Z'));
     await utimes(offPageContinuation, new Date('2025-12-31T00:00:00.000Z'), new Date('2025-12-31T00:00:00.000Z'));
 
-    const offPageReads: Array<{ mock: { calls: ReadonlyArray<ReadonlyArray<unknown>> } }> = [];
-    vi.doMock('node:fs/promises', async (importOriginal) => {
-      const actual = await importOriginal<typeof import('node:fs/promises')>();
+    const offPageStreams: Array<ReturnType<typeof createReadStream>> = [];
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('node:fs')>();
       return {
         ...actual,
-        open: async (...args: Parameters<typeof actual.open>) => {
-          const handle = await actual.open(...args);
+        createReadStream: (...args: Parameters<typeof actual.createReadStream>) => {
+          const stream = actual.createReadStream(...args);
           if ([oldestSessionId, offPageContinuationThreadId].some((id) => String(args[0]).includes(id))) {
-            offPageReads.push(vi.spyOn(handle, 'read'));
+            offPageStreams.push(stream);
           }
-          return handle;
+          return stream;
         },
       };
     });
@@ -407,10 +408,10 @@ describe('listCodexSessionCandidates', () => {
       }),
     ]);
     expect(first.nextCursor).toBeTruthy();
-    // Source classification needs each head, but off-page transcript bodies must stay unread.
-    // rolloutDiscovery's metadata reader consumes one 4 KiB chunk for these short headers.
-    expect(offPageReads).toHaveLength(2);
-    expect(offPageReads.flatMap((spy) => spy.mock.calls).every((call) => typeof call[2] === 'number' && call[2] <= 4096)).toBe(true);
+    // Source classification needs each head, but off-page transcript bodies must stay unread:
+    // the head reader stops at the first newline, far short of the 256 KiB bodies.
+    expect(offPageStreams).toHaveLength(2);
+    expect(offPageStreams.every((stream) => stream.bytesRead <= 16 * 1024)).toBe(true);
   });
 
   it('matches search terms against surfaced session titles', async () => {
