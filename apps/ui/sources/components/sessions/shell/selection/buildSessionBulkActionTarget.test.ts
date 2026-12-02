@@ -72,6 +72,7 @@ function createSettings(params: Readonly<{
         showPinnedServerBadge: false,
         agentActivityCountEnabled: false,
         tagsEnabled: false,
+        directDeleteEnabled: false,
         sessionTagsByKey: {},
         allKnownTags: [],
         pinnedSessionKeys: [],

@@ -288,6 +288,7 @@ function createSessionRowModel(overrides: Partial<SessionListRowModel> = {}): Se
         tags: ['model-tag'],
         allKnownTags: ['model-tag', 'other-tag'],
         tagsEnabled: true,
+        directDeleteEnabled: false,
         currentUserId: 'u1',
         showServerBadge: true,
         compact: false,
