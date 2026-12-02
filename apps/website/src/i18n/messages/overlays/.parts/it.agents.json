@@ -45,7 +45,7 @@
   "agents.AGENTS.opencode.whatItDoes.0": "OpenCode è l’agente di coding da terminale di SST, e porta un proprio livello di provider: gli indichi un modello a cui hai già accesso e lui pilota quel modello sul tuo repository. `happier opencode` esegue lo stesso binario con le stesse credenziali di `opencode auth`, nella stessa directory.",
   "agents.AGENTS.opencode.whatItDoes.1": "Happier fornisce i dispositivi. Una sessione che hai avviato in un terminale in una stanza è leggibile e a cui puoi rispondere da un telefono in un’altra, e la trascrizione viene crittografata sul tuo computer prima di andare da qualsiasi parte.",
   "agents.AGENTS.opencode.faq.0.q": "Devo avere OpenCode già installato?",
-  "agents.AGENTS.opencode.faq.0.a": "Non necessariamente. Happier preferisce l’`opencode` presente nel tuo PATH, e può installare il pacchetto `opencode-ai` in una directory propria se non ce n’è uno. La tua installazione non viene mai sostituita o aggiornata a tua insaputa.",
+  "agents.AGENTS.opencode.faq.0.a": "Non necessariamente. Happier preferisce l’`opencode` presente nel tuo PATH, e può installare il pacchetto `@opencode/cli` in una directory propria se non ce n’è uno. La tua installazione non viene mai sostituita o aggiornata a tua insaputa.",
   "agents.AGENTS.opencode.faq.1.q": "Happier cambia con quale provider parla OpenCode?",
   "agents.AGENTS.opencode.faq.1.a": "No. OpenCode mantiene la propria configurazione dei provider e le proprie credenziali; Happier lo avvia e legge la conversazione. Se hai diversi provider configurati in `opencode auth`, è ancora quello a decidere dove va la richiesta.",
   "agents.AGENTS.opencode.faq.2.q": "Posso ospitare da me la parte che trasporta le mie sessioni?",

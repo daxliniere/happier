@@ -45,7 +45,7 @@
   "agents.AGENTS.opencode.whatItDoes.0": "OpenCode 是 SST 的終端機程式設計代理程式，並且自備供應商層：你把它指向你已經有權存取的模型，它就用那個模型面對你的儲存庫工作。`happier opencode` 執行相同的執行檔、使用相同的 `opencode auth` 憑證、在相同的目錄裡。",
   "agents.AGENTS.opencode.whatItDoes.1": "Happier 提供裝置。你在一個房間的終端機裡啟動的工作階段，可以在別的房間用手機閱讀和回覆，而對話紀錄在離開你的電腦之前就已加密。",
   "agents.AGENTS.opencode.faq.0.q": "我需要已經裝好 OpenCode 嗎？",
-  "agents.AGENTS.opencode.faq.0.a": "未必。Happier 優先使用你 PATH 上的 `opencode`，若沒有這樣一份，它可以把 `opencode-ai` 套件裝進自己的目錄。你自己的安裝絕不會在你背後被取代或升級。",
+  "agents.AGENTS.opencode.faq.0.a": "未必。Happier 優先使用你 PATH 上的 `opencode`，若沒有這樣一份，它可以把 `@opencode/cli` 套件裝進自己的目錄。你自己的安裝絕不會在你背後被取代或升級。",
   "agents.AGENTS.opencode.faq.1.q": "Happier 會改變 OpenCode 對接的供應商嗎？",
   "agents.AGENTS.opencode.faq.1.a": "不會。OpenCode 保有自己的供應商設定和自己的憑證；Happier 只是啟動它並讀取對話。如果你在 `opencode auth` 裡設定了數個供應商，決定請求去向的仍然是它。",
   "agents.AGENTS.opencode.faq.2.q": "承載我工作階段的那部分可以自行架設嗎？",
