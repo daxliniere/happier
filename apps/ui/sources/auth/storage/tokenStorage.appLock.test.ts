@@ -40,6 +40,7 @@ describe('TokenStorage (web) with the app lock', () => {
 
     afterEach(async () => {
         vi.restoreAllMocks();
+        vi.unstubAllGlobals();
         storage?.restore();
         storage = null;
     });
@@ -61,7 +62,9 @@ describe('TokenStorage (web) with the app lock', () => {
         expect(storedCredentialValues(storage).every((value) => !value.includes('token-a'))).toBe(true);
         await expect(TokenStorage.getCredentials()).resolves.toEqual({ token: 'token-a', secret: 'secret-a' });
 
-        // Simulate an app restart: no data key in memory until the password is entered.
+        // Simulate an app restart: no data key in memory until the password is entered. A restart
+        // leaves no other window open, so the old runtime's peer channel must not answer the new one.
+        vi.stubGlobal('BroadcastChannel', undefined);
         vi.resetModules();
         const restarted = await import('./tokenStorage');
         const restartedLock = await import('@/auth/appLock/appLockRuntime');
