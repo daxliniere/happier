@@ -301,11 +301,13 @@ describe('Session settings (Permissions entry)', () => {
         expect(screen.findRow('settings-session-providerUsageGauge-window-trigger')?.props.subtitle).toBe(
             'settingsSession.providerUsageGauge.windowSessionTitle',
         );
+        // 'automatic' (a40e65f39da) leads; the remaining windows follow the settings group's order.
         expect(dropdown?.props.items?.map((item: { id: string }) => item.id)).toEqual([
+            'automatic',
             'most_constrained',
+            'session',
             'daily',
             'weekly',
-            'session',
             'primary',
             'secondary',
         ]);

@@ -248,7 +248,8 @@ describe('emitAccountSettingChangedEvents', () => {
             previousSettings: settingsDefaults,
             nextSettings: {
                 ...settingsDefaults,
-                attachmentsUploadsMaxFileBytes: 100 * 1024 * 1024,
+                // The fork's default is 1 GiB ('large'); 20 MB crosses into the 'medium' bucket.
+                attachmentsUploadsMaxFileBytes: 20 * 1024 * 1024,
             },
             source: 'ui',
         });
@@ -261,8 +262,8 @@ describe('emitAccountSettingChangedEvents', () => {
                 identity_scope: 'person',
                 source: 'ui',
                 value_kind: 'bucket',
-                prev_value: 'medium',
-                next_value: 'large',
+                prev_value: 'large',
+                next_value: 'medium',
             }),
         );
         expect(mocks.tracking.flush).toHaveBeenCalledTimes(1);
