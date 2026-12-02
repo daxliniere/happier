@@ -200,8 +200,11 @@ describe('resolveConnectedServiceAuthForSpawn post-materialization resume reacha
     const credentials = makeLegacyCredentials();
     const now = 1_000_000;
     try {
+      const fakeCodex = await writeCodexStoreProofFixture(testRoot);
+      // Spawn validation resolves the Codex CLI itself; an explicit path keeps this independent of any installed codex.
       const processEnv = {
-        HAPPIER_CODEX_APP_SERVER_BIN: await writeCodexStoreProofFixture(testRoot),
+        HAPPIER_CODEX_APP_SERVER_BIN: fakeCodex,
+        HAPPIER_CODEX_PATH: fakeCodex,
         CODEX_HOME: sourceCodexHome,
       };
       await mkdir(join(sourceCodexHome, 'sessions'), { recursive: true });
