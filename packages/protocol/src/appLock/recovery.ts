@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lazySchema } from '../lazySchema.js';
 
 /**
  * Wire contract for app-lock email recovery.
@@ -29,41 +30,41 @@ export const APP_LOCK_RECOVERY_ROUTES = Object.freeze({
 /** Six-digit one-time code sent by email. */
 export const APP_LOCK_RECOVERY_CODE_LENGTH = 6;
 
-export const AppLockIdSchema = z.string().regex(/^[A-Za-z0-9_-]{22,64}$/);
+export const AppLockIdSchema = lazySchema(() => z.string().regex(/^[A-Za-z0-9_-]{22,64}$/));
 /** Base64 encoding of 32 random bytes. */
-export const AppLockRecoveryKeySchema = z.string().regex(/^[A-Za-z0-9+/]{43}=$/);
-export const AppLockRecoveryCodeSchema = z.string().regex(new RegExp(`^\\d{${APP_LOCK_RECOVERY_CODE_LENGTH}}$`));
-export const AppLockRecoveryEmailSchema = z.string().trim().max(191).email(); // 191 = MySQL VARCHAR default used by the server schema.
+export const AppLockRecoveryKeySchema = lazySchema(() => z.string().regex(/^[A-Za-z0-9+/]{43}=$/));
+export const AppLockRecoveryCodeSchema = lazySchema(() => z.string().regex(new RegExp(`^\\d{${APP_LOCK_RECOVERY_CODE_LENGTH}}$`)));
+export const AppLockRecoveryEmailSchema = lazySchema(() => z.string().trim().max(191).email()); // 191 = MySQL VARCHAR default used by the server schema.
 
-export const AppLockRecoveryRegisterRequestSchema = z.object({
+export const AppLockRecoveryRegisterRequestSchema = lazySchema(() => z.object({
     lockId: AppLockIdSchema,
     email: AppLockRecoveryEmailSchema,
     recoveryKey: AppLockRecoveryKeySchema,
-});
+}));
 export type AppLockRecoveryRegisterRequest = z.infer<typeof AppLockRecoveryRegisterRequestSchema>;
 
-export const AppLockRecoveryCodeRequestSchema = z.object({
+export const AppLockRecoveryCodeRequestSchema = lazySchema(() => z.object({
     lockId: AppLockIdSchema,
     code: AppLockRecoveryCodeSchema,
-});
+}));
 export type AppLockRecoveryCodeRequest = z.infer<typeof AppLockRecoveryCodeRequestSchema>;
 
-export const AppLockRecoveryLockRequestSchema = z.object({
+export const AppLockRecoveryLockRequestSchema = lazySchema(() => z.object({
     lockId: AppLockIdSchema,
-});
+}));
 export type AppLockRecoveryLockRequest = z.infer<typeof AppLockRecoveryLockRequestSchema>;
 
-export const AppLockRecoveryOkResponseSchema = z.object({ ok: z.literal(true) });
+export const AppLockRecoveryOkResponseSchema = lazySchema(() => z.object({ ok: z.literal(true) }));
 
-export const AppLockRecoveryRedeemResponseSchema = z.object({
+export const AppLockRecoveryRedeemResponseSchema = lazySchema(() => z.object({
     recoveryKey: AppLockRecoveryKeySchema,
-});
+}));
 export type AppLockRecoveryRedeemResponse = z.infer<typeof AppLockRecoveryRedeemResponseSchema>;
 
-export const AppLockMailSecuritySchema = z.enum(['tls', 'starttls', 'none']);
+export const AppLockMailSecuritySchema = lazySchema(() => z.enum(['tls', 'starttls', 'none']));
 export type AppLockMailSecurity = z.infer<typeof AppLockMailSecuritySchema>;
 
-export const AppLockMailSettingsInputSchema = z.object({
+export const AppLockMailSettingsInputSchema = lazySchema(() => z.object({
     /** Account-wide recovery recipient shared by every device lock. */
     recoveryEmail: AppLockRecoveryEmailSchema.optional(),
     host: z.string().trim().min(1).max(253),
@@ -75,10 +76,10 @@ export const AppLockMailSettingsInputSchema = z.object({
     /** Omit to keep the saved password. */
     password: z.string().max(1024).optional(),
     fromAddress: z.string().trim().min(3).max(320),
-});
+}));
 export type AppLockMailSettingsInput = z.infer<typeof AppLockMailSettingsInputSchema>;
 
-export const AppLockMailSettingsSchema = z.object({
+export const AppLockMailSettingsSchema = lazySchema(() => z.object({
     /** The one account-wide recipient used for every device's reset code and test email. */
     recoveryEmail: AppLockRecoveryEmailSchema.nullable(),
     host: z.string(),
@@ -87,12 +88,12 @@ export const AppLockMailSettingsSchema = z.object({
     username: z.string(),
     fromAddress: z.string(),
     hasPassword: z.boolean(),
-});
+}));
 export type AppLockMailSettings = z.infer<typeof AppLockMailSettingsSchema>;
 
-export const AppLockMailSettingsResponseSchema = z.object({
+export const AppLockMailSettingsResponseSchema = lazySchema(() => z.object({
     settings: AppLockMailSettingsSchema.nullable(),
-});
+}));
 export type AppLockMailSettingsResponse = z.infer<typeof AppLockMailSettingsResponseSchema>;
 
 export const APP_LOCK_RECOVERY_ERROR_CODES = [
@@ -108,9 +109,9 @@ export const APP_LOCK_RECOVERY_ERROR_CODES = [
 ] as const;
 export type AppLockRecoveryErrorCode = (typeof APP_LOCK_RECOVERY_ERROR_CODES)[number];
 
-export const AppLockRecoveryErrorResponseSchema = z.object({
+export const AppLockRecoveryErrorResponseSchema = lazySchema(() => z.object({
     error: z.enum(APP_LOCK_RECOVERY_ERROR_CODES),
     /** Seconds until another code may be requested, for `cooldown`. */
     retryAfterSeconds: z.number().int().nonnegative().optional(),
-});
+}));
 export type AppLockRecoveryErrorResponse = z.infer<typeof AppLockRecoveryErrorResponseSchema>;

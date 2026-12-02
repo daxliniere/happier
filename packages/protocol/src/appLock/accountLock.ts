@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { lazySchema } from '../lazySchema.js';
 
 /**
  * Account-wide app lock.
@@ -20,39 +21,39 @@ export const APP_LOCK_ACCOUNT_LOCK_ROUTES = Object.freeze({
     accountLock: '/v1/app-lock/account-lock',
 });
 
-export const AppLockKdfSchema = z.object({
+export const AppLockKdfSchema = lazySchema(() => z.object({
     alg: z.literal('scrypt'),
     N: z.number().int().positive(),
     r: z.number().int().positive(),
     p: z.number().int().positive(),
     salt: z.string().min(1).max(64),
-});
+}));
 export type AppLockKdf = z.infer<typeof AppLockKdfSchema>;
 
-export const AppLockAccountLockSchema = z.object({
+export const AppLockAccountLockSchema = lazySchema(() => z.object({
     /** Starts at 1 and increases by one on every re-wrap. */
     version: z.number().int().positive(),
     kdf: AppLockKdfSchema,
     passwordWrappedKey: z.string().min(1).max(256),
     deviceWrappedKey: z.string().min(1).max(256),
-});
+}));
 export type AppLockAccountLock = z.infer<typeof AppLockAccountLockSchema>;
 
-export const AppLockAccountLockResponseSchema = z.object({
+export const AppLockAccountLockResponseSchema = lazySchema(() => z.object({
     lock: AppLockAccountLockSchema.nullable(),
-});
+}));
 export type AppLockAccountLockResponse = z.infer<typeof AppLockAccountLockResponseSchema>;
 
-export const AppLockAccountLockPutRequestSchema = z.object({
+export const AppLockAccountLockPutRequestSchema = lazySchema(() => z.object({
     kdf: AppLockKdfSchema,
     passwordWrappedKey: z.string().min(1).max(256),
     deviceWrappedKey: z.string().min(1).max(256),
     /** The version the caller based this key on; `null` creates the account lock and fails if one exists. */
     expectedVersion: z.number().int().positive().nullable(),
-});
+}));
 export type AppLockAccountLockPutRequest = z.infer<typeof AppLockAccountLockPutRequestSchema>;
 
-export const AppLockAccountLockPutResponseSchema = z.object({
+export const AppLockAccountLockPutResponseSchema = lazySchema(() => z.object({
     version: z.number().int().positive(),
-});
+}));
 export type AppLockAccountLockPutResponse = z.infer<typeof AppLockAccountLockPutResponseSchema>;
