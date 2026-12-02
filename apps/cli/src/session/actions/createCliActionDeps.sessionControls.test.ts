@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { USAGE_LIMIT_RECOVERY_RESET_MARGIN_MS } from '@/session/usageLimitRecoveryControls/deriveUsageLimitRecoveryTiming';
 import type { Credentials } from '@/persistence';
 import { configuration } from '@/configuration';
 import {
@@ -1643,7 +1644,8 @@ describe('createCliActionDeps session controls', () => {
     });
 
     const result = await deps.sessionUsageLimitCheckNow?.({ sessionId: recoverySessionId, provider: 'codex' });
-    expect(result).toMatchObject({ ok: true, status: 'ready', sessionId: recoverySessionId });
+    // A timed fallback is only a wake to look for timing; it is not evidence that quota recovered.
+    expect(result).toMatchObject({ ok: true, status: usesTimedFallback ? 'waiting' : 'ready', sessionId: recoverySessionId });
     if (usesTimedFallback) expect(result).toMatchObject({ metadata: {
       sessionUsageLimitRecoveryV1: { status: 'waiting', attemptCount: 0 },
     } });
@@ -2018,7 +2020,7 @@ describe('createCliActionDeps session controls', () => {
       sessionId: 'sess_inactive',
       recovery: expect.objectContaining({
         status: 'waiting',
-        nextCheckAtMs: 1_700_000_060_000,
+        nextCheckAtMs: 1_700_000_060_000 + USAGE_LIMIT_RECOVERY_RESET_MARGIN_MS,
       }),
       runCheckNow: expect.any(Function),
     }));

@@ -87,7 +87,7 @@ function createParams(
 describe('openCodeUsageLimitRecoveryControlAdapter', () => {
   it('waits until retry-after-derived timing and keeps resetAtMs honest', async () => {
     const adapter = createOpenCodeUsageLimitRecoveryControlAdapter({
-      nowMs: () => 1_700_000_059_999,
+      nowMs: () => 1_700_000_064_999,
     });
 
     await expect(adapter.checkNow?.(createParams({
@@ -103,7 +103,7 @@ describe('openCodeUsageLimitRecoveryControlAdapter', () => {
         sessionUsageLimitRecoveryV1: {
           status: 'waiting',
           resetAtMs: null,
-          nextCheckAtMs: 1_700_000_060_000,
+          nextCheckAtMs: 1_700_000_065_000,
           attemptCount: 0,
           selectedAuth: {
             kind: 'profile',
@@ -117,7 +117,7 @@ describe('openCodeUsageLimitRecoveryControlAdapter', () => {
 
   it('marks recovery ready and pauses the consumed intent after the check time', async () => {
     const adapter = createOpenCodeUsageLimitRecoveryControlAdapter({
-      nowMs: () => 1_700_000_060_000,
+      nowMs: () => 1_700_000_065_000,
     });
 
     await expect(adapter.checkNow?.(createParams({
@@ -155,7 +155,7 @@ describe('openCodeUsageLimitRecoveryControlAdapter', () => {
       selectedAuth: { kind: 'native' },
     };
     const adapter = createOpenCodeUsageLimitRecoveryControlAdapter({
-      nowMs: () => 5_000,
+      nowMs: () => 2_000,
       processEnv: { HAPPIER_OPENCODE_USAGE_LIMIT_RECOVERY_FALLBACK_BACKOFF_MS: '3000' },
     });
 
@@ -165,11 +165,11 @@ describe('openCodeUsageLimitRecoveryControlAdapter', () => {
       [SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY]: intent,
     }))).resolves.toMatchObject({
       ok: true,
-      status: 'ready',
+      status: 'waiting',
       metadata: {
         sessionUsageLimitRecoveryV1: {
-          status: 'paused',
-          nextCheckAtMs: null,
+          status: 'waiting',
+          nextCheckAtMs: 4_000,
         },
       },
     });
