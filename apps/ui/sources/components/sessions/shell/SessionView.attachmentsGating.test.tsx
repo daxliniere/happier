@@ -98,8 +98,9 @@ installSessionShellCommonModuleMocks({
       router: { push: vi.fn(), back: vi.fn() },
       pathname: '/',
     }).module,
-  storage: async () =>
-    createStorageModuleStub({
+  storage: async () => {
+    const { localSettingsDefaults } = await import('@/sync/domains/settings/localSettings');
+    return createStorageModuleStub({
       storage: Object.assign(
         (
           selector?: (value: {
@@ -128,7 +129,7 @@ installSessionShellCommonModuleMocks({
       useLocalSetting: (key: string) => {
         if (key === 'uiMultiPanePanelsEnabled') return false;
         if (key === 'acknowledgedCliVersions') return [];
-        return null;
+        return (localSettingsDefaults as Record<string, unknown>)[key] ?? null;
       },
       useSessionPendingMessages: () => ({ messages: [] }),
       useSessionReviewCommentsDrafts: () => [],
@@ -143,7 +144,8 @@ installSessionShellCommonModuleMocks({
       useMachine: () => null,
       useLocalSettingMutable: () => [false, vi.fn()],
       useSettingMutable: () => [null, vi.fn()],
-    }),
+    });
+  },
 });
 
 vi.mock('react-native-reanimated', () => ({}));
