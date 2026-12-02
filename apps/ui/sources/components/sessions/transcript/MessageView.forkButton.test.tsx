@@ -426,9 +426,10 @@ describe('MessageView (fork button)', () => {
         <MessageView message={message} metadata={null} sessionId="s1" interaction={allowedInteraction} />,
       );
     });
-    expect(screen.tree.root.findAll(
+    // find() asserts exactly one outermost action; findAll() would also count its nested composite.
+    expect(screen.tree.root.find(
       (node) => node.props?.testID === 'transcript-message-fork:m1' && typeof node.props?.onPress === 'function',
-    )).toHaveLength(1);
+    )).toBeTruthy();
   });
 
   it('keeps the committed fork grant authoritative through an abandoned same-session denied render', async () => {

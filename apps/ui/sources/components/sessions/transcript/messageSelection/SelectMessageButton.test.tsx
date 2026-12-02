@@ -117,7 +117,7 @@ describe('SelectMessageButton', () => {
         await act(async () => {
             screen.findByProps({ testID: 'enter-other' }).props.onPress();
         });
-        expect(findAllPressablesByTestId(screen, 'select-m1')).toHaveLength(1);
+        // find() asserts exactly one outermost pressable; findAll() would also count the nested composite.
         expect(findPressableByTestId(screen, 'select-m1').props.accessibilityRole).toBe('checkbox');
         const uncheckedSelectionToggle = findPressableByTestId(screen, 'select-m1');
         expect(uncheckedSelectionToggle.props.accessibilityState).toEqual({ checked: false });

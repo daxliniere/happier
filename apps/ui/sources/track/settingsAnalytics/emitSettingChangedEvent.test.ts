@@ -244,11 +244,12 @@ describe('emitAccountSettingChangedEvents', () => {
     });
 
     it('captures bucketed numeric account settings through canonical analytics serializers', () => {
+        // Default (1 GiB) buckets to 'large'; 20 MiB buckets to 'medium' (see accountDisplaySettingDefinitions).
         emitAccountSettingChangedEvents({
             previousSettings: settingsDefaults,
             nextSettings: {
                 ...settingsDefaults,
-                attachmentsUploadsMaxFileBytes: 100 * 1024 * 1024,
+                attachmentsUploadsMaxFileBytes: 20 * 1024 * 1024,
             },
             source: 'ui',
         });
@@ -261,8 +262,8 @@ describe('emitAccountSettingChangedEvents', () => {
                 identity_scope: 'person',
                 source: 'ui',
                 value_kind: 'bucket',
-                prev_value: 'medium',
-                next_value: 'large',
+                prev_value: 'large',
+                next_value: 'medium',
             }),
         );
         expect(mocks.tracking.flush).toHaveBeenCalledTimes(1);
