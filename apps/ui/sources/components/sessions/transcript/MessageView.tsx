@@ -1462,7 +1462,7 @@ function AgentTextBlock(props: {
         )}
         </MarkdownOptionsHiddenContext.Provider>
         {replyOptionsDismissal === 'recorded' ? (
-          <Text style={styles.transcriptMarkdownText}>{t('tools.askUserQuestion.replyOptionsDismissed')}</Text>
+          <Text style={styles.replyOptionsDismissedText}>{t('tools.askUserQuestion.replyOptionsDismissed')}</Text>
         ) : null}
         {structuredReferences.length > 0 && !isStructuredOnly ? (
           <StructuredReferencesRow
@@ -2014,6 +2014,11 @@ const styles = StyleSheet.create((theme) => ({
   },
   transcriptMarkdownText: {
     ...transcriptMarkdownTextStyle,
+  },
+  // A subdued status line under the message, not message text.
+  replyOptionsDismissedText: {
+    ...transcriptMarkdownTextStyle,
+    color: theme.colors.text.secondary,
   },
   streamingPlainText: {
     color: theme.colors.text.primary,

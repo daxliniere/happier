@@ -7276,7 +7276,7 @@ deps: {
             turnDiffRecap: 'Recap dels canvis d’aquest torn',
         },
         askUserQuestion: {
-            replyOptionsDismissed: 'Descartat per l’usuari.',
+            replyOptionsDismissed: 'Suggeriment descartat per l’usuari',
             submit: 'Envia resposta',
             dismiss: 'Descarta la pregunta',
             dismissed: 'Pregunta descartada',

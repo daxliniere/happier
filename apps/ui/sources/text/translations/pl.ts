@@ -7719,7 +7719,7 @@ export const pl: TranslationStructure = {
       turnDiffRecap: "Podsumowanie zmian z tej tury",
     },
     askUserQuestion: {
-            replyOptionsDismissed: 'Odrzucono przez użytkownika.',
+            replyOptionsDismissed: 'Sugestia odrzucona przez użytkownika',
         submit: "Wyślij odpowiedź",
         dismiss: 'Odrzuć pytanie',
         dismissed: 'Pytanie odrzucone',

@@ -7699,7 +7699,7 @@ export const es: TranslationStructure = {
       turnDiffRecap: "Resumen de los cambios de este turno",
     },
     askUserQuestion: {
-            replyOptionsDismissed: 'El usuario ha descartado las opciones.',
+            replyOptionsDismissed: 'Sugerencia descartada por el usuario',
         submit: "Enviar respuesta",
         dismiss: 'Descartar pregunta',
         dismissed: 'Pregunta descartada',

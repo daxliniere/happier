@@ -7908,7 +7908,7 @@ localTailscale: {
       },
     },
     askUserQuestion: {
-            replyOptionsDismissed: 'ユーザーが閉じました。',
+            replyOptionsDismissed: '提案はユーザーが閉じました',
         submit: "回答を送信",
         dismiss: '質問を閉じる',
         dismissed: '質問を閉じました',

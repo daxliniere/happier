@@ -238,8 +238,15 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(options()).toHaveLength(0);
         expect(screen.findAllByType('EnrichedMarkdownText').map((node) => node.props.markdown))
             .toEqual(expect.arrayContaining(['Which direction?', 'Another question']));
-        expect(screen.findAll((node) => String(node.type) === 'Text'
-            && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed')).toHaveLength(1);
+        const dismissedNotes = screen.findAll((node) => String(node.type) === 'Text'
+            && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed');
+        expect(dismissedNotes).toHaveLength(1);
+        // The note is a subdued status line, not message text: it must use the theme's secondary ink.
+        const { createThemeFixture } = await import('@/dev/testkit/fixtures/themeFixtures');
+        const noteColor = [dismissedNotes[0]!.props.style].flat(Infinity)
+            .map((entry) => (entry as { color?: unknown } | null)?.color).filter(Boolean).at(-1);
+        const fixtureTheme = createThemeFixture() as { colors: { text: { secondary: string } } };
+        expect(noteColor).toBe(fixtureTheme.colors.text.secondary);
         expect(sync.submitMessage).not.toHaveBeenCalled();
         expect(Clipboard.setStringAsync).not.toHaveBeenCalled();
 

@@ -7702,7 +7702,7 @@ export const ru: TranslationStructure = {
       turnDiffRecap: "Сводка изменений за этот ход",
     },
     askUserQuestion: {
-            replyOptionsDismissed: 'Скрыто пользователем.',
+            replyOptionsDismissed: 'Подсказка скрыта пользователем',
         submit: "Отправить ответ",
         dismiss: 'Закрыть вопрос',
         dismissed: 'Вопрос закрыт',
