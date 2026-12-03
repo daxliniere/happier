@@ -1504,7 +1504,9 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 appearances,
                 currentWorkspace: item.workspace,
             });
-            const project = await openProjectMoveSheet({ targets, canRestore: current !== null });
+            const currentProjectPath = current?.rootPath
+                ?? (item.workspace?.t === 'workspaceScope' ? item.workspace.rootPath : undefined);
+            const project = await openProjectMoveSheet({ targets, canRestore: current !== null, currentProjectPath });
             if (project !== undefined) await setSessionProjectAssignmentForServer({ serverId: item.serverId, sessionId: item.session.id, project });
         } catch (error) {
             showMoveError(error);

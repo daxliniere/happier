@@ -5870,6 +5870,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         projectMoveSearch: '搜尋專案…',
         projectMoveVisualOnly: '僅變更顯示分組，工作目錄保持不變。',
         projectMoveRestore: '還原自動專案分組',
+        projectMoveCurrent: ({ project }: { project: string | null }) => project ? '目前的專案：' + project : '未指派專案',
         moveToWorkspaceRoot: '工作區根目錄',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,
