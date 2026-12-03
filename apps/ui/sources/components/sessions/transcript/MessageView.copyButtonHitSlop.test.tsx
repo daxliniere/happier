@@ -36,6 +36,10 @@ vi.mock('expo-clipboard', () => ({
     setStringAsync: vi.fn(async () => true),
 }));
 
+vi.mock('@/sync/sync', () => ({
+    sync: { submitMessage: vi.fn() },
+}));
+
 vi.mock('@expo/vector-icons', () => ({
     Ionicons: 'Ionicons',
     Octicons: 'Octicons',
@@ -179,6 +183,72 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(option).toBeDefined();
         await act(async () => { option.props.onLongPress(); });
         expect(Clipboard.setStringAsync).toHaveBeenCalledWith('Run command');
+    });
+
+    it('dismisses all suggested replies without sending the held reply', async () => {
+        platformState.os = 'android';
+        vi.resetModules();
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
+        const { storage } = await import('@/sync/domains/state/storage');
+        const { sync } = await import('@/sync/sync');
+        const Clipboard = await import('expo-clipboard');
+        vi.mocked(sync.submitMessage).mockClear();
+        vi.mocked(Clipboard.setStringAsync).mockClear();
+        const sessionId = 'reply-options-session';
+        const message = {
+            kind: 'agent-text', id: 'reply-options', localId: null, createdAt: 1, seq: 1,
+            text: 'Which direction?\n\n<options>\n<option>Run command</option>\n<option>Review first</option>\n</options>',
+        } satisfies Message;
+        const second = {
+            ...message, id: 'other-reply-options', createdAt: 2, seq: 2,
+            text: 'Another question\n\n<options>\n<option>Continue</option>\n</options>',
+        };
+        const next = {
+            ...message, id: 'next-reply-options', createdAt: 3, seq: 3,
+            text: 'Next question\n\n<options>\n<option>Proceed</option>\n</options>',
+        };
+        storage.getState().applyMessages(sessionId, [message, second].map((row) => ({
+            id: row.id,
+            seq: row.seq,
+            localId: row.localId,
+            createdAt: row.createdAt,
+            isSidechain: false,
+            role: 'agent',
+            content: [{ type: 'text', text: row.text, uuid: row.id, parentUUID: null }],
+        })));
+        const transcript = storage.getState().sessionMessages[sessionId];
+        const initialRows = transcript.messageIdsOldestFirst.map((id) => transcript.messagesById[id]);
+        expect(initialRows).toHaveLength(2);
+        const renderRows = (messages: readonly Message[]) => (
+            <TranscriptReplyOptionsProvider sessionId={sessionId}>
+                {messages.map((row) => <MessageView key={row.id} message={row} metadata={null} sessionId={sessionId}
+                    interaction={{ canSendMessages: true, canApprovePermissions: false }} />)}
+            </TranscriptReplyOptionsProvider>
+        );
+        const screen = await renderScreen(renderRows(initialRows));
+        const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function');
+        expect(options()).toHaveLength(3);
+
+        const { onLongPress, onPress } = options()[0].props;
+        await act(async () => { onLongPress(); onPress(); });
+
+        expect(options()).toHaveLength(0);
+        expect(screen.findAllByType('EnrichedMarkdownText').map((node) => node.props.markdown))
+            .toEqual(expect.arrayContaining(['Which direction?', 'Another question']));
+        expect(screen.findAll((node) => String(node.type) === 'Text'
+            && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed')).toHaveLength(1);
+        expect(sync.submitMessage).not.toHaveBeenCalled();
+        expect(Clipboard.setStringAsync).not.toHaveBeenCalled();
+
+        await screen.update(renderRows([initialRows[0], next]));
+        await screen.update(renderRows([...initialRows, next]));
+        expect(options()).toHaveLength(1);
+        await act(async () => { options()[0].props.onPress(); });
+        expect(sync.submitMessage).toHaveBeenCalledWith(sessionId, 'Proceed', undefined, undefined, {
+            callerSurface: 'message_option',
+        });
     });
 
     it.each(['user', 'structured-user', 'agent', 'web'] as const)(
