@@ -124,9 +124,14 @@ test.describe('ui e2e: historical native session references', () => {
       await waitForInitialAppUi({ page, timeoutMs: 120_000 });
       await page.getByTestId(`session-list-item-${sourceId}`).click();
       const inlineCode = page.getByTestId('markdown-enriched-run').locator('code').filter({ hasText: inlineUrl });
+      await expect(inlineCode).toBeVisible();
+      const codeBox = (await inlineCode.boundingBox())!;
       await inlineCode.dblclick();
       const copiedToast = page.getByTestId('markdown-inline-code-copied');
       await expect(copiedToast).toHaveText('Copied!');
+      const toastBox = (await copiedToast.boundingBox())!;
+      expect(toastBox.x).toBeGreaterThan(codeBox.x + codeBox.width);
+      expect(toastBox.y).toBeLessThan(codeBox.y + codeBox.height);
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(inlineUrl);
       await expect(copiedToast).toBeHidden();
     } catch (error) {

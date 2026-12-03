@@ -202,7 +202,9 @@ export const MarkdownViewRenderer = React.memo((props: MarkdownViewRendererProps
 
 function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.RefObject<View | null> }>) {
     const { copiedKey, markCopied } = useTemporaryCopyFeedback();
-    const [copiedTop, setCopiedTop] = React.useState(0);
+    const [anchor, setAnchor] = React.useState<DOMRect | null>(null);
+    const [position, setPosition] = React.useState<{ left: number; top: number } | null>(null);
+    const toastRef = React.useRef<HTMLDivElement>(null);
 
     React.useEffect(() => {
         const content = contentRef.current as unknown as HTMLElement | null;
@@ -216,11 +218,10 @@ function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.Ref
             const text = code.textContent;
             if (!text) return;
 
-            const top = code.getBoundingClientRect().top - content.getBoundingClientRect().top;
             event.stopPropagation();
             void setClipboardStringSafe(text).then((copied) => {
-                if (!copied || !content.isConnected) return;
-                setCopiedTop(top);
+                if (!copied || !content.isConnected || !content.contains(code)) return;
+                setAnchor(code.getBoundingClientRect());
                 markCopied();
             });
         };
@@ -229,14 +230,73 @@ function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.Ref
         return () => content.removeEventListener('dblclick', copyInlineCode);
     }, [contentRef, markCopied]);
 
+    React.useLayoutEffect(() => {
+        const content = contentRef.current as unknown as HTMLElement | null;
+        const pill = toastRef.current?.firstElementChild;
+        if (copiedKey === null || !content || !anchor || !pill) return;
+        const origin = content.getBoundingClientRect();
+        const { width, height } = pill.getBoundingClientRect();
+        const bounds = getCopyFeedbackBounds(content, origin);
+        const gap = 6;
+        const fitsOnRight = anchor.right + gap + width <= bounds.right;
+        const left = fitsOnRight ? anchor.right + gap : anchor.left;
+        const top = fitsOnRight
+            ? anchor.top + (anchor.height - height) / 2
+            : anchor.bottom + gap + height <= bounds.bottom
+                ? anchor.bottom + gap
+                : anchor.top - gap - height;
+
+        setPosition({
+            left: Math.max(bounds.left, Math.min(left, bounds.right - width)) - origin.left,
+            top: Math.max(bounds.top, Math.min(top, bounds.bottom - height)) - origin.top,
+        });
+    }, [anchor, contentRef, copiedKey]);
+
     return copiedKey === null ? null : (
-        <CopiedPill
-            visible
-            label={`${t('common.copied')}!`}
-            testID="markdown-inline-code-copied"
-            style={[styles.copyFeedback, { top: copiedTop }]}
-        />
+        <div
+            ref={toastRef}
+            style={{
+                position: 'absolute',
+                width: 'max-content',
+                pointerEvents: 'none',
+                visibility: position ? 'visible' : 'hidden',
+                left: position?.left ?? 0,
+                top: position?.top ?? 0,
+            }}
+        >
+            <CopiedPill visible label={`${t('common.copied')}!`} testID="markdown-inline-code-copied" />
+        </div>
     );
+}
+
+function getCopyFeedbackBounds(content: HTMLElement, origin: DOMRect) {
+    const { documentElement } = content.ownerDocument;
+    const bounds = {
+        left: Math.max(0, origin.left),
+        right: Math.min(documentElement.clientWidth || window.innerWidth, origin.right),
+        top: 0,
+        bottom: documentElement.clientHeight || window.innerHeight,
+    };
+
+    // The toast is a sibling of the Markdown content and shares its clipping ancestors.
+    for (let parent = content.parentElement; parent && parent !== documentElement; parent = parent.parentElement) {
+        const style = window.getComputedStyle(parent);
+        const overflowX = style.overflowX || style.overflow;
+        const overflowY = style.overflowY || style.overflow;
+        const clipsX = overflowX !== '' && overflowX !== 'visible';
+        const clipsY = overflowY !== '' && overflowY !== 'visible';
+        if (!clipsX && !clipsY) continue;
+        const rect = parent.getBoundingClientRect();
+        if (clipsX) {
+            bounds.left = Math.max(bounds.left, rect.left);
+            bounds.right = Math.min(bounds.right, rect.right);
+        }
+        if (clipsY) {
+            bounds.top = Math.max(bounds.top, rect.top);
+            bounds.bottom = Math.min(bounds.bottom, rect.bottom);
+        }
+    }
+    return bounds;
 }
 
 const styles = {
@@ -245,9 +305,5 @@ const styles = {
     },
     content: {
         width: '100%' as const,
-    },
-    copyFeedback: {
-        position: 'absolute' as const,
-        right: 0,
     },
 };

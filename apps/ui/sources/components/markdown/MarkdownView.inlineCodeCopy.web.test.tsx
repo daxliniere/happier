@@ -31,6 +31,16 @@ it('copies the whole inline code span on a double click and confirms a successfu
     document.body.append(container);
     const root = createRoot(container);
     const toast = () => container.querySelector('[data-testid="markdown-inline-code-copied"]');
+    const rect = (x: number, y: number, width: number, height: number) => new DOMRect(x, y, width, height);
+    let anchor = rect(85, 80, 100, 20);
+    container.style.overflow = 'auto';
+    const measure = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        if (this === container) return rect(40, 40, 300, 260);
+        if (this.matches('p > code')) return anchor;
+        if (this.getAttribute('data-testid') === 'markdown-inline-code-copied') return rect(0, 0, 76, 24);
+        if (this.getAttribute('data-testid') === 'markdown-static-render-content') return rect(40, 40, 300, 400);
+        return rect(0, 0, 0, 0);
+    });
     const click = async (selector: string, type: string) => {
         const target = container.querySelector(selector);
         expect(target).not.toBeNull();
@@ -55,8 +65,31 @@ it('copies the whole inline code span on a double click and confirms a successfu
         await click('p > code', 'dblclick');
         expect(setStringAsync).toHaveBeenCalledTimes(2);
         expect(toast()?.textContent).toBe('Copied!');
+
+        const position = () => {
+            const wrapper = toast()?.parentElement;
+            return { left: parseFloat(wrapper?.style.left ?? ''), top: parseFloat(wrapper?.style.top ?? '') };
+        };
+        const right = position();
+        expect(right.left + 40).toBeGreaterThan(anchor.right);
+        expect(right.top + 40).toBeLessThan(anchor.bottom);
+
+        anchor = rect(180, 80, 145, 20);
+        setStringAsync.mockResolvedValueOnce(true);
+        await click('p > code', 'dblclick');
+        const below = position();
+        expect(below.left + 40).toBe(anchor.left);
+        expect(below.top + 40).toBeGreaterThan(anchor.bottom);
+
+        anchor = rect(180, 270, 145, 20);
+        setStringAsync.mockResolvedValueOnce(true);
+        await click('p > code', 'dblclick');
+        const above = position();
+        expect(above.left + 40).toBe(anchor.left);
+        expect(above.top + 40 + 24).toBeLessThan(anchor.top);
     } finally {
         await act(async () => root.unmount());
+        measure.mockRestore();
         container.remove();
     }
 });
