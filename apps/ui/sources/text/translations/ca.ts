@@ -6475,6 +6475,7 @@ deps: {
         projectMoveSearch: 'Cerca projectes…',
         projectMoveVisualOnly: 'Només canvia l’organització visual. El directori de treball es manté.',
         projectMoveRestore: 'Restaura el projecte automàtic',
+        projectMoveCurrent: ({ project }: { project: string | null }) => project ? 'Projecte actual: ' + project : 'Cap projecte assignat',
         moveToWorkspaceRoot: "Arrel de l'espai de treball",
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,

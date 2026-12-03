@@ -6637,6 +6637,7 @@ export const zhHans: TranslationStructure = {
     projectMoveSearch: '搜索项目…',
     projectMoveVisualOnly: '仅更改显示分组，工作目录保持不变。',
     projectMoveRestore: '恢复自动项目分组',
+    projectMoveCurrent: ({ project }: { project: string | null }) => project ? '当前项目：' + project : '未分配项目',
     moveToWorkspaceRoot: '工作区根目录',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,
