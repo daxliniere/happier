@@ -195,6 +195,7 @@ describe('MessageView (copy button hitSlop)', () => {
         const Clipboard = await import('expo-clipboard');
         vi.mocked(sync.submitMessage).mockClear();
         vi.mocked(Clipboard.setStringAsync).mockClear();
+        storage.setState((state) => ({ settings: { ...state.settings, transcriptStreamingSmoothingEnabled: false } }));
         const sessionId = 'reply-options-session';
         const message = {
             kind: 'agent-text', id: 'reply-options', localId: null, createdAt: 1, seq: 1,
@@ -208,7 +209,8 @@ describe('MessageView (copy button hitSlop)', () => {
             ...message, id: 'next-reply-options', createdAt: 3, seq: 3,
             text: 'Next question\n\n<options>\n<option>Proceed</option>\n</options>',
         };
-        storage.getState().applyMessages(sessionId, [message, second].map((row) => ({
+        const incomplete = { ...next, text: next.text.replace('\n</options>', '') };
+        storage.getState().applyMessages(sessionId, [message, second, incomplete].map((row) => ({
             id: row.id,
             seq: row.seq,
             localId: row.localId,
@@ -218,15 +220,14 @@ describe('MessageView (copy button hitSlop)', () => {
             content: [{ type: 'text', text: row.text, uuid: row.id, parentUUID: null }],
         })));
         const transcript = storage.getState().sessionMessages[sessionId];
-        const initialRows = transcript.messageIdsOldestFirst.map((id) => transcript.messagesById[id]);
-        expect(initialRows).toHaveLength(2);
+        const [firstRow, secondRow, incompleteRow] = transcript.messageIdsOldestFirst.map((id) => transcript.messagesById[id]);
         const renderRows = (messages: readonly Message[]) => (
             <TranscriptReplyOptionsProvider sessionId={sessionId}>
                 {messages.map((row) => <MessageView key={row.id} message={row} metadata={null} sessionId={sessionId}
                     interaction={{ canSendMessages: true, canApprovePermissions: false }} />)}
             </TranscriptReplyOptionsProvider>
         );
-        const screen = await renderScreen(renderRows(initialRows));
+        const screen = await renderScreen(renderRows([firstRow, secondRow, incompleteRow]));
         const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
             && typeof node.props.onLongPress === 'function');
         expect(options()).toHaveLength(3);
@@ -242,8 +243,9 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(sync.submitMessage).not.toHaveBeenCalled();
         expect(Clipboard.setStringAsync).not.toHaveBeenCalled();
 
-        await screen.update(renderRows([initialRows[0], next]));
-        await screen.update(renderRows([...initialRows, next]));
+        const completedRow = { ...next, id: incompleteRow.id };
+        await screen.update(renderRows([firstRow, completedRow]));
+        await screen.update(renderRows([firstRow, secondRow, completedRow]));
         expect(options()).toHaveLength(1);
         await act(async () => { options()[0].props.onPress(); });
         expect(sync.submitMessage).toHaveBeenCalledWith(sessionId, 'Proceed', undefined, undefined, {

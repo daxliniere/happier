@@ -2,6 +2,7 @@ import * as React from 'react';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 
+import { splitMarkdownRenderSegments } from '@/components/markdown/rendering/splitMarkdownRenderSegments';
 import { storage } from '@/sync/domains/state/storage';
 import { useTranscriptRowLayoutMutation } from './measurement/TranscriptRowLayoutMutationContext';
 
@@ -19,7 +20,10 @@ function createReplyOptionsStore(sessionId: string) {
                 const dismissals = new Map(state.dismissals);
                 for (const id of transcript?.messageIdsOldestFirst ?? []) {
                     const message = transcript?.messagesById[id];
-                    if (message?.kind === 'agent-text' && message.text.includes('<option>') && !dismissals.has(id)) {
+                    if (dismissals.has(id) || message?.kind !== 'agent-text' || !message.text.includes('<option>')) continue;
+                    const segments = splitMarkdownRenderSegments({ markdown: message.text, streamingMode: 'static' });
+                    if (segments.some((segment) => segment.type === 'special-block'
+                        && segment.blocks.some((block) => block.type === 'options'))) {
                         dismissals.set(id, 'hidden');
                     }
                 }
