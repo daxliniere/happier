@@ -7260,6 +7260,7 @@ export const de: TranslationStructure = {
             cwd: ({ cwd }: { cwd: string }) => `📁 ${cwd}`,
         },
         askUserQuestion: {
+            replyOptionsDismissed: 'Vom Nutzer verworfen.',
             submit: 'Antwort senden',
             dismiss: 'Frage verwerfen',
             dismissed: 'Frage verworfen',
