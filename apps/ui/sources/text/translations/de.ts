@@ -6474,6 +6474,7 @@ export const de: TranslationStructure = {
         projectMoveSearch: 'Projekte suchen…',
         projectMoveVisualOnly: 'Ändert nur die visuelle Zuordnung. Das Arbeitsverzeichnis bleibt gleich.',
         projectMoveRestore: 'Automatisches Projekt wiederherstellen',
+        projectMoveCurrent: ({ project }: { project: string | null }) => project ? 'Aktuelles Projekt: ' + project : 'Kein Projekt zugeordnet',
         moveToWorkspaceRoot: 'Workspace-Root',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Verschiebe ' + item,

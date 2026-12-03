@@ -5761,6 +5761,7 @@ export const ru: TranslationStructure = {
     projectMoveSearch: 'Поиск проектов…',
     projectMoveVisualOnly: 'Меняется только визуальная группировка. Рабочая папка остаётся прежней.',
     projectMoveRestore: 'Восстановить автоматический проект',
+    projectMoveCurrent: ({ project }: { project: string | null }) => project ? 'Текущий проект: ' + project : 'Проект не назначен',
     moveToWorkspaceRoot: 'Корень рабочей области',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,

@@ -6837,6 +6837,7 @@ export const es: TranslationStructure = {
     projectMoveSearch: 'Buscar proyectos…',
     projectMoveVisualOnly: 'Solo cambia la organización visual. El directorio de trabajo sigue igual.',
     projectMoveRestore: 'Restaurar proyecto automático',
+    projectMoveCurrent: ({ project }: { project: string | null }) => project ? 'Proyecto actual: ' + project : 'Ningún proyecto asignado',
     moveToWorkspaceRoot: 'Raíz del espacio de trabajo',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,

@@ -7110,6 +7110,7 @@ localTailscale: {
     projectMoveSearch: 'プロジェクトを検索…',
     projectMoveVisualOnly: '表示上の分類のみ変更します。作業ディレクトリは変わりません。',
     projectMoveRestore: '自動プロジェクト分類に戻す',
+    projectMoveCurrent: ({ project }: { project: string | null }) => project ? '現在のプロジェクト：' + project : 'プロジェクト未割り当て',
     moveToWorkspaceRoot: 'ワークスペースのルート',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,

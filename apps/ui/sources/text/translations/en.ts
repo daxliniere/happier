@@ -6500,6 +6500,7 @@ export const en = {
         projectMoveSearch: 'Search projects…',
         projectMoveVisualOnly: 'Changes visual organisation only. Working directory stays the same.',
         projectMoveRestore: 'Restore automatic project',
+        projectMoveCurrent: ({ project }: { project: string | null }) => project ? 'Current project: ' + project : 'No project assigned',
         moveToWorkspaceRoot: 'Workspace root',
         sessionFallbackLabel: 'Session',
         moveSheetTitle: ({ item }: { item: string }) => 'Move ' + item,
