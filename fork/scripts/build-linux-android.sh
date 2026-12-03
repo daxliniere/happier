@@ -133,6 +133,12 @@ if [[ "$install" == 1 ]]; then
   [[ ! -L node_modules ]] || die "node_modules links to another checkout; use a checkout with its own install"
   stage install yarn install --frozen-lockfile || exit 1
 fi
+# node_modules moved between worktrees leave yarn "up to date", so the UI postinstall (patches, the
+# vendored md4c WASM, generated webview bundles) never ran: beta1.8.2's web app shipped the stock
+# Markdown parser that way. The postinstall is idempotent; always run it before packaging.
+if [[ -f "$repo/apps/ui/tools/postinstall.mjs" ]]; then
+  stage ui-postinstall bash -c 'cd "$1/apps/ui" && node tools/postinstall.mjs' _ "$repo" || exit 1
+fi
 stage packages yarn -s build:packages || exit 1
 if [[ "$only" != android ]]; then
   for component in server cli; do

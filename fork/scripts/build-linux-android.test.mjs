@@ -184,3 +184,30 @@ test('every build gets its own bundler cache directory and removes it afterwards
   assert.ok(dirs[0].length <= 40, `temp dir path is too long for a Unix socket: ${dirs[0]}`);
   assert.equal(existsSync(dirs[0]), false, 'the per-build temp dir must be removed');
 });
+
+test('the UI postinstall always runs before packaging, because moved node_modules skip it', t => {
+  const f = fixture(t);
+  // A moved node_modules leaves yarn "up to date", so its postinstall (vendored md4c WASM, patches)
+  // never ran; the beta1.8.2 web app shipped the stock Markdown parser that way.
+  f.put(join(f.repo, 'apps/ui/tools/postinstall.mjs'), `import { appendFileSync } from 'node:fs';\nappendFileSync(process.env.CALLS, 'ui-postinstall\\n');\n`);
+  spawnSync('git', ['-C', f.repo, 'add', '.']);
+  spawnSync('git', ['-C', f.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'ui postinstall']);
+  const result = f.run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  const calls = readFileSync(f.calls, 'utf8').split('\n');
+  const postinstall = calls.indexOf('ui-postinstall');
+  const server = calls.findIndex((line) => line.includes('release:build:binaries:server'));
+  assert.ok(postinstall !== -1, 'UI postinstall did not run');
+  assert.ok(postinstall < server, 'UI postinstall must run before the server web export');
+});
+
+test('a failing UI postinstall stops the build before anything is packaged', t => {
+  const f = fixture(t);
+  f.put(join(f.repo, 'apps/ui/tools/postinstall.mjs'), 'process.exit(3);\n');
+  spawnSync('git', ['-C', f.repo, 'add', '.']);
+  spawnSync('git', ['-C', f.repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'broken ui postinstall']);
+  const result = f.run();
+  assert.notEqual(result.status, 0);
+  const calls = existsSync(f.calls) ? readFileSync(f.calls, 'utf8') : '';
+  assert.ok(!calls.includes('release:build:binaries:server'));
+});
