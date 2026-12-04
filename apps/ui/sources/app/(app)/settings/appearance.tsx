@@ -626,6 +626,7 @@ export default React.memo(function AppearanceSettingsScreen() {
                     rightElement={
                         <Switch
                             value={headerLogoConnectionStatus}
+                            accessibilityLabel={t('settingsAppearance.headerLogoConnectionStatus')}
                             onValueChange={setHeaderLogoConnectionStatus}
                         />
                     }
