@@ -1,6 +1,6 @@
 import * as React from 'react';
 
-import { resolveWorkspaceFavicon, type WorkspaceFaviconResult } from '@/sync/ops/workspaceFavicon';
+import { resolveWorkspaceFavicon, subscribeToWorkspaceFaviconRefresh, type WorkspaceFaviconResult } from '@/sync/ops/workspaceFavicon';
 
 export function useWorkspaceFavicon(params: Readonly<{
     enabled: boolean;
@@ -29,21 +29,28 @@ export function useWorkspaceFavicon(params: Readonly<{
         const workspaceIdentity = [serverId ?? '', machineId, workspacePath].join('\0');
         if (workspaceIdentityRef.current !== workspaceIdentity) setFavicon(null);
         workspaceIdentityRef.current = workspaceIdentity;
-        void resolveWorkspaceFavicon({
+        const input = {
             enabled: params.enabled,
             serverId,
             machineId,
             workspacePath,
             relativePath,
-        }).then((result) => {
-            if (cancelled) return;
-            setFavicon(result.status === 'found' ? result : null);
-        }).catch(() => {
-            if (!cancelled) setFavicon(null);
-        });
+        };
+        let latest: Promise<WorkspaceFaviconResult>;
+        const readResult = (request: Promise<WorkspaceFaviconResult>) => {
+            latest = request;
+            void request.then((result) => {
+                if (!cancelled && latest === request) setFavicon(result.status === 'found' ? result : null);
+            }, () => {
+                if (!cancelled && latest === request) setFavicon(null);
+            });
+        };
+        const unsubscribe = subscribeToWorkspaceFaviconRefresh(input, readResult);
+        readResult(resolveWorkspaceFavicon(input));
 
         return () => {
             cancelled = true;
+            unsubscribe();
         };
     }, [params.enabled, serverId, machineId, workspacePath, relativePath]);
 

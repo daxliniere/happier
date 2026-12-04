@@ -23,9 +23,23 @@ export type ResolveWorkspaceFaviconInput = Readonly<{
 }>;
 
 const faviconCache = new Map<string, Promise<WorkspaceFaviconResult>>();
+type FaviconRefreshListener = (result: Promise<WorkspaceFaviconResult>) => void;
+const refreshListeners = new Map<string, Set<FaviconRefreshListener>>();
 
 export function clearWorkspaceFaviconCacheForTests(): void {
     faviconCache.clear();
+}
+
+/** Subscribe to explicit revalidation of the same icon, without polling the daemon. */
+export function subscribeToWorkspaceFaviconRefresh(input: ResolveWorkspaceFaviconInput, listener: FaviconRefreshListener): () => void {
+    const key = buildWorkspaceFaviconCacheKey(input);
+    const listeners = refreshListeners.get(key) ?? new Set<FaviconRefreshListener>();
+    listeners.add(listener);
+    refreshListeners.set(key, listeners);
+    return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) refreshListeners.delete(key);
+    };
 }
 
 export function resolveWorkspaceFavicon(input: ResolveWorkspaceFaviconInput): Promise<WorkspaceFaviconResult> {
@@ -42,6 +56,7 @@ export function resolveWorkspaceFavicon(input: ResolveWorkspaceFaviconInput): Pr
         throw error;
     });
     faviconCache.set(cacheKey, promise);
+    if (input.refresh) refreshListeners.get(cacheKey)?.forEach((listener) => listener(promise));
     return promise;
 }
 

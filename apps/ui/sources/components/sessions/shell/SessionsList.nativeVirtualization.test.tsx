@@ -550,7 +550,8 @@ vi.mock('expo-image', () => ({
     Image: 'Image',
 }));
 
-vi.mock('@/sync/ops/workspaceFavicon', () => ({
+vi.mock('@/sync/ops/workspaceFavicon', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@/sync/ops/workspaceFavicon')>(),
     resolveWorkspaceFavicon: resolveWorkspaceFaviconMock,
 }));
 

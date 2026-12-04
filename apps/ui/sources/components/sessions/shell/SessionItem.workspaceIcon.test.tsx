@@ -19,7 +19,10 @@ type SessionItemProps = Omit<
 vi.mock('react-native-reanimated', () => ({}));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
 const resolveWorkspaceFaviconMock = vi.hoisted(() => vi.fn());
-vi.mock('@/sync/ops/workspaceFavicon', () => ({ resolveWorkspaceFavicon: resolveWorkspaceFaviconMock }));
+vi.mock('@/sync/ops/workspaceFavicon', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@/sync/ops/workspaceFavicon')>(),
+    resolveWorkspaceFavicon: resolveWorkspaceFaviconMock,
+}));
 installSessionShellCommonModuleMocks({
     reactNative: async () => {
         const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
