@@ -5226,6 +5226,8 @@ localTailscale: {
       "セッションアバターにAIプロバイダーアイコンを表示",
     coloredUsageRings: "使用状況リングに色を付ける",
     coloredUsageRingsDescription: "残量が減るにつれてリングが緑（満タン）から赤（空）に変わります",
+    headerLogoConnectionStatus: "ロゴで接続状態を表示",
+    headerLogoConnectionStatusDescription: "接続状態に応じてロゴがグレー・緑・オレンジ・赤になり、タップで接続メニューを開きます。横のタイトルと接続テキストは非表示になります。この端末のみ。",
     compactSessionView: "コンパクトセッション表示",
     compactSessionViewDescription:
       "アクティブなセッションをコンパクトなレイアウトで表示",

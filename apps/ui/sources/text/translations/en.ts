@@ -4643,6 +4643,8 @@ export const en = {
         showFlavorIconsDescription: 'Display AI provider icons on session avatars',
         coloredUsageRings: "Coloured usage indicator rings",
         coloredUsageRingsDescription: "Rings turn from green (full) to red (empty) as usage runs down",
+        headerLogoConnectionStatus: "Logo shows connection status",
+        headerLogoConnectionStatusDescription: "The logo turns grey, green, orange or red with the connection, and opens the connection menu. Hides the title and connection text beside it. This device only.",
         compactSessionView: 'Compact Session View',
         compactSessionViewDescription: 'Show active sessions in a more compact layout',
         compactSessionViewMinimal: 'Minimal Compact View',

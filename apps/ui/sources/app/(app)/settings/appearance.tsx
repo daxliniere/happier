@@ -112,6 +112,7 @@ export default React.memo(function AppearanceSettingsScreen() {
     const [uiMultiPanePanelsEnabled, setUiMultiPanePanelsEnabled] = useLocalSettingMutable('uiMultiPanePanelsEnabled');
     const [uiBackdropBlurEnabled, setUiBackdropBlurEnabled] = useLocalSettingMutable('uiBackdropBlurEnabled');
     const [hapticsEnabled, setHapticsEnabled] = useLocalSettingMutable('hapticsEnabled');
+    const [headerLogoConnectionStatus, setHeaderLogoConnectionStatus] = useLocalSettingMutable('headerLogoConnectionStatus');
     const [sessionListUpdatedSessionAnimation, setSessionListUpdatedSessionAnimation] = useSettingMutable('sessionListUpdatedSessionAnimation');
     const [detailsPaneTabsBehavior, setDetailsPaneTabsBehavior] = useLocalSettingMutable('detailsPaneTabsBehavior');
     const [tabBarGitBadgeMode, setTabBarGitBadgeMode] = useSettingMutable('tabBarGitBadgeMode');
@@ -618,6 +619,19 @@ export default React.memo(function AppearanceSettingsScreen() {
                         />
                     }
                 />
+                <Item
+                    title={t('settingsAppearance.headerLogoConnectionStatus')}
+                    subtitle={t('settingsAppearance.headerLogoConnectionStatusDescription')}
+                    icon={<Icon name="pulse" size={29} color={theme.colors.accent.green} />}
+                    rightElement={
+                        <Switch
+                            value={headerLogoConnectionStatus}
+                            accessibilityLabel={t('settingsAppearance.headerLogoConnectionStatus')}
+                            onValueChange={setHeaderLogoConnectionStatus}
+                        />
+                    }
+                />
+
             </ItemGroup>
 
             {/* Loading indicator */}

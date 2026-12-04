@@ -4576,6 +4576,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         showFlavorIconsDescription: '在工作階段頭像上顯示 AI 提供者圖示',
         coloredUsageRings: "彩色用量環",
         coloredUsageRingsDescription: "隨著用量減少，圓環由綠色（充足）漸變為紅色（耗盡）",
+        headerLogoConnectionStatus: "用標誌顯示連線狀態",
+        headerLogoConnectionStatusDescription: "標誌會依連線狀態變為灰色、綠色、橙色或紅色，點按可開啟連線選單。旁邊的標題與連線文字將隱藏。僅限此裝置。",
         compactSessionView: '緊湊工作階段檢視',
         compactSessionViewDescription: '以更緊湊的版面配置顯示活躍工作階段',
         compactSessionViewMinimal: '極簡緊湊檢視',
