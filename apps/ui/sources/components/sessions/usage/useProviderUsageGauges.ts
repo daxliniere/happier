@@ -157,18 +157,18 @@ export function useProviderUsageGauges(params: Readonly<{
     const previousAccountsRef = React.useRef<ReadonlyMap<string, ProviderUsageAccount>>(new Map());
     const computedAccounts = React.useMemo(() => {
         const nowMs = nowServerMs();
+        const configuredProfileKeys = new Set(accountRequests.flatMap((request) => (
+            request.profileRef ? [`${request.profileRef.serviceId}/${request.profileRef.profileId}`] : []
+        )));
         // The connected login each entry is: its own profile, or for the native entry, the profile a
         // provisional usage record was observed through.
         const connectedProfileKeyOf = (request: AccountRequest, index: number): string | null => {
             if (request.profileRef) return `${request.profileRef.serviceId}/${request.profileRef.profileId}`;
             const source = resolved[index]?.displaySnapshotSource;
             return source?.kind === 'account_usage'
-                ? resolveProvisionalConnectedProfileKey(source.accountUsageSnapshot.accountSubject)
+                ? resolveProvisionalConnectedProfileKey(source.accountUsageSnapshot, configuredProfileKeys)
                 : null;
         };
-        const configuredProfileKeys = new Set(accountRequests.flatMap((request) => (
-            request.profileRef ? [`${request.profileRef.serviceId}/${request.profileRef.profileId}`] : []
-        )));
         // A provider without an identified account is only listed when it has evidence of its own:
         // figures, a limit report, or sessions that used it.
         const listed = accountRequests.map((request, index) => ({ request, index })).filter(({ request, index }) => {

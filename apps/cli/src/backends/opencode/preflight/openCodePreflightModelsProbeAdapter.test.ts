@@ -57,11 +57,12 @@ function writeFakeOpenCodeModelsJavaScriptEntrypoint(dir: string, stdoutLines: R
   return writeExecutableShimSync({ dir, fileName: 'opencode.js', contents });
 }
 
-function writeFakeOpenCodeV2ModelsJavaScriptEntrypoint(dir: string, response: unknown): string {
+function writeFakeOpenCodeV2ModelsJavaScriptEntrypoint(dir: string, response: unknown, plainModels = ''): string {
   const contents = [
     `const { writeFileSync } = require('node:fs');`,
     `const { join } = require('node:path');`,
     `const args = process.argv.slice(2);`,
+    `if (args[0] === 'models' && !args.includes('--verbose')) { process.stdout.write(${JSON.stringify(plainModels)}); process.exit(0); }`,
     `writeFileSync(join(${JSON.stringify(dir)}, 'invoked-v2.txt'), args.join(' '));`,
     `if (args[0] !== 'api' || args[1] !== 'get' || args[2] !== '/api/model' || !args.includes('--standalone')) process.exit(2);`,
     `process.stdout.write(${JSON.stringify(JSON.stringify(response))});`,
@@ -80,11 +81,11 @@ describe('openCodePreflightModelsProbeAdapter', () => {
   });
 
   it.each([
-    { models: [] },
-    { models: [{ id: 'image-only', providerID: 'example', capabilities: { input: ['image'] } }] },
-  ])('preserves an authoritative catalog with no selectable models ($models)', async ({ models }) => {
+    { models: [], plainModels: '' },
+    { models: [{ id: 'image-only', providerID: 'example', capabilities: { input: ['image'] } }], plainModels: 'example/image-only\n' },
+  ])('preserves an authoritative catalog with no selectable models ($models)', async ({ models, plainModels }) => {
     tempDir = makeTempDir('happier-opencode-preflight-empty-');
-    const fakeOpenCode = writeFakeOpenCodeV2ModelsJavaScriptEntrypoint(tempDir, { data: models });
+    const fakeOpenCode = writeFakeOpenCodeV2ModelsJavaScriptEntrypoint(tempDir, { data: models }, plainModels);
     const raw = await openCodePreflightModelsProbeAdapter.probeModelsRaw?.({
       cwd: tempDir,
       timeoutMs: 2_000,
