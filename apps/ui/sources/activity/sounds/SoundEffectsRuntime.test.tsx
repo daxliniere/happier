@@ -39,6 +39,7 @@ vi.mock('expo-audio', () => ({
             audio.played.push(source);
             audio.volumes.push(this.volume);
         },
+        pause: () => {},
         remove: () => {},
         addListener: () => ({ remove() {} }),
     }),
