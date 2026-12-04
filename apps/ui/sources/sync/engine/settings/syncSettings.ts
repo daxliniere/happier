@@ -3,6 +3,7 @@ import { canUseLegacyThemeProfiles, rememberThemeProfileMigration } from '@/sync
 import { tracking } from '@/track';
 import { HappyError } from '@/utils/errors/errors';
 import { applySettings, settingsDefaults, settingsParse, type Settings } from '@/sync/domains/settings/settings';
+import { mergeAccountSettingsDelta } from '@/sync/domains/settings/mergeAccountSettingsDelta';
 import { summarizeSettings, summarizeSettingsDelta, dbgSettings, isSettingsSyncDebugEnabled } from '@/sync/domains/settings/debugSettings';
 import {
     pickLocalOnlyAccountSettings,
@@ -944,7 +945,7 @@ export function applySettingsLocalDelta(params: {
     const deltaForServer = stripMigratedSessionOrganizationSettings(
         stripLocalOnlyAccountSettings(delta) as Record<string, unknown>,
     ) as Partial<Settings>;
-    const nextPending = { ...getPendingSettings(), ...deltaForServer };
+    const nextPending = mergeAccountSettingsDelta(getPendingSettings(), deltaForServer);
     if (Object.keys(deltaForServer).length > 0 && (params.durability === 'immediate' || params.themeProfileMigration)) {
         const scope = storage.getState().settingsScope;
         if (scope) {

@@ -1,5 +1,6 @@
 import type { Settings } from '@/sync/domains/settings/settings';
 import { stripLocalOnlyAccountSettings } from '@/sync/domains/settings/localOnlyAccountSettings';
+import { mergeAccountSettingsDelta } from '@/sync/domains/settings/mergeAccountSettingsDelta';
 import { areAccountSettingsJsonValuesEqual } from '@/sync/domains/settings/accountSettingsStructuralEquality';
 import { accountSettingsArrayEntrySchemas } from '@/sync/domains/settings/parse/accountSettingsPerEntryParsers';
 import { AIBackendProfileSchema } from '@/sync/domains/profiles/profileCompatibility';
@@ -52,7 +53,7 @@ function preserveUnreadableEntries(
     baseline: Record<string, unknown>,
     pending: Record<string, unknown>,
 ): Record<string, unknown> {
-    const merged = { ...baseline, ...pending };
+    const merged = mergeAccountSettingsDelta(baseline, pending);
     if (!Object.hasOwn(pending, 'secretBindingsByProfileId')
         && !Array.from(accountSettingsArrayEntrySchemas.keys()).some(key => Object.hasOwn(pending, key))) return merged;
     const unreadable = new Map<string, unknown[]>();
@@ -138,10 +139,17 @@ export function removeCommittedPendingSettings(
 ): Partial<Settings> {
     const nextPendingSettings: Partial<Settings> = {};
     for (const [key, currentValue] of Object.entries(currentPendingSettings)) {
+        if (key === 'modelOrderByBackendTargetKeyV1') continue;
         const submittedHasKey = Object.prototype.hasOwnProperty.call(submittedPendingSettings, key);
         const submittedValue = (submittedPendingSettings as Record<string, unknown>)[key];
         if (submittedHasKey && areAccountSettingsJsonValuesEqual(currentValue, submittedValue)) continue;
         (nextPendingSettings as Record<string, unknown>)[key] = currentValue;
+    }
+    const submittedOrders = submittedPendingSettings.modelOrderByBackendTargetKeyV1;
+    const remainingOrders = Object.entries(currentPendingSettings.modelOrderByBackendTargetKeyV1 ?? {})
+        .filter(([targetKey, order]) => !areAccountSettingsJsonValuesEqual(order, submittedOrders?.[targetKey]));
+    if (remainingOrders.length > 0) {
+        nextPendingSettings.modelOrderByBackendTargetKeyV1 = Object.fromEntries(remainingOrders);
     }
     return nextPendingSettings;
 }
