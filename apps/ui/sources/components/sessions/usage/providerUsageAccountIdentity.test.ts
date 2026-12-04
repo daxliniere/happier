@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveProviderUsageAccountIdentity, selectDistinctProviderUsageAccounts } from './providerUsageAccountIdentity';
+import { resolveProviderUsageAccountIdentity, resolveProvisionalConnectedProfileKey, selectDistinctProviderUsageAccounts } from './providerUsageAccountIdentity';
 
 describe('provider usage account identity', () => {
+    it('does not treat a native local credential reading as a connected profile', () => {
+        const subject = (profileId: string) => ({ kind: 'provisionalLocalSubject', mergeKey: `opencode-console:${profileId}` });
+        expect(resolveProvisionalConnectedProfileKey(subject(`native:${'a'.repeat(48)}`))).toBeNull();
+        expect(resolveProvisionalConnectedProfileKey(subject('work'))).toBe('opencode-console/work');
+    });
+
     it('lists every form under which a snapshot names its login', () => {
         expect(resolveProviderUsageAccountIdentity({ activeAccountId: 'acct-2', accountLabel: 'Claude2@Example.com' }))
             .toEqual(['id:acct-2', 'label:claude2@example.com']);

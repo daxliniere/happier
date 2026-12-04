@@ -93,6 +93,37 @@ describe('openCodePreflightModelsProbeAdapter', () => {
     expect(raw).toEqual([]);
   });
 
+  it.each([
+    { api: 'returns an empty list', apiScript: 'process.stdout.write(JSON.stringify({ data: [] }));' },
+    { api: 'fails and the verbose listing is unsupported', apiScript: 'process.exit(1);' },
+  ])('lists models from the plain CLI listing when the model API $api', async ({ apiScript }) => {
+    tempDir = makeTempDir('happier-opencode-preflight-plain-');
+    const fakeOpenCode = writeExecutableShimSync({
+      dir: tempDir,
+      fileName: 'opencode.js',
+      contents: [
+        `const args = process.argv.slice(2);`,
+        `if (args[0] === 'api') { ${apiScript} }`,
+        `else if (args[0] === 'models' && !args.includes('--verbose')) process.stdout.write('opencode-go/kimi-k3\\nopencode-go/glm-5.3\\n');`,
+        `else process.exit(1);`,
+      ].join('\n'),
+    });
+    process.env.PATH = '/usr/bin:/bin';
+    process.env.HAPPIER_OPENCODE_PATH = fakeOpenCode;
+
+    const raw = await openCodePreflightModelsProbeAdapter.probeModelsRaw?.({
+      cwd: tempDir,
+      timeoutMs: 5_000,
+      backendTarget: undefined,
+      accountSettings: null,
+    });
+
+    expect(raw).toEqual([
+      { id: 'opencode-go/kimi-k3', name: 'opencode-go/kimi-k3', description: 'opencode-go' },
+      { id: 'opencode-go/glm-5.3', name: 'opencode-go/glm-5.3', description: 'opencode-go' },
+    ]);
+  });
+
   it('reads rich model metadata from the released OpenCode V2 model API command', async () => {
     tempDir = makeTempDir('happier-opencode-preflight-models-v2-');
     const fakeOpenCode = writeFakeOpenCodeV2ModelsJavaScriptEntrypoint(tempDir, {

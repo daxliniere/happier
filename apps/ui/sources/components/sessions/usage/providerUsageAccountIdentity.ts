@@ -1,7 +1,10 @@
+import { isNativeLocalCredentialUsageSourceProfileId } from '@happier-dev/protocol';
+
 /**
  * The connected login (`serviceId/profileId`) a native usage record was observed through. The daemon
  * stores a connected login's reading that carries no provider account id as a provisional record
- * named after that profile, so such a record is that connected login, not a native one.
+ * named after that profile, so such a record is that connected login, not a native one. A reading
+ * through the provider CLI's own local credential (a personal OpenCode Go key) stays native.
  */
 export function resolveProvisionalConnectedProfileKey(subject: Readonly<{
     kind: string;
@@ -10,7 +13,9 @@ export function resolveProvisionalConnectedProfileKey(subject: Readonly<{
     if (subject?.kind !== 'provisionalLocalSubject' || !subject.mergeKey) return null;
     const separator = subject.mergeKey.indexOf(':');
     if (separator <= 0 || separator === subject.mergeKey.length - 1) return null;
-    return `${subject.mergeKey.slice(0, separator)}/${subject.mergeKey.slice(separator + 1)}`;
+    const profileId = subject.mergeKey.slice(separator + 1);
+    if (isNativeLocalCredentialUsageSourceProfileId(profileId)) return null;
+    return `${subject.mergeKey.slice(0, separator)}/${profileId}`;
 }
 
 /**
