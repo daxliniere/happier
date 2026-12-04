@@ -484,9 +484,9 @@ function buildClaudeRuntimeExtraUsageMeter(
 }
 
 /**
- * A rejection that names no window and carries no figure is the limit some measured window already
- * shows as exhausted; listing it too would show the same limit twice ("Usage limit — left"). It
- * stays only when nothing measured explains it, as the sole evidence that a limit was hit.
+ * A usage or rate-limit rejection that names no window and carries no figure can duplicate a
+ * measured exhausted window ("Usage limit — left"). Keep it when no measured window explains it.
+ * Provider capacity rejections are distinct from usage windows.
  */
 function withoutExplainedUnnamedRejection(
     meters: readonly ConnectedServiceQuotaSnapshotV1['meters'][number][],
@@ -494,8 +494,12 @@ function withoutExplainedUnnamedRejection(
     const explained = meters.some((meter) => meter.remainingPct === 0
         && meter.providerLimitId !== undefined && resolveClaudeUsageWindowLabel(meter.providerLimitId) !== null);
     if (!explained) return [...meters];
-    return meters.filter((meter) => meter.remainingPct !== null
-        || (meter.providerLimitId !== undefined && resolveClaudeUsageWindowLabel(meter.providerLimitId) !== null));
+    return meters.filter((meter) => {
+        const category = meter.details.limitCategory;
+        if (category !== 'usage_limit' && category !== 'rate_limit') return true;
+        return meter.remainingPct !== null
+            || (meter.providerLimitId !== undefined && resolveClaudeUsageWindowLabel(meter.providerLimitId) !== null);
+    });
 }
 
 /**

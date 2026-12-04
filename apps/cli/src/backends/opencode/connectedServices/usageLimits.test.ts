@@ -124,7 +124,7 @@ describe('mapOpenCodeUsageLimitsToQuotaSnapshot', () => {
     ]);
   });
 
-  it('falls back to the native personal Go key when the managed server has no Console data', async () => {
+  it('uses the personal Go key only for a native session when managed Console data is absent', async () => {
     const xdgDataHome = await writeNativeGoCredential();
     const fetchMock = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: Parameters<typeof fetch>[1]) => new Response(JSON.stringify({
       usage: {
@@ -134,17 +134,18 @@ describe('mapOpenCodeUsageLimitsToQuotaSnapshot', () => {
       },
     }), { status: 200, headers: { 'content-type': 'application/json' } }));
     vi.stubGlobal('fetch', fetchMock);
+    vi.stubEnv('HAPPIER_OPENCODE_SERVER_STATE_PATH', join(xdgDataHome, 'missing-managed-state.json'));
+    vi.stubEnv('XDG_DATA_HOME', xdgDataHome);
     try {
-      const snapshot = await fetchCurrentOpenCodeUsageSnapshot({
+      const request = {
         directory: '/workspace',
         now: 1_000,
         signal: AbortSignal.timeout(1_000),
-        env: {
-          XDG_DATA_HOME: xdgDataHome,
-          HAPPIER_OPENCODE_SERVER_STATE_PATH: join(xdgDataHome, 'missing-managed-state.json'),
-        },
-      });
+      };
+      await expect(fetchCurrentOpenCodeUsageSnapshot({ ...request, env: null })).resolves.toBeNull();
+      expect(fetchMock).not.toHaveBeenCalled();
 
+      const snapshot = await fetchCurrentOpenCodeUsageSnapshot(request);
       expect(snapshot?.providerId).toBe('opencode');
       expect(snapshot?.meters.map((meter) => [meter.meterId, meter.remainingPct])).toEqual([
         ['session', 46],
