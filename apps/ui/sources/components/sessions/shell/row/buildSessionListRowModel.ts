@@ -374,6 +374,7 @@ export function buildSessionListRowModel(input: BuildSessionListRowModelInput): 
             serverId,
             machineId: workspaceIconMachineId,
             workspacePath: workspaceIconRootPath,
+            ...(reachableDisplay?.workspaceKey ? { workspaceKey: reachableDisplay.workspaceKey } : {}),
             ...(reachableDisplay?.workspaceIconPath ? { relativePath: reachableDisplay.workspaceIconPath } : {}),
         }
         : null;

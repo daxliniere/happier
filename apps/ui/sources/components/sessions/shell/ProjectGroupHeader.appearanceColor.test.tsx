@@ -5,12 +5,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderScreen, standardCleanup } from '@/dev/testkit';
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
 import type { SessionAppearanceColor } from '@/sync/domains/session/organization/appearanceColor';
+import type { CustomModalShowConfig } from '@/modal/types';
+import type { WorkspaceIconDialog } from './WorkspaceIconDialog';
+import type { AttachmentFilePickerProps } from '@/components/sessions/attachments/AttachmentFilePicker.types';
 
 import { installSessionShellCommonModuleMocks } from './sessionShellTestHelpers';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
-const modalPromptMock = vi.hoisted(() => vi.fn(async (): Promise<string | null> => null));
+const modalShowMock = vi.hoisted(() => vi.fn((_config: unknown) => 'modal-id'));
 
 installSessionShellCommonModuleMocks({
     reactNative: async () => {
@@ -23,7 +26,7 @@ installSessionShellCommonModuleMocks({
     },
     modal: async () => {
         const { createModalModuleMock } = await import('@/dev/testkit/mocks/modal');
-        return createModalModuleMock({ spies: { prompt: modalPromptMock } }).module;
+        return createModalModuleMock({ spies: { show: modalShowMock } }).module;
     },
 });
 vi.mock('@/components/ui/forms/dropdown/DropdownMenu', () => ({
@@ -34,6 +37,10 @@ vi.mock('react-native-gesture-handler', () => ({
 }));
 vi.mock('expo-image', () => ({ Image: 'Image' }));
 vi.mock('./useWorkspaceFavicon', () => ({ useWorkspaceFavicon: () => null }));
+vi.mock('./useUploadedWorkspaceIcon', () => ({ useUploadedWorkspaceIcon: () => null }));
+vi.mock('@/components/sessions/attachments/AttachmentFilePicker', () => ({
+    AttachmentFilePicker: (props: AttachmentFilePickerProps) => React.createElement('AttachmentFilePicker', props),
+}));
 const resolveWorkspaceFaviconMock = vi.hoisted(() => vi.fn());
 vi.mock('@/sync/ops/workspaceFavicon', () => ({ resolveWorkspaceFavicon: resolveWorkspaceFaviconMock }));
 
@@ -73,6 +80,16 @@ async function renderHeader(item: ProjectHeaderItem, onSetWorkspaceColor = vi.fn
 
 function findWorkspaceMenu(screen: Awaited<ReturnType<typeof renderHeader>>['screen']) {
     return screen.root.find((node) => String(node.type) === 'DropdownMenu');
+}
+
+async function pressAction(screen: Awaited<ReturnType<typeof renderScreen>>, testID: string) {
+    await act(async () => screen.pressByTestId(testID));
+}
+
+function readIconDialog() {
+    const config = modalShowMock.mock.lastCall?.[0] as CustomModalShowConfig<typeof WorkspaceIconDialog> | undefined;
+    if (!config?.props) throw new Error('Expected the project icon dialog');
+    return { Component: config.component, props: config.props };
 }
 
 describe('ProjectGroupHeader colour', () => {
@@ -117,7 +134,6 @@ describe('ProjectGroupHeader colour', () => {
     it('sets and removes the project icon from the header menu', async () => {
         resolveWorkspaceFaviconMock.mockReset();
         resolveWorkspaceFaviconMock.mockResolvedValue({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
-        modalPromptMock.mockResolvedValueOnce('assets/icon.svg');
         const scoped = {
             workspaceScopeHint: { serverId: 'server_a', machineId: 'machine_a', rootPath: '/repo' },
         } satisfies Partial<ProjectHeaderItem>;
@@ -129,13 +145,17 @@ describe('ProjectGroupHeader colour', () => {
             await menu.props.onSelect('set-icon');
         });
 
+        const { Component, props } = readIconDialog();
+        const dialog = await renderScreen(<Component {...props} initialPath="assets/icon.svg" onClose={vi.fn()} />);
+        await pressAction(dialog, 'project-icon-save');
         expect(resolveWorkspaceFaviconMock).toHaveBeenCalledWith(expect.objectContaining({
             serverId: 'server_a',
             machineId: 'machine_a',
             workspacePath: '/repo',
             relativePath: 'assets/icon.svg',
         }));
-        expect(onSetWorkspaceIcon).toHaveBeenCalledWith('ws1', 'assets/icon.svg', { serverId: 'server_a' });
+        expect(onSetWorkspaceIcon).toHaveBeenCalledWith('ws1', { iconPath: 'assets/icon.svg', iconUri: null }, { serverId: 'server_a' });
+        await dialog.unmount();
         await screen.unmount();
 
         const removal = await renderHeader(createProjectHeader(null, { ...scoped, workspaceIconPath: 'assets/icon.svg' }));
@@ -144,34 +164,88 @@ describe('ProjectGroupHeader colour', () => {
         await act(async () => {
             await removalMenu.props.onSelect('reset-icon');
         });
-        expect(removal.onSetWorkspaceIcon).toHaveBeenCalledWith('ws1', null, { serverId: 'server_a' });
+        expect(removal.onSetWorkspaceIcon).toHaveBeenCalledWith('ws1', { iconPath: null, iconUri: null }, { serverId: 'server_a' });
         await removal.screen.unmount();
     });
 
-    it('does not let a slow icon lookup restore an icon the user removed meanwhile', async () => {
+    it('does not save a slow icon lookup after the dialog is closed', async () => {
         let finishLookup!: (value: unknown) => void;
         resolveWorkspaceFaviconMock.mockReset();
         resolveWorkspaceFaviconMock.mockReturnValue(new Promise((resolve) => { finishLookup = resolve; }));
-        modalPromptMock.mockResolvedValueOnce('assets/icon.svg');
         const { screen, onSetWorkspaceIcon } = await renderHeader(createProjectHeader(null, {
             workspaceScopeHint: { serverId: 'server_a', machineId: 'machine_a', rootPath: '/repo' },
             workspaceIconPath: 'assets/old.svg',
         } as Partial<ProjectHeaderItem>));
         const menu = findWorkspaceMenu(screen);
 
-        let setting!: Promise<unknown>;
         await act(async () => {
-            setting = menu.props.onSelect('set-icon');
+            await menu.props.onSelect('set-icon');
         });
+        const { Component, props } = readIconDialog();
+        const dialog = await renderScreen(<Component {...props} onClose={vi.fn()} />);
+        await pressAction(dialog, 'project-icon-save');
+        await dialog.unmount();
         await act(async () => {
             await menu.props.onSelect('reset-icon');
         });
         await act(async () => {
             finishLookup({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
-            await setting;
         });
 
-        expect(onSetWorkspaceIcon.mock.calls).toEqual([['ws1', null, { serverId: 'server_a' }]]);
+        expect(onSetWorkspaceIcon.mock.calls).toEqual([['ws1', { iconPath: null, iconUri: null }, { serverId: 'server_a' }]]);
         await screen.unmount();
+    });
+
+    it('saves a picked file in place of the existing upload and clears it from the dialog', async () => {
+        const { WorkspaceIconDialog } = await import('./WorkspaceIconDialog');
+        const onSave = vi.fn(async () => {});
+        const onClose = vi.fn();
+        const props = {
+            initialPath: null,
+            initialUpload: 'data:image/png;base64,iVBORw0KGgo=',
+            workspace: { serverId: 'server_a', machineId: 'machine_a', workspacePath: '/repo' },
+            onSave,
+            onClose,
+        };
+        const dialog = await renderScreen(<WorkspaceIconDialog {...props} />);
+        const picker = dialog.root.find((node) => String(node.type) === 'AttachmentFilePicker');
+        await act(async () => {
+            await picker.props.onAttachmentsPicked([
+                { kind: 'memory', name: 'new.gif', bytes: new TextEncoder().encode('GIF89a') },
+            ]);
+        });
+        expect(onSave).not.toHaveBeenCalled();
+        await pressAction(dialog, 'project-icon-save');
+        expect(onSave).toHaveBeenCalledWith({ iconPath: null, iconUri: 'data:image/gif;base64,R0lGODlh' });
+        expect(onClose).toHaveBeenCalledOnce();
+        await dialog.unmount();
+
+        const reopened = await renderScreen(<WorkspaceIconDialog {...props} />);
+        await pressAction(reopened, 'project-icon-clear');
+        expect(onSave).toHaveBeenLastCalledWith({ iconPath: null, iconUri: null });
+        await reopened.unmount();
+    });
+
+    it('drops an unsaved selection when the user cancels', async () => {
+        const { WorkspaceIconDialog } = await import('./WorkspaceIconDialog');
+        const onSave = vi.fn(async () => {});
+        const onClose = vi.fn();
+        const dialog = await renderScreen(<WorkspaceIconDialog
+            initialPath={null}
+            initialUpload={null}
+            workspace={{ machineId: 'machine_a', workspacePath: '/repo' }}
+            onSave={onSave}
+            onClose={onClose}
+        />);
+        const picker = dialog.root.find((node) => String(node.type) === 'AttachmentFilePicker');
+        await act(async () => {
+            await picker.props.onAttachmentsPicked([
+                { kind: 'memory', name: 'new.gif', bytes: new TextEncoder().encode('GIF89a') },
+            ]);
+        });
+        await pressAction(dialog, 'project-icon-cancel');
+        expect(onClose).toHaveBeenCalledOnce();
+        expect(onSave).not.toHaveBeenCalled();
+        await dialog.unmount();
     });
 });

@@ -246,6 +246,7 @@ function buildInputSignature(input: Readonly<{
     appendSignaturePart(parts, reachableDisplay?.machineId);
     appendSignaturePart(parts, reachableDisplay?.workspaceRootPath);
     appendSignaturePart(parts, reachableDisplay?.workspaceIconPath);
+    appendSignaturePart(parts, reachableDisplay?.workspaceKey);
     appendSignaturePart(parts, reachableDisplay?.workspaceSubtitleEllipsizeMode);
     appendSignaturePart(parts, settings.folderViewEnabled ? 1 : 0);
     appendSignaturePart(parts, settings.workspaceFaviconsEnabled !== false ? 1 : 0);

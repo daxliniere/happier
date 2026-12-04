@@ -332,6 +332,7 @@ function buildRowLabelSignature(labels: ReadonlyMap<string, string>): string {
 function buildReachableDisplaySignature(displayByKey: ReadonlyMap<string, Readonly<{
     machineId: string | null;
     machineLabel: string;
+    workspaceKey: string;
     workspaceRootPath: string;
     workspaceIconPath: string | null;
     workspaceSubtitle: string;
@@ -343,6 +344,7 @@ function buildReachableDisplaySignature(displayByKey: ReadonlyMap<string, Readon
             rowKey,
             display.machineId ?? '',
             display.machineLabel,
+            display.workspaceKey,
             display.workspaceRootPath,
             display.workspaceIconPath ?? '',
             display.workspaceSubtitle,
@@ -354,6 +356,7 @@ function buildReachableDisplaySignature(displayByKey: ReadonlyMap<string, Readon
 function buildReachableDisplayRecord(displayByKey: ReadonlyMap<string, Readonly<{
     machineId: string | null;
     machineLabel: string;
+    workspaceKey: string;
     workspaceRootPath: string;
     workspaceIconPath: string | null;
     workspaceSubtitle: string;
@@ -365,6 +368,7 @@ function buildReachableDisplayRecord(displayByKey: ReadonlyMap<string, Readonly<
         record[rowKey] = {
             machineId: display.machineId,
             machineLabel: display.machineLabel,
+            workspaceKey: display.workspaceKey,
             workspaceRootPath: display.workspaceRootPath,
             workspaceIconPath: display.workspaceIconPath,
             workspaceSubtitle: display.workspaceSubtitle,

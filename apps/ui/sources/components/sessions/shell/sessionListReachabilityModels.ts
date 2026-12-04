@@ -9,6 +9,7 @@ import { resolveServerWorkspaceDisplay } from '@/sync/domains/session/organizati
 type SessionReachableDisplay = Readonly<{
     machineId: string | null;
     machineLabel: string;
+    workspaceKey: string;
     workspaceRootPath: string;
     workspaceIconPath: string | null;
     workspaceSubtitle: string;
@@ -130,6 +131,7 @@ function buildSessionReachableDisplay(input: Readonly<{
     const display = {
         machineId: workspace.machineId,
         machineLabel: workspace.machineLabel,
+        workspaceKey: workspace.workspaceKey,
         workspaceRootPath: workspace.pathKey,
         workspaceIconPath: iconPath,
         workspaceSubtitle: label ?? workspace.displayTitle,

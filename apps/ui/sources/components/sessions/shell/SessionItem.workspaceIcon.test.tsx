@@ -3,6 +3,8 @@ import { act } from 'react-test-renderer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderScreen, standardCleanup } from '@/dev/testkit';
+import { buildSessionOrganizationLabelKey } from '@/sync/domains/session/organization/keys';
+import { storage } from '@/sync/domains/state/storageStore';
 import { createSessionItemTestRowModel, installSessionShellCommonModuleMocks } from './sessionShellTestHelpers';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -155,5 +157,45 @@ describe('SessionItem project icon', () => {
         expect(resolveWorkspaceFaviconMock).not.toHaveBeenCalled();
         expect(screen.root.findAllByType('Image' as any)).toHaveLength(0);
         await screen.unmount();
+    });
+
+    it('shows an uploaded icon from the row’s Home and refreshes it after replacement', async () => {
+        const previousLabels = storage.getState().sessionOrganizationLabelsByLabelKey;
+        const workspaceKey = 'wl_project';
+        const firstUri = 'data:image/png;base64,iVBORw0KGgo=';
+        const replacementUri = 'data:image/gif;base64,R0lGODlh';
+        const keyFor = (serverId: string) => buildSessionOrganizationLabelKey({ serverId, labelKind: 'workspace', scopeKey: workspaceKey });
+        const display = (iconUri: string) => ({
+            labelKind: 'workspace', scopeKey: workspaceKey, archivedAt: null, createdAt: 1, updatedAt: 1,
+            display: { t: 'plain', v: { iconUri } },
+        } as const);
+        storage.setState({
+            sessionOrganizationLabelsByLabelKey: {
+                [keyFor('server_a')]: display(firstUri),
+                [keyFor('server_b')]: display('data:image/jpeg;base64,/9j/'),
+            },
+        });
+        const screen = await renderRow({
+            identityDisplay: 'workspaceIcon',
+            workspaceIcon: { ...workspaceIcon, workspaceKey },
+            isIdentityLoading: false,
+        });
+        try {
+            const getIconSource = () => screen.root.find((node) => String(node.type) === 'Image').props.source;
+            expect(getIconSource()).toEqual({ uri: firstUri });
+            await act(async () => {
+                storage.setState((state) => ({
+                    sessionOrganizationLabelsByLabelKey: {
+                        ...state.sessionOrganizationLabelsByLabelKey,
+                        [keyFor('server_a')]: display(replacementUri),
+                    },
+                }));
+            });
+            expect(getIconSource()).toEqual({ uri: replacementUri });
+            expect(resolveWorkspaceFaviconMock).not.toHaveBeenCalled();
+        } finally {
+            await screen.unmount();
+            storage.setState({ sessionOrganizationLabelsByLabelKey: previousLabels });
+        }
     });
 });
