@@ -4,9 +4,26 @@ import { resolveProviderUsageAccountIdentity, resolveProvisionalConnectedProfile
 
 describe('provider usage account identity', () => {
     it('does not treat a native local credential reading as a connected profile', () => {
-        const subject = (profileId: string) => ({ kind: 'provisionalLocalSubject', mergeKey: `opencode-console:${profileId}` });
-        expect(resolveProvisionalConnectedProfileKey(subject(`native:${'a'.repeat(48)}`))).toBeNull();
-        expect(resolveProvisionalConnectedProfileKey(subject('work'))).toBe('opencode-console/work');
+        const profileId = `native:${'a'.repeat(48)}`;
+        const profileKey = `opencode-console/${profileId}`;
+        const snapshot = {
+            providerId: 'opencode',
+            source: 'providerHttp',
+            planLabel: 'OpenCode Go',
+            accountLabel: 'OpenCode Go',
+            accountSubject: {
+                kind: 'provisionalLocalSubject', id: `legacy-connected-service:opencode-console:${profileId}`,
+                mergeKey: `opencode-console:${profileId}`,
+            },
+        } as const;
+        const noConfiguredProfiles = new Set<string>();
+        expect(resolveProvisionalConnectedProfileKey(snapshot, noConfiguredProfiles)).toBeNull();
+        expect(resolveProvisionalConnectedProfileKey(snapshot, new Set([profileKey]))).toBe(profileKey);
+        expect(resolveProvisionalConnectedProfileKey({ ...snapshot, accountLabel: 'Work' }, noConfiguredProfiles)).toBe(profileKey);
+        expect(resolveProvisionalConnectedProfileKey({
+            ...snapshot,
+            accountSubject: { ...snapshot.accountSubject, mergeKey: 'opencode-console:work' },
+        }, noConfiguredProfiles)).toBe('opencode-console/work');
     });
 
     it('lists every form under which a snapshot names its login', () => {

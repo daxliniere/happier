@@ -166,7 +166,7 @@ async function runOpenCodeModelsProbeCommand(params: Readonly<{
   launch: OpenCodeCliLaunchSpec;
   args: readonly string[];
   parseOutput: (stdout: string) => OpenCodePreflightModelBlock[] | null;
-}>): Promise<unknown[] | null> {
+}>): Promise<OpenCodePreflightModelBlock[] | null> {
   const timeoutMs = Math.max(1, params.timeoutMs);
   const command = params.launch.command;
   const args = [...params.launch.args, ...params.args];
@@ -175,7 +175,7 @@ async function runOpenCodeModelsProbeCommand(params: Readonly<{
     let stdout = '';
     let settled = false;
 
-    const finish = (result: unknown[] | null) => {
+    const finish = (result: OpenCodePreflightModelBlock[] | null) => {
       if (settled) return;
       settled = true;
       resolve(result);
@@ -219,9 +219,7 @@ async function runOpenCodeModelsProbeCommand(params: Readonly<{
       clearTimeout(timer);
       if (typeof code !== 'number' || code !== 0) return finish(null);
 
-      const blocks = params.parseOutput(stdout);
-      if (!blocks) return finish(null);
-      finish(buildOpenCodePreflightModels(blocks));
+      finish(params.parseOutput(stdout));
     });
   });
 }
@@ -251,7 +249,7 @@ export const openCodePreflightModelsProbeAdapter: PreflightSessionControlsProbeA
     const probe = async (
       args: readonly string[],
       parseOutput: (stdout: string) => OpenCodePreflightModelBlock[] | null,
-    ): Promise<unknown[] | null> => {
+    ): Promise<OpenCodePreflightModelBlock[] | null> => {
       const remainingMs = deadlineMs - Date.now();
       if (remainingMs <= 0) return null;
       return await runOpenCodeModelsProbeCommand({
@@ -269,12 +267,14 @@ export const openCodePreflightModelsProbeAdapter: PreflightSessionControlsProbeA
       parseOpenCodeV2ModelsApiOutput,
     );
     if (apiModels) {
-      if (apiModels.length > 0) return apiModels;
+      if (apiModels.length > 0) return buildOpenCodePreflightModels(apiModels);
       // OpenCode 2 can answer an empty list (seen with a spent usage limit) while its CLI listing
       // still names the models.
-      return await probe(['models', '--standalone'], parseOpenCodeModelIdListOutput) ?? apiModels;
+      const listedModels = await probe(['models', '--standalone'], parseOpenCodeModelIdListOutput);
+      return buildOpenCodePreflightModels(listedModels ?? apiModels);
     }
-    return await probe(['models', '--verbose'], parseOpenCodeModelsVerboseOutput)
+    const legacyModels = await probe(['models', '--verbose'], parseOpenCodeModelsVerboseOutput)
       ?? await probe(['models'], parseOpenCodeModelIdListOutput);
+    return legacyModels === null ? null : buildOpenCodePreflightModels(legacyModels);
   },
 };

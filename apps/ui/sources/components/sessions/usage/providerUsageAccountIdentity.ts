@@ -1,4 +1,4 @@
-import { isNativeLocalCredentialUsageSourceProfileId } from '@happier-dev/protocol';
+import { isNativeLocalCredentialUsageSourceProfileId, type ProviderAccountUsageSnapshotV1 } from '@happier-dev/protocol';
 
 /**
  * The connected login (`serviceId/profileId`) a native usage record was observed through. The daemon
@@ -6,16 +6,25 @@ import { isNativeLocalCredentialUsageSourceProfileId } from '@happier-dev/protoc
  * named after that profile, so such a record is that connected login, not a native one. A reading
  * through the provider CLI's own local credential (a personal OpenCode Go key) stays native.
  */
-export function resolveProvisionalConnectedProfileKey(subject: Readonly<{
-    kind: string;
-    mergeKey?: string;
-}> | null | undefined): string | null {
-    if (subject?.kind !== 'provisionalLocalSubject' || !subject.mergeKey) return null;
+export function resolveProvisionalConnectedProfileKey(
+    snapshot: Pick<ProviderAccountUsageSnapshotV1, 'providerId' | 'source' | 'planLabel' | 'accountLabel' | 'accountSubject'>,
+    configuredProfileKeys: ReadonlySet<string>,
+): string | null {
+    const subject = snapshot.accountSubject;
+    if (subject.kind !== 'provisionalLocalSubject' || !subject.mergeKey) return null;
     const separator = subject.mergeKey.indexOf(':');
     if (separator <= 0 || separator === subject.mergeKey.length - 1) return null;
+    const serviceId = subject.mergeKey.slice(0, separator);
     const profileId = subject.mergeKey.slice(separator + 1);
-    if (isNativeLocalCredentialUsageSourceProfileId(profileId)) return null;
-    return `${subject.mergeKey.slice(0, separator)}/${profileId}`;
+    const profileKey = `${serviceId}/${profileId}`;
+    if (configuredProfileKeys.has(profileKey)) return profileKey;
+    // The personal Go endpoint supplies no workspace ID. Its adapter stamps both labels on
+    // the provider HTTP observation. A saved profile ID can itself have the native ID shape.
+    if (snapshot.providerId === 'opencode' && serviceId === 'opencode-console'
+        && snapshot.source === 'providerHttp'
+        && snapshot.planLabel === 'OpenCode Go' && snapshot.accountLabel === 'OpenCode Go'
+        && isNativeLocalCredentialUsageSourceProfileId(profileId)) return null;
+    return profileKey;
 }
 
 /**
