@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { useIsFocused } from '@react-navigation/native';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
+import { GestureDetector } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
 import { useLocalSearchParams } from 'expo-router';
 import { StyleSheet } from 'react-native-unistyles';
 import { buildBackendTargetKey, type BackendTargetRefV1 } from '@happier-dev/protocol';
@@ -16,12 +18,15 @@ import {
     type NewSessionCapabilityProbeContext,
 } from '@/components/sessions/new/modules/newSessionCapabilityProbeContext';
 import type { ModelOption } from '@/sync/domains/models/modelOptions';
+import { EMPTY_MODEL_ORDER, replaceModelOrderSlots, sortItemsByModelOrder } from '@/sync/domains/models/modelOrdering';
 import { DropdownMenu } from '@/components/ui/forms/dropdown/DropdownMenu';
 import { Switch } from '@/components/ui/forms/Switch';
+import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
 import { useLayoutMaxWidth } from '@/components/ui/layout/layout';
 import { FlashList } from '@/components/ui/lists/flashListCompat/FlashListCompat';
 import { Item } from '@/components/ui/lists/Item';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
+import { reorderFlatIds, useListInlineReorder } from '@/components/ui/lists/useListInlineReorder';
 import { TextInput } from '@/components/ui/text/Text';
 import { Modal } from '@/modal';
 import {
@@ -47,9 +52,50 @@ const EMPTY_MODELS = Object.freeze([]);
 const EMPTY_SESSIONS = Object.freeze([]);
 const EMPTY_CONTEXTS: readonly Readonly<{ contextKey: string; context: NewSessionCapabilityProbeContext | null }>[] = Object.freeze([]);
 
-function modelRowKey(group: ModelVisibilityGroup) {
-    return group.modelIds[0] ?? group.modelLabel;
+type ModelVisibilityRow = ModelVisibilityGroup & Readonly<{ id: string }>;
+
+function modelRowKey(row: ModelVisibilityRow) {
+    return row.id;
 }
+
+type ModelOrderHandleProps = Readonly<{
+    row: ModelVisibilityRow;
+    index: number;
+    gestureForRow: ReturnType<typeof useListInlineReorder<ModelVisibilityRow>>['gestureForRow'];
+    moveRow: (id: string, direction: -1 | 1) => void;
+}>;
+
+function ModelOrderHandle({ row, index, gestureForRow, moveRow }: ModelOrderHandleProps) {
+    const gesture = React.useMemo(() => gestureForRow(row.id, index), [gestureForRow, index, row.id]);
+    if (!gesture) return null;
+    return (
+        <GestureDetector gesture={gesture} touchAction="none">
+            <View
+                testID={`model-order-handle:${row.modelIds[0]}`}
+                style={styles.dragHandle}
+                accessible
+                accessibilityRole="adjustable"
+                accessibilityLabel={`${t('common.reorder')}: ${row.modelLabel}`}
+                accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+                onAccessibilityAction={({ nativeEvent }) => {
+                    if (nativeEvent.actionName === 'increment') moveRow(row.id, 1);
+                    if (nativeEvent.actionName === 'decrement') moveRow(row.id, -1);
+                }}
+                {...(Platform.OS === 'web' ? {
+                    tabIndex: 0 as const,
+                    onKeyDown: (event: { key: string; preventDefault: () => void }) => {
+                        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+                        event.preventDefault();
+                        moveRow(row.id, event.key === 'ArrowUp' ? -1 : 1);
+                    },
+                } : {})}
+            >
+                <Icon name="dots-six-vertical" size={ICON_SIZE.md} />
+            </View>
+        </GestureDetector>
+    );
+}
+
 
 /**
  * Probes one capability context that the default probe does not cover (a session's runtime
@@ -83,6 +129,7 @@ export function ModelVisibilitySettingsView() {
     const focused = useIsFocused();
     const settings = useSettings();
     const [hiddenModels, updateHiddenModels] = useSettingMutable('hiddenModelSelectionsV1');
+    const [modelOrders, updateModelOrders] = useSettingMutable('modelOrderByBackendTargetKeyV1');
     const machines = useAllMachines();
     const sessions = useSessions() ?? EMPTY_SESSIONS;
     const params = useLocalSearchParams<{ agentId?: string }>();
@@ -160,17 +207,42 @@ export function ModelVisibilitySettingsView() {
     }, [contextModels, hiddenModels, modelOptions, observedModels, provider, providerKey]);
     const outdatedModelIds = React.useMemo(() => selectOutdatedModelIds(allRows.map((row) => ({ value: row.modelId })))
         .filter((modelId) => allRows.some((row) => row.modelId === modelId && !row.hidden)), [allRows]);
-    const groups = React.useMemo(() => groupModelVisibilityRows(allRows), [allRows]);
+    const modelOrder = modelOrders[providerKey] ?? EMPTY_MODEL_ORDER;
+    const groups = React.useMemo(() => groupModelVisibilityRows(allRows).map((group) => ({
+        ...group,
+        id: JSON.stringify([providerKey, group.modelIds[0]]),
+    })), [allRows, providerKey]);
     const outdatedGroups = React.useMemo(
         () => groups.filter((group) => group.modelIds.some((modelId) => outdatedModelIds.includes(modelId))),
         [groups, outdatedModelIds],
     );
     const rows = React.useMemo(() => {
         const search = query.trim().toLowerCase();
-        if (!search) return groups;
-        return groups.filter(({ modelIds, modelLabel }) => modelLabel.toLowerCase().includes(search)
+        const ordered = sortItemsByModelOrder(groups, modelOrder, (group) => group.modelIds);
+        if (!search) return ordered;
+        return ordered.filter(({ modelIds, modelLabel }) => modelLabel.toLowerCase().includes(search)
             || modelIds.some((modelId) => modelId.toLowerCase().includes(search)));
-    }, [groups, query]);
+    }, [groups, modelOrder, query]);
+
+    const commitOrder = React.useCallback((ids: string[]) => {
+        const byId = new Map(rows.map((row) => [row.id, row]));
+        if (ids.some((id) => !byId.has(id))) return 'unchanged';
+        const saved = getStorage().getState().settings.modelOrderByBackendTargetKeyV1[providerKey] ?? EMPTY_MODEL_ORDER;
+        const ordered = sortItemsByModelOrder(groups, saved, (group) => group.modelIds);
+        const reordered = replaceModelOrderSlots(ordered, ids.map((id) => byId.get(id)!), modelRowKey);
+        const next = replaceModelOrderSlots(saved, reordered.flatMap((group) => group.modelIds), (id) => id);
+        updateModelOrders({ [providerKey]: next });
+        return 'applied';
+    }, [groups, providerKey, rows, updateModelOrders]);
+
+    const reorder = useListInlineReorder({ items: rows, enabled: rows.length > 1, onCommitOrder: commitOrder });
+    const { gestureForRow, animatedStyleForRow, onRowLayout } = reorder;
+    const moveRow = React.useCallback((id: string, direction: -1 | 1) => {
+        const index = rows.findIndex((row) => row.id === id);
+        const target = index + direction;
+        if (index < 0 || target < 0 || target >= rows.length) return;
+        commitOrder(reorderFlatIds(rows.map(modelRowKey), id, target));
+    }, [commitOrder, rows]);
 
     const changeVisibility = React.useCallback((models: readonly Pick<HiddenModelSelectionV1, 'modelId' | 'modelLabel'>[], hidden: boolean) => {
         let current = getStorage().getState().settings.hiddenModelSelectionsV1;
@@ -187,24 +259,29 @@ export function ModelVisibilitySettingsView() {
         );
     }, [changeVisibility, outdatedGroups]);
 
-    const renderRow = React.useCallback(({ item }: { item: ModelVisibilityGroup }) => (
-        <Item
-            title={item.modelLabel}
-            subtitle={item.modelIds.length === 1 && item.modelIds[0] === item.modelLabel ? undefined : item.modelIds.join(', ')}
-            showChevron={false}
-            rightElement={(
-                <Switch
-                    testID={`model-visibility-switch:${item.modelIds[0]}`}
-                    accessibilityLabel={t('modelVisibility.showModel', { model: item.modelLabel })}
-                    value={!item.hidden}
-                    onValueChange={(visible) => changeVisibility(
-                        item.modelIds.map((modelId) => ({ modelId, modelLabel: item.modelLabel })),
-                        !visible,
-                    )}
-                />
-            )}
-        />
-    ), [changeVisibility]);
+    const renderRow = React.useCallback(({ item, index }: { item: ModelVisibilityRow; index: number }) => (
+        <Animated.View style={animatedStyleForRow(item.id)} onLayout={(event) => onRowLayout(item.id, event)}>
+            <Item
+                title={item.modelLabel}
+                subtitle={item.modelIds.length === 1 && item.modelIds[0] === item.modelLabel ? undefined : item.modelIds.join(', ')}
+                showChevron={false}
+                rightElement={(
+                    <View style={styles.rowActions}>
+                        <Switch
+                            testID={`model-visibility-switch:${item.modelIds[0]}`}
+                            accessibilityLabel={t('modelVisibility.showModel', { model: item.modelLabel })}
+                            value={!item.hidden}
+                            onValueChange={(visible) => changeVisibility(
+                                item.modelIds.map((modelId) => ({ modelId, modelLabel: item.modelLabel })),
+                                !visible,
+                            )}
+                        />
+                        <ModelOrderHandle row={item} index={index} gestureForRow={gestureForRow} moveRow={moveRow} />
+                    </View>
+                )}
+            />
+        </Animated.View>
+    ), [animatedStyleForRow, changeVisibility, gestureForRow, moveRow, onRowLayout]);
 
     const canDiscover = provider && getAgentCore(provider.providerAgentId).model.dynamicProbe !== 'static-only';
     return (
@@ -222,9 +299,10 @@ export function ModelVisibilitySettingsView() {
                 />
             ))}
             <FlashList
-                data={rows}
+                data={reorder.frozenItems}
                 keyExtractor={modelRowKey}
                 renderItem={renderRow}
+                scrollEnabled={reorder.draggingId === null}
                 keyboardShouldPersistTaps="handled"
                 ListHeaderComponent={(
                     <>
@@ -356,5 +434,15 @@ const styles = StyleSheet.create((theme) => ({
         paddingVertical: 10,
         marginHorizontal: 12,
         marginBottom: 12,
+    },
+    rowActions: {
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    dragHandle: {
+        minWidth: 48,
+        minHeight: 48,
+        alignItems: 'center',
+        justifyContent: 'center',
     },
 }));

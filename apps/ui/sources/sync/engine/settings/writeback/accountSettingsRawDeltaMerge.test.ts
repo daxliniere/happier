@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import { AIBackendProfileSchema } from '@/sync/domains/profiles/profileCompatibility';
 import { buildProfileSaveSettingsDelta } from '@/sync/domains/profiles/profileMutations';
-import { settingsParse, type Settings } from '@/sync/domains/settings/settings';
+import { applySettings, settingsParse, type Settings } from '@/sync/domains/settings/settings';
 
-import { mergePendingSettingsIntoRawBaseline } from './accountSettingsRawDeltaMerge';
+import { mergePendingSettingsIntoRawBaseline, removeCommittedPendingSettings } from './accountSettingsRawDeltaMerge';
 
 function merge(rawBaseline: Record<string, unknown>, pendingSettings: Partial<Settings>) {
     return mergePendingSettingsIntoRawBaseline({
@@ -14,6 +14,22 @@ function merge(rawBaseline: Record<string, unknown>, pendingSettings: Partial<Se
 }
 
 describe('account settings collection writeback', () => {
+    it('preserves another provider’s newer model order when projecting and writing a pending reorder', () => {
+        const baseline = { modelOrderByBackendTargetKeyV1: { 'agent:claude': ['newer', 'older'], 'agent:codex': ['first', 'second'] } };
+        const pending = { modelOrderByBackendTargetKeyV1: { 'agent:codex': ['second', 'first'] } };
+        const expected = { 'agent:claude': ['newer', 'older'], 'agent:codex': ['second', 'first'] };
+        expect(applySettings(settingsParse(baseline), pending).modelOrderByBackendTargetKeyV1).toEqual(expected);
+        expect(merge(baseline, pending).modelOrderByBackendTargetKeyV1).toEqual(expected);
+    });
+
+    it('acknowledges only the model orders that were submitted and still match', () => {
+        const submitted = { modelOrderByBackendTargetKeyV1: { 'agent:codex': ['second', 'first'], 'agent:gemini': ['flash', 'pro'] } };
+        const pending = { modelOrderByBackendTargetKeyV1: { ...submitted.modelOrderByBackendTargetKeyV1, 'agent:gemini': ['pro', 'flash'], 'agent:claude': ['opus', 'sonnet'] } };
+        expect(removeCommittedPendingSettings(pending, submitted)).toEqual({
+            modelOrderByBackendTargetKeyV1: { 'agent:gemini': ['pro', 'flash'], 'agent:claude': ['opus', 'sonnet'] },
+        });
+    });
+
     it('preserves unreadable profiles and their pruned bindings across another profile save and deletion', () => {
         const visible = AIBackendProfileSchema.parse({ id: 'visible', name: 'Visible' });
         const unreadable = { id: 'unreadable', name: 'x'.repeat(101), futureField: { keep: true } };
