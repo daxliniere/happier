@@ -10671,7 +10671,7 @@ settingsSession: {
   },
 
     navigation: {
-        sessionDocumentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
+        documentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
       // Navigation titles and screen headers
       connectTerminal: "Подключить терминал",
       linkNewDevice: "Связать новое устройство",

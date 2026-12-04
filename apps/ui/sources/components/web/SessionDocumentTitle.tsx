@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { useGlobalSearchParams, useSegments } from 'expo-router';
+import { getSettingsDocumentPath } from '@/components/settings/navigation/getSettingsDocumentPath';
 import { readSessionRouteServerId } from '@/hooks/session/sessionRouteServerScope';
 import { areServerProfileIdentifiersEquivalent, resolveServerProfileScopeIdForIdentifier } from '@/sync/domains/server/serverProfiles';
 import { storage } from '@/sync/domains/state/storage';
@@ -33,7 +34,8 @@ export function SessionDocumentTitle({ enabled }: Readonly<{ enabled: boolean }>
         const row = items?.find((item) => item.type === 'session' && item.session.id === sessionId);
         return row?.type === 'session' && row.session.metadata ? getSessionName(row.session) : null;
     });
-    const title = name ? t('navigation.sessionDocumentTitle', { name }) : null;
+    const pageName = enabled ? name ?? getSettingsDocumentPath(segments, params) : null;
+    const title = pageName ? t('navigation.documentTitle', { name: pageName }) : null;
 
     const defaultTitle = React.useRef('');
     React.useEffect(() => {
