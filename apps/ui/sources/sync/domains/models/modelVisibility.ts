@@ -5,6 +5,7 @@ import type { AgentId } from '@/agents/catalog/catalog';
 import { opaqueSessionControlIdentifierSchema } from '@/sync/domains/sessionControl/opaqueIdentifiers';
 import { matchesSessionControlProvider, readSessionModelsState } from '@/sync/domains/sessionControl/readSessionControlMetadata';
 import type { Metadata } from '@/sync/domains/state/storageTypes';
+import { EMPTY_MODEL_ORDER, sortItemsByModelOrder } from './modelOrdering';
 
 export const HiddenModelSelectionV1Schema = z.object({
     backendTargetKey: BackendTargetKeySchema,
@@ -32,8 +33,10 @@ export function getHiddenModelIds(
 export function filterVisibleModelOptions<Option extends Readonly<{ value: string }>>(
     options: readonly Option[],
     hiddenIds: ReadonlySet<string>,
+    order: readonly string[] = EMPTY_MODEL_ORDER,
 ): readonly Option[] {
-    return hiddenIds.size === 0 ? options : options.filter((option) => !hiddenIds.has(option.value));
+    const visibleOptions = hiddenIds.size === 0 ? options : options.filter((option) => !hiddenIds.has(option.value));
+    return sortItemsByModelOrder(visibleOptions, order, (option) => [option.value]);
 }
 
 export function setModelHidden(

@@ -11,8 +11,9 @@ import { AgentInputModelDiscoveryDetail, type AgentInputModelDetailState } from 
 
 const invoke = vi.hoisted(() => vi.fn());
 const hiddenModels = vi.hoisted(() => ({ value: [] as { backendTargetKey: string; modelId: string }[] }));
+const modelOrder = vi.hoisted(() => ({ value: {} as Record<string, string[]> }));
 vi.mock('@/sync/domains/state/storage', () => installStorageModuleStub({
-    useSetting: () => hiddenModels.value,
+    useSetting: (key: string) => key === 'modelOrderByBackendTargetKeyV1' ? modelOrder.value : hiddenModels.value,
 })());
 vi.mock('@/sync/ops/capabilities', (importOriginal) => installCapabilitiesOpsModuleMock({ machineCapabilitiesInvoke: invoke })(importOriginal));
 
@@ -31,7 +32,32 @@ describe('AgentInputModelDiscoveryDetail', () => {
     beforeEach(() => {
         invoke.mockReset();
         hiddenModels.value = [];
+        modelOrder.value = {};
         resetDynamicModelProbeCacheForTests();
+    });
+
+    it('renders the saved backend order and restores a hidden model to its saved position', async () => {
+        modelOrder.value = { 'agent:codex': ['third', 'second', 'first'], 'agent:claude': ['first', 'second', 'third'] };
+        hiddenModels.value = [{ backendTargetKey: 'agent:codex', modelId: 'second' }];
+        const picker = <AgentInputEngineDetail
+            backendTargetKey="agent:codex"
+            modelOptions={['default', 'first', 'second', 'third', 'new'].map((value) => ({ value, label: value, description: '' }))}
+            onSelectModel={() => {}}
+        />;
+        const screen = await renderScreen(picker);
+        const optionIds = () => {
+            const columns = screen.tree.root.findAll((node) => (
+                typeof node.type === 'string' && node.props.testID?.startsWith('model-picker-overlay-column:')
+            ));
+            return columns.flatMap((column, columnIndex) => column.findAll((node) => (
+                typeof node.type === 'string' && node.props.testID?.startsWith('model-picker-overlay-option:')
+            )).map((node, rowIndex) => ({ id: node.props.testID.split(':')[1], index: rowIndex * columns.length + columnIndex })))
+                .sort((left, right) => left.index - right.index).map(({ id }) => id);
+        };
+        expect(optionIds()).toEqual(['default', 'third', 'first', 'new']);
+        hiddenModels.value = [];
+        await screen.update(<React.Fragment>{React.cloneElement(picker)}</React.Fragment>);
+        expect(optionIds()).toEqual(['default', 'third', 'second', 'first', 'new']);
     });
 
     it('keeps the requested model applicable while removing it from the refreshed running-session picker', async () => {

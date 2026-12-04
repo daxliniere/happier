@@ -15,6 +15,7 @@ import type {
 } from "@/sync/domains/sessionControl/configOptionsControl";
 import { t } from "@/text";
 import { useHiddenModelIds } from "@/hooks/models/useHiddenModelIds";
+import { useModelOrder } from "@/hooks/models/useModelOrder";
 import { findModelOptionForEffectiveModelId } from "@/sync/domains/models/modelOptions";
 import { filterVisibleModelOptions } from "@/sync/domains/models/modelVisibility";
 
@@ -101,6 +102,7 @@ function orderFavoriteModelOptionsFirst(
 
 export function AgentInputEngineDetail(props: AgentInputEngineDetailProps) {
   const hiddenModelIds = useHiddenModelIds(props.backendTargetKey);
+  const modelOrder = useModelOrder(props.backendTargetKey);
   const selectedModelId = props.selectedModelId ?? "default";
   const selectedOption = hiddenModelIds.size > 0 && props.modelOptions
     ? findModelOptionForEffectiveModelId(props.modelOptions, selectedModelId)
@@ -114,7 +116,7 @@ export function AgentInputEngineDetail(props: AgentInputEngineDetailProps) {
   const hasConfigSection = (props.configControls?.length ?? 0) > 0;
 
   const resolvedModelOptions = React.useMemo(() => {
-    const options = filterVisibleModelOptions(props.modelOptions ?? [], hiddenModelIds);
+    const options = filterVisibleModelOptions(props.modelOptions ?? [], hiddenModelIds, modelOrder);
     const shouldShowDescriptions = options.some(
       (option) =>
         option.value !== "default" &&
@@ -131,7 +133,7 @@ export function AgentInputEngineDetail(props: AgentInputEngineDetailProps) {
     }) : options;
 
     return orderFavoriteModelOptionsFirst(describedOptions, props.favoriteModelValues);
-  }, [hiddenModelIds, props.favoriteModelValues, props.modelOptions]);
+  }, [hiddenModelIds, modelOrder, props.favoriteModelValues, props.modelOptions]);
 
   const favoriteOptions = React.useMemo<OptionPickerFavoriteOptions | undefined>(() => {
     if (!props.onToggleFavoriteModel || !props.favoriteModelValues) {
