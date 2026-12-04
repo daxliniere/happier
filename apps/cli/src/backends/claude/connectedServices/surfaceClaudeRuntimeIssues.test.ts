@@ -565,7 +565,10 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
     } finally { restoreClaudeSelectionEnv(previous); }
   });
 
-  it('does not add an unnamed, unmeasured limit beside the exhausted window that explains it', async () => {
+  it.each([
+    { category: 'usage_limit', rejectionMeters: [] },
+    { category: 'capacity', rejectionMeters: [['capacity', null]] },
+  ] as const)('keeps only distinct $category evidence beside an exhausted usage window', async ({ category, rejectionMeters }) => {
     const previous = process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
     delete process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
     const failTurn = createClaudeFailTurnSpy();
@@ -581,10 +584,11 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
       ], '[review]');
       // The rejection names no window and carries no figure.
       await surfaceClaudeRateLimitRuntimeIssue(session, {
-        ...window, limitCategory: 'usage_limit', providerLimitId: undefined, utilization: null,
+        ...window, limitCategory: category, providerLimitId: undefined, utilization: null,
       }, '[review]');
       expect(ConnectedServiceQuotaSnapshotV1Schema.parse(mockNotifyDaemonConnectedServiceQuotaSnapshot.mock.lastCall?.[0].snapshot).meters
         .map((meter) => [meter.meterId, meter.remainingPct])).toEqual([
+        ...rejectionMeters,
         ['five_hour', 0],
         ['seven_day', 85],
       ]);
