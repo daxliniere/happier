@@ -19,6 +19,7 @@ export type ResolveWorkspaceFaviconInput = Readonly<{
     serverId?: string | null;
     enabled?: boolean;
     timeoutMs?: number | null;
+    refresh?: boolean;
 }>;
 
 const faviconCache = new Map<string, Promise<WorkspaceFaviconResult>>();
@@ -31,13 +32,13 @@ export function resolveWorkspaceFavicon(input: ResolveWorkspaceFaviconInput): Pr
     if (input.enabled === false) return Promise.resolve({ status: 'disabled' });
     const cacheKey = buildWorkspaceFaviconCacheKey(input);
     const cached = faviconCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached && !input.refresh) return cached;
 
     const promise = resolveWorkspaceFaviconUncached(input).then((result) => {
         if (input.relativePath && result.status === 'missing' && faviconCache.get(cacheKey) === promise) faviconCache.delete(cacheKey);
         return result;
     }, (error: unknown) => {
-        faviconCache.delete(cacheKey);
+        if (faviconCache.get(cacheKey) === promise) faviconCache.delete(cacheKey);
         throw error;
     });
     faviconCache.set(cacheKey, promise);
