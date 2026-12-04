@@ -120,6 +120,16 @@ function parseOpenCodeV2ModelsApiOutput(outputRaw: string): OpenCodePreflightMod
   return parsed.length > 0 ? parsed : null;
 }
 
+/** `opencode models`: one `provider/model` id per line, with no metadata. */
+function parseOpenCodeModelIdListOutput(outputRaw: string): OpenCodePreflightModelBlock[] | null {
+  const lines = outputRaw.split('\n').map((line) => line.trim()).filter(Boolean);
+  const parsed = lines.flatMap((fullId): OpenCodePreflightModelBlock[] => {
+    const model = /\s/u.test(fullId) ? null : parseOpenCodeModelId(fullId);
+    return model ? [{ fullId, record: { id: model.modelID, providerID: model.providerID } }] : [];
+  });
+  return parsed.length > 0 && parsed.length === lines.length ? parsed : null;
+}
+
 function buildOpenCodePreflightModels(
   blocks: readonly OpenCodePreflightModelBlock[],
 ): unknown[] {
@@ -156,7 +166,7 @@ async function runOpenCodeModelsProbeCommand(params: Readonly<{
   launch: OpenCodeCliLaunchSpec;
   args: readonly string[];
   parseOutput: (stdout: string) => OpenCodePreflightModelBlock[] | null;
-}>): Promise<unknown[] | null> {
+}>): Promise<OpenCodePreflightModelBlock[] | null> {
   const timeoutMs = Math.max(1, params.timeoutMs);
   const command = params.launch.command;
   const args = [...params.launch.args, ...params.args];
@@ -165,7 +175,7 @@ async function runOpenCodeModelsProbeCommand(params: Readonly<{
     let stdout = '';
     let settled = false;
 
-    const finish = (result: unknown[] | null) => {
+    const finish = (result: OpenCodePreflightModelBlock[] | null) => {
       if (settled) return;
       settled = true;
       resolve(result);
@@ -209,9 +219,7 @@ async function runOpenCodeModelsProbeCommand(params: Readonly<{
       clearTimeout(timer);
       if (typeof code !== 'number' || code !== 0) return finish(null);
 
-      const blocks = params.parseOutput(stdout);
-      if (!blocks) return finish(null);
-      finish(buildOpenCodePreflightModels(blocks));
+      finish(params.parseOutput(stdout));
     });
   });
 }
@@ -241,7 +249,7 @@ export const openCodePreflightModelsProbeAdapter: PreflightSessionControlsProbeA
     const probe = async (
       args: readonly string[],
       parseOutput: (stdout: string) => OpenCodePreflightModelBlock[] | null,
-    ): Promise<unknown[] | null> => {
+    ): Promise<OpenCodePreflightModelBlock[] | null> => {
       const remainingMs = deadlineMs - Date.now();
       if (remainingMs <= 0) return null;
       return await runOpenCodeModelsProbeCommand({
@@ -254,9 +262,19 @@ export const openCodePreflightModelsProbeAdapter: PreflightSessionControlsProbeA
       });
     };
 
-    return await probe(
+    const apiModels = await probe(
       ['api', 'get', '/api/model', '--standalone', '--param', `location[directory]=${cwd}`],
       parseOpenCodeV2ModelsApiOutput,
-    ) ?? await probe(['models', '--verbose'], parseOpenCodeModelsVerboseOutput);
+    );
+    if (apiModels) {
+      if (apiModels.length > 0) return buildOpenCodePreflightModels(apiModels);
+      // OpenCode 2 can answer an empty list (seen with a spent usage limit) while its CLI listing
+      // still names the models.
+      const listedModels = await probe(['models', '--standalone'], parseOpenCodeModelIdListOutput);
+      return buildOpenCodePreflightModels(listedModels ?? apiModels);
+    }
+    const legacyModels = await probe(['models', '--verbose'], parseOpenCodeModelsVerboseOutput)
+      ?? await probe(['models'], parseOpenCodeModelIdListOutput);
+    return legacyModels === null ? null : buildOpenCodePreflightModels(legacyModels);
   },
 };

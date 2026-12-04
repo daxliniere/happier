@@ -23,6 +23,11 @@ export const ConnectedServiceProfileIdSchema = lazySchema(() => z
 
 export type ConnectedServiceProfileId = z.infer<typeof ConnectedServiceProfileIdSchema>;
 
+/** A usage-source id naming a provider CLI's own local credential, not a saved connected profile. */
+export function isNativeLocalCredentialUsageSourceProfileId(profileId: string): boolean {
+  return /^native:[a-f0-9]{48}$/u.test(profileId);
+}
+
 export const ConnectedServiceAuthGroupIdSchema = lazySchema(() => z
     .string()
     .trim()

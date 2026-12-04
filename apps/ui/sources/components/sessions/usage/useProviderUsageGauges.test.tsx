@@ -277,17 +277,20 @@ describe('provider usage configuration visibility', () => {
         } finally { storage.setState(previous); }
     });
 
-    describe('a native usage record that is really a connected login', () => {
+    describe('native usage record attribution', () => {
         // The daemon stores a connected login's reading without a provider account id as a
         // provisional record that names the profile it came from.
-        function provisionalRecord(subject: Readonly<{ kind: 'providerSubject' | 'provisionalLocalSubject'; id: string; mergeKey?: string }>) {
+        function provisionalRecord(
+            subject: Readonly<{ kind: 'providerSubject' | 'provisionalLocalSubject'; id: string; mergeKey?: string }>,
+            providerId: 'claude' | 'opencode' = 'claude',
+        ) {
             const recordKey = {
-                providerId: 'claude', accountSubjectId: subject.id,
+                providerId, accountSubjectId: subject.id,
                 subjectKind: subject.kind === 'providerSubject' ? 'account' : 'unknown', quotaScope: 'account',
             } as const;
             const nowMs = Date.now();
             return ProviderAccountUsageSnapshotV1Schema.parse({
-                v: 1, recordId: buildProviderAccountUsageRecordId(recordKey), recordKey, providerId: 'claude',
+                v: 1, recordId: buildProviderAccountUsageRecordId(recordKey), recordKey, providerId,
                 accountSubject: subject, observedAtMs: nowMs, fetchedAtMs: nowMs, staleAfterMs: 600_000,
                 source: 'connectedServiceProbe', confidence: 'confirmed', state: 'loaded_data', accountLabel: null,
                 meters: [{ meterId: 'weekly', label: 'Weekly', used: 80, limit: 100, unit: 'count', utilizationPct: null,
@@ -337,6 +340,37 @@ describe('provider usage configuration visibility', () => {
         it('still lists a genuine native login as its own account', async () => {
             expect(await listedAccounts(provisionalRecord({ kind: 'providerSubject', id: 'provider-account-3' })))
                 .toEqual(['Claude1', 'Claude2', 'native']);
+        });
+
+        it('shows the OpenCode Go gauge using a record from an inactive session', async () => {
+            const previous = storage.getState();
+            const mergeKey = `opencode-console:native:${'a'.repeat(48)}`;
+            const record: ProviderAccountUsageSnapshotV1 = {
+                ...provisionalRecord({
+                    kind: 'provisionalLocalSubject', id: `legacy-connected-service:${mergeKey}`, mergeKey,
+                }, 'opencode'),
+                source: 'providerHttp', planLabel: 'OpenCode Go', accountLabel: 'OpenCode Go',
+            };
+            nativeUsageRecords.current = { [record.recordId]: record };
+            const metadata = {
+                flavor: 'opencode', path: '/repo', host: 'test',
+                providerAccountUsageRefsV1: { v: 1, recordIds: [record.recordId], updatedAtMs: 1 },
+            };
+            storage.setState({ isDataReady: true, sessions: {
+                opencode: createSessionFixture({ id: 'opencode', active: false, metadata }),
+                devin: createSessionFixture({ id: 'devin', active: true, metadata: {
+                    flavor: 'devin', path: '/repo', host: 'test',
+                } }),
+            } });
+            try {
+                const hook = await renderHook(() => useProviderUsageGauges({
+                    agentIds: ['devin', 'opencode'], accountProfileConnectedServicesV2: [],
+                    windowMode: 'most_constrained', fetchEnabled: false,
+                }));
+                try {
+                    expect(hook.getCurrent().gauges.get('opencode')?.remainingPct).toBe(20);
+                } finally { await hook.unmount(); }
+            } finally { storage.setState(previous); }
         });
     });
 });

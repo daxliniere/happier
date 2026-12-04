@@ -656,6 +656,7 @@ export {
   ConnectedServiceCredentialRefreshFailureKindV1Schema,
   ConnectedServiceIdSchema,
   ConnectedServiceProfileIdSchema,
+  isNativeLocalCredentialUsageSourceProfileId,
   ConnectedServiceQuotaConfidenceV1Schema,
   ConnectedServiceQuotaLimitScopeV1Schema,
   ConnectedServiceQuotaMeterV1Schema,
