@@ -17,3 +17,11 @@ export function getSessionTitleFromMetadata(sessionMetadata: unknown): string | 
 export function hasSessionTitleInMetadata(sessionMetadata: unknown): boolean {
   return getSessionTitleFromMetadata(sessionMetadata) !== null;
 }
+
+/** Interpret a literal title directive in the first line of a new session's message. */
+export function readFirstMessageTitle(text: string): { title: string; hasBody: boolean } | null {
+  const newline = text.indexOf('\n');
+  const line = newline < 0 ? text : text.slice(0, newline);
+  const title = /^TITLE:[ \t]+(.*)$/.exec(line.trimEnd())?.[1]?.trim();
+  return title ? { title, hasBody: newline >= 0 && text.slice(newline + 1).trim().length > 0 } : null;
+}

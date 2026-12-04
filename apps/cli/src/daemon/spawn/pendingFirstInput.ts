@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   PendingFirstInputV1Schema,
+  readFirstMessageTitle,
   type PendingFirstInputV1,
 } from '@happier-dev/protocol';
 
@@ -59,13 +60,14 @@ export function clearPendingFirstInputFromEnv(env: NodeJS.ProcessEnv = process.e
 
 export type PendingFirstInputCommitter = Readonly<{
   hasPendingInput: boolean;
-  commit(session: Pick<ApiSessionClient, 'enqueueSessionUserMessage'>): Promise<void>;
+  commit(session: Pick<ApiSessionClient, 'enqueueSessionUserMessage' | 'updateMetadata'>): Promise<void>;
 }>;
 
 export function createPendingFirstInputCommitter(
   env: NodeJS.ProcessEnv = process.env,
 ): PendingFirstInputCommitter {
   const pendingFirstInput = readPendingFirstInputFromEnv(env);
+  let titleApplied = false;
   let committed = pendingFirstInput === null;
   let inFlight: Promise<void> | null = null;
 
@@ -78,7 +80,16 @@ export function createPendingFirstInputCommitter(
       if (inFlight) return inFlight;
 
       const attempt = (async () => {
-        const result = await session.enqueueSessionUserMessage({
+        const directive = readFirstMessageTitle(pendingFirstInput.text);
+        if (directive && !titleApplied) {
+          const updatedAt = Date.now();
+          await session.updateMetadata((metadata) => ({
+            ...metadata,
+            summary: { text: directive.title, updatedAt },
+          }));
+          titleApplied = true;
+        }
+        const result = directive && !directive.hasBody ? undefined : await session.enqueueSessionUserMessage({
           text: pendingFirstInput.text,
           localId: pendingFirstInput.localId,
           meta: { ...pendingFirstInput.meta, source: 'ui', sentFrom: 'cli' },
