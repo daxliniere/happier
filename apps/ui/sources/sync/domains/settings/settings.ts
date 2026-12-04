@@ -1,5 +1,6 @@
 import * as accountSettingsParse from './parse/accountSettingsParse';
 import { isSettingsSyncDebugEnabled } from './debugSettings';
+import { mergeAccountSettingsDelta } from './mergeAccountSettingsDelta';
 import { pruneSecretBindings } from './secretBindings';
 import {
     PROVIDER_SETTINGS_DEFAULTS,
@@ -115,7 +116,7 @@ export function settingsParse(settings: unknown): Settings {
 
 export function applySettings(settings: Settings, delta: Partial<Settings>): Settings {
     // Original behavior: start with settings, apply delta, fill in missing with defaults
-    const result = { ...settings, ...delta };
+    const result = mergeAccountSettingsDelta(settings, delta);
 
     // Hard cutover: remove deprecated session-only settings keys even if they exist in the input.
     const cleanedResult = stripMigratedSessionOrganizationSettings(
