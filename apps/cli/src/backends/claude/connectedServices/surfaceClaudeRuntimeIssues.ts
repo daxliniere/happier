@@ -484,6 +484,25 @@ function buildClaudeRuntimeExtraUsageMeter(
 }
 
 /**
+ * A usage or rate-limit rejection that names no window and carries no figure can duplicate a
+ * measured exhausted window ("Usage limit — left"). Keep it when no measured window explains it.
+ * Provider capacity rejections are distinct from usage windows.
+ */
+function withoutExplainedUnnamedRejection(
+    meters: readonly ConnectedServiceQuotaSnapshotV1['meters'][number][],
+): ConnectedServiceQuotaSnapshotV1['meters'][number][] {
+    const explained = meters.some((meter) => meter.remainingPct === 0
+        && meter.providerLimitId !== undefined && resolveClaudeUsageWindowLabel(meter.providerLimitId) !== null);
+    if (!explained) return [...meters];
+    return meters.filter((meter) => {
+        const category = meter.details.limitCategory;
+        if (category !== 'usage_limit' && category !== 'rate_limit') return true;
+        return meter.remainingPct !== null
+            || (meter.providerLimitId !== undefined && resolveClaudeUsageWindowLabel(meter.providerLimitId) !== null);
+    });
+}
+
+/**
  * One quota snapshot per provider observation. Every window observed together must be in the same
  * snapshot: the account-usage record it feeds is replaced wholesale, not merged per meter.
  */
@@ -521,7 +540,7 @@ function buildClaudeRuntimeQuotaSnapshot(params: Readonly<{
             observedAtMs: params.fetchedAt,
         },
         meters: [
-            ...params.windows.map((window) => buildClaudeRuntimeQuotaMeter(window, source)),
+            ...withoutExplainedUnnamedRejection(params.windows.map((window) => buildClaudeRuntimeQuotaMeter(window, source))),
             ...(extraUsageMeter ? [extraUsageMeter] : []),
         ],
     };

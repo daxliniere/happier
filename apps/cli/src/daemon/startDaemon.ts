@@ -522,6 +522,7 @@ import {
 import { resolveEffectiveProviderStateMode } from './connectedServices/stateSharing/resolveEffectiveProviderStateMode';
 import { listProviderActivityRecoveryIdentitiesFromRuntimeBindings } from './connectedServices/continuation/continuationRecoveryIdentity';
 import {
+  hasTrackedConnectedServiceBinding,
   hasTrackedConnectedServiceGroupBinding,
   resolveTrackedConnectedServiceBindingsRaw,
 } from './connectedServices/trackedSessionConnectedServiceBindings';
@@ -2458,7 +2459,11 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             const sessionId = tracked.happySessionId?.trim();
             const directory = tracked.spawnOptions?.directory?.trim();
             return sessionId && directory && resolveTrackedSessionCatalogAgentId(tracked) === 'opencode'
-              ? [{ sessionId, directory }]
+              ? [{
+                sessionId,
+                directory,
+                usesConnectedConsoleProfile: hasTrackedConnectedServiceBinding({ tracked, serviceId: 'opencode-console' }),
+              }]
               : [];
           }),
           getChildren: getCurrentChildren,

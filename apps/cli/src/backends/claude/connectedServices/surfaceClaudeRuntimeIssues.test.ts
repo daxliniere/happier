@@ -561,6 +561,36 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
     } finally { restoreClaudeSelectionEnv(previous); }
   });
 
+  it.each([
+    { category: 'usage_limit', rejectionMeters: [] },
+    { category: 'capacity', rejectionMeters: [['capacity', null]] },
+  ] as const)('keeps only distinct $category evidence beside an exhausted usage window', async ({ category, rejectionMeters }) => {
+    const previous = process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
+    delete process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
+    const failTurn = createClaudeFailTurnSpy();
+    const window = { v: 1 as const, resetAtMs: 1790378400000, retryAfterMs: null, limitCategory: undefined,
+      quotaScope: 'account' as const, recoverability: 'wait' as const, planType: null, overage: null,
+      action: null, connectedService: null };
+    try {
+      const session = { client: { sessionId: 'unnamed-rejection', sessionTurnLifecycle: { failTurn } } };
+      await captureClaudeRuntimeAuthRequestIdentity(session);
+      await recordClaudeRateLimitQuotaEvidence(session, [
+        { ...window, providerLimitId: 'five_hour', utilization: 100 },
+        { ...window, providerLimitId: 'seven_day', utilization: 15, resetAtMs: 1790928000000 },
+      ], '[review]');
+      // The rejection names no window and carries no figure.
+      await surfaceClaudeRateLimitRuntimeIssue(session, {
+        ...window, limitCategory: category, providerLimitId: undefined, utilization: null,
+      }, '[review]');
+      expect(ConnectedServiceQuotaSnapshotV1Schema.parse(mockNotifyDaemonConnectedServiceQuotaSnapshot.mock.lastCall?.[0].snapshot).meters
+        .map((meter) => [meter.meterId, meter.remainingPct])).toEqual([
+        ...rejectionMeters,
+        ['five_hour', 0],
+        ['seven_day', 85],
+      ]);
+    } finally { restoreClaudeSelectionEnv(previous); }
+  });
+
   it('does not invent numerical quota from an unmeasured error', async () => {
     const previous = process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];
     delete process.env[HAPPIER_CONNECTED_SERVICE_SELECTIONS_ENV_KEY];

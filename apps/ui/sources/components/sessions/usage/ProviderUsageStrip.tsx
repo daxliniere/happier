@@ -148,8 +148,8 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
 
 const stylesheet = StyleSheet.create((theme) => ({
     strip: {
-        // Two full touch targets beside the logo; additional providers remain horizontally reachable.
-        maxWidth: PROVIDER_TOUCH_TARGET_SIZE * 2 + PROVIDER_GAP,
+        // Every account's ring shows while the header has room; only a crowded header makes the
+        // strip shrink, and then the remaining rings stay horizontally reachable.
         minWidth: PROVIDER_TOUCH_TARGET_SIZE,
         flexShrink: 1,
     },

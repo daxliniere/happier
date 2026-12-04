@@ -142,6 +142,23 @@ describe('selectProviderUsageDisplaySnapshot', () => {
     }));
   });
 
+  it('projects native OpenCode Go usage through its own service id instead of a borrowed Codex login', () => {
+    const usage = accountUsageSnapshot({ providerId: 'opencode' });
+
+    const source = selectProviderUsageDisplaySnapshot({
+      providerId: 'opencode',
+      metadataRecordIds: [usage.recordId],
+      accountUsageSnapshotsByRecordId: { [usage.recordId]: usage },
+      connectedServiceProfileRef: null,
+      connectedServiceQuotaView: null,
+    });
+
+    expect(source?.snapshot).toEqual(expect.objectContaining({
+      serviceId: 'opencode-console',
+      providerId: 'opencode',
+    }));
+  });
+
   it('keeps the connected-service quota view authoritative when a published quota ref also has native account usage metadata', () => {
     const usage = accountUsageSnapshot({
       meters: [meter({ meterId: 'native-weekly', used: 70, limit: 100 })],
