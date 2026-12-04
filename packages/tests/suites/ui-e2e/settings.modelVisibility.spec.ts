@@ -8,7 +8,7 @@ import { ensureAccountReadyForConnect } from '../../src/testkit/uiE2e/ensureAcco
 import { gotoDomContentLoadedWithRetries, normalizeLoopbackBaseUrl } from '../../src/testkit/uiE2e/pageNavigation';
 import { waitForInitialAppUi } from '../../src/testkit/uiE2e/waitForInitialAppUi';
 
-test('restores a hidden provider model after reopening Settings and can reset visibility', async ({ page }) => {
+test('keeps model order and visibility after reopening Settings', async ({ page }) => {
     test.setTimeout(540_000);
     const run = createRunDirs({ runLabel: 'ui-e2e' });
     const testDir = run.testDir('settings-model-visibility');
@@ -35,13 +35,32 @@ test('restores a hidden provider model after reopening Settings and can reset vi
                     await page.getByTestId('settings-model-visibility').click();
                 };
                 const model = page.getByTestId('model-visibility-switch:gemini-2.5-pro');
+                const proHandle = page.getByTestId('model-order-handle:gemini-2.5-pro');
+                const flashHandle = page.getByTestId('model-order-handle:gemini-2.5-flash');
+                const getHandleOrder = () => proHandle.or(flashHandle).evaluateAll(
+                    (handles) => handles.map((handle) => handle.getAttribute('data-testid')),
+                );
 
                 await openGeminiModels();
+                await expect.poll(getHandleOrder).toEqual([
+                    'model-order-handle:gemini-2.5-pro', 'model-order-handle:gemini-2.5-flash',
+                ]);
+                await flashHandle.scrollIntoViewIfNeeded();
+                const pro = await proHandle.boundingBox();
+                const flash = await flashHandle.boundingBox();
+                if (!pro || !flash) throw new Error('Expected both model grips to be visible');
+                await page.mouse.move(flash.x + flash.width / 2, flash.y + flash.height / 2);
+                await page.mouse.down();
+                await page.mouse.move(pro.x + pro.width / 2, pro.y + pro.height / 3, { steps: 12 });
+                await page.mouse.up();
+                const reordered = ['model-order-handle:gemini-2.5-flash', 'model-order-handle:gemini-2.5-pro'];
+                await expect.poll(getHandleOrder).toEqual(reordered);
                 await expect(model).toHaveAttribute('aria-checked', 'true');
                 await model.click();
                 await expect(model).toHaveAttribute('aria-checked', 'false');
 
                 await openGeminiModels();
+                await expect.poll(getHandleOrder).toEqual(reordered);
                 await expect(model).toHaveAttribute('aria-checked', 'false');
                 await model.click();
                 await expect(model).toHaveAttribute('aria-checked', 'true');

@@ -81,7 +81,7 @@ export type UseListInlineReorderParams<T extends { id: string }> = Readonly<{
     items: ReadonlyArray<T>;
     enabled?: boolean;
     /** Numeric overlay shared values for the single list-level drop indicator. */
-    overlayShared: TreeDropOverlaySharedValues;
+    overlayShared?: TreeDropOverlaySharedValues;
     /** Commit the new order. Called on drag-end only when the order changed. */
     onCommitOrder: (orderedIds: string[]) => void | DragHapticsOutcome | Promise<void | DragHapticsOutcome>;
     fallbackRowHeight?: number;
@@ -131,6 +131,7 @@ export function useListInlineReorder<T extends { id: string }>(
 
     const hideOverlay = useCallback(() => {
         const target = overlaySharedRef.current;
+        if (!target) return;
         target.overlayVisible.value = 0;
         target.overlayKind.value = TREE_DROP_OVERLAY_KIND_NONE;
     }, []);
@@ -177,6 +178,8 @@ export function useListInlineReorder<T extends { id: string }>(
         dragHapticsRef.current?.updateDestination(String(targetIndex));
 
         // Draw the drop line at the boundary above the insertion slot.
+        const target = overlaySharedRef.current;
+        if (!target) return;
         const fallback = fallbackRowHeightRef.current ?? DEFAULT_REORDER_ROW_HEIGHT;
         const others = frozenIds.filter((rowId) => rowId !== id);
         let boundaryTop = 0;
@@ -184,7 +187,6 @@ export function useListInlineReorder<T extends { id: string }>(
             boundaryTop += layouts.get(others[i])?.height ?? fallback;
         }
         const draggedWidth = layouts.get(id)?.width ?? 0;
-        const target = overlaySharedRef.current;
         target.overlayVisible.value = 1;
         target.overlayKind.value = TREE_DROP_OVERLAY_KIND_LINE;
         target.overlayTop.value = boundaryTop;

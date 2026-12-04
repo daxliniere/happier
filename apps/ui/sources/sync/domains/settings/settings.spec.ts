@@ -53,14 +53,19 @@ describe('settings', () => {
             expect(settingsParse({})).toEqual(parsedSettingsDefaults);
         });
 
-        it('preserves provider-scoped opaque model visibility across settings round trips', () => {
+        it('preserves provider-scoped opaque model visibility and order across settings round trips', () => {
             expect(settingsParse({}).hiddenModelSelectionsV1).toEqual([]);
+            expect(settingsParse({}).modelOrderByBackendTargetKeyV1).toEqual({});
             const hiddenModelSelectionsV1 = [
                 { backendTargetKey: 'agent:codex', modelId: ' vendor/__proto__ ' },
                 { backendTargetKey: 'acpBackend:custom', modelId: ' vendor/__proto__ ' },
             ];
-            const settings = applySettings(settingsDefaults, { hiddenModelSelectionsV1 });
-            expect(settingsParse(JSON.parse(JSON.stringify(settings))).hiddenModelSelectionsV1).toEqual(hiddenModelSelectionsV1);
+            const modelOrderByBackendTargetKeyV1 = {
+                'agent:codex': [' vendor/__proto__ ', 'first'],
+                'acpBackend:custom': ['first', ' vendor/__proto__ '],
+            };
+            const settings = applySettings(settingsDefaults, { hiddenModelSelectionsV1, modelOrderByBackendTargetKeyV1 });
+            expect(settingsParse(JSON.parse(JSON.stringify(settings)))).toMatchObject({ hiddenModelSelectionsV1, modelOrderByBackendTargetKeyV1 });
         });
 
         it('defaults Happier run instructions on while retaining an explicit false', () => {

@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 import { FavoriteModelSelectionV1Schema } from '@/sync/domains/models/favoriteModelSelections';
 import { HiddenModelSelectionV1Schema } from '@/sync/domains/models/modelVisibility';
+import { ModelOrderByBackendTargetKeyV1Schema } from '@/sync/domains/models/modelOrdering';
 import { FavoriteBackendTargetKeysV1Schema } from '@/sync/domains/sessionAuthoring/favoriteBackendTargets';
 import { BackendOrderTargetKeysV1Schema } from '@/sync/domains/sessionAuthoring/backendTargetOrdering';
 
@@ -108,6 +109,12 @@ export const ACCOUNT_COLLECTION_SETTING_DEFINITIONS = defineSettingDefinitions({
         schema: z.array(HiddenModelSelectionV1Schema),
         default: [],
         description: 'Model choices hidden from pickers, scoped by backend target',
+        storageScope: 'account',
+    },
+    modelOrderByBackendTargetKeyV1: {
+        schema: ModelOrderByBackendTargetKeyV1Schema,
+        default: {},
+        description: 'User-defined model order scoped by backend target',
         storageScope: 'account',
     },
     favoriteBackendTargetKeysV1: {

@@ -8,6 +8,8 @@ import { Item } from '@/components/ui/lists/Item';
 import { ItemGroup } from '@/components/ui/lists/ItemGroup';
 import { normalizeNodeForView } from '@/components/ui/rendering/normalizeNodeForView';
 import { useHiddenModelIds } from '@/hooks/models/useHiddenModelIds';
+import { useModelOrder } from '@/hooks/models/useModelOrder';
+import { sortItemsByModelOrder } from '@/sync/domains/models/modelOrdering';
 import { findModelOptionForEffectiveModelId } from '@/sync/domains/models/modelOptions';
 import { filterVisibleModelOptions } from '@/sync/domains/models/modelVisibility';
 import type { ModelMode } from '@/sync/domains/permissions/permissionTypes';
@@ -64,6 +66,7 @@ function buildRows(params: Readonly<{
     selectedBackendEntry?: ResolvedBackendCatalogEntry | null;
     favoriteModelSelections?: readonly FavoriteModelSelectionV1[];
     hiddenModelIds: ReadonlySet<string>;
+    modelOrder: readonly string[];
 }>): Readonly<{
     favoriteRows: readonly ModelSelectionRow[];
     allRows: readonly ModelSelectionRow[];
@@ -100,7 +103,7 @@ function buildRows(params: Readonly<{
         });
     }
 
-    const allRows = filterVisibleModelOptions(params.modelOptions, params.hiddenModelIds).flatMap((option): ModelSelectionRow[] => {
+    const allRows = filterVisibleModelOptions(params.modelOptions, params.hiddenModelIds, params.modelOrder).flatMap((option): ModelSelectionRow[] => {
         const modelId = normalizeFavoriteModelId(option.value);
         if (!modelId || favoriteIds.has(modelId)) return [];
         return [{
@@ -114,7 +117,7 @@ function buildRows(params: Readonly<{
         }];
     });
 
-    return { favoriteRows, allRows };
+    return { favoriteRows: sortItemsByModelOrder(favoriteRows, params.modelOrder, (row) => [row.id]), allRows };
 }
 
 function FavoriteToggle(props: Readonly<{
@@ -178,14 +181,17 @@ export function NewSessionModelSelectionContent(props: NewSessionModelSelectionC
     const { theme } = useUnistyles();
     const [dropdownOpen, setDropdownOpen] = React.useState(false);
     const hiddenModelIds = useHiddenModelIds(props.selectedBackendEntry?.targetKey);
+    const modelOrder = useModelOrder(props.selectedBackendEntry?.targetKey);
 
     const rows = React.useMemo(() => buildRows({
         modelOptions: props.modelOptions,
         selectedBackendEntry: props.selectedBackendEntry,
         favoriteModelSelections: props.favoriteModelSelections,
         hiddenModelIds,
+        modelOrder,
     }), [
         hiddenModelIds,
+        modelOrder,
         props.favoriteModelSelections,
         props.modelOptions,
         props.selectedBackendEntry,
