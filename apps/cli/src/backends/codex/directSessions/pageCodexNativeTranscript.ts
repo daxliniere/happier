@@ -114,9 +114,10 @@ export async function pageCodexNativeTranscript(params: Readonly<{
             .filter(candidate => candidate.startedAtMs === null && candidate.completedAtMs === null)
             .map(candidate => ({ turnId: candidate.turnId, itemId: candidate.item.id as string })) });
         if (!indexedDates.has(key) && !rolloutDates) {
-          const missing = new Set(page.data.filter(candidate => candidate.startedAtMs === null && candidate.completedAtMs === null)
-            .map(identity).filter(id => !indexedDates!.has(id)));
-          rolloutDates = await readCodexRolloutItemDates(params.home, params.remoteSessionId, missing);
+          const missing = page.data.filter(candidate => candidate.startedAtMs === null && candidate.completedAtMs === null)
+            .filter(candidate => !indexedDates!.has(identity(candidate)))
+            .map(candidate => ({ turnId: candidate.turnId, itemId: candidate.item.id as string }));
+          rolloutDates = await readCodexRolloutItemDates(params.home, params.remoteSessionId, params.sqliteHome, missing);
         }
         const createdAtMs = indexedDates.get(key) ?? rolloutDates?.get(key);
         if (createdAtMs === undefined) throw new Error('Codex native history omitted the original message timestamp');
