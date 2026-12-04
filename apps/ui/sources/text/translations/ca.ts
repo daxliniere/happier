@@ -10044,6 +10044,7 @@ settingsSession: {
     },
 
     navigation: {
+        documentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
         // Navigation titles and screen headers
         connectTerminal: 'Connecta el terminal',
         linkNewDevice: 'Enllaça un nou dispositiu', 

@@ -11013,6 +11013,7 @@ settingsSession: {
   },
 
     navigation: {
+        documentTitle: ({ name }: { name: string }) => `Happier - ${name}`,
       // Navigation titles and screen headers
       connectTerminal: "Connetti terminale",
       linkNewDevice: "Collega nuovo dispositivo",
