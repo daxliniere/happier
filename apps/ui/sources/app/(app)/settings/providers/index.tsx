@@ -1,5 +1,6 @@
 import React from 'react';
-import { Platform, View } from 'react-native';
+import { Platform, ScrollView, View, type NativeScrollEvent, type NativeSyntheticEvent } from 'react-native';
+import { useSharedValue } from 'react-native-reanimated';
 import { useRouter } from 'expo-router';
 
 import { AgentIcon } from '@/agents/registry/AgentIcon';
@@ -24,6 +25,16 @@ const PROVIDERS = PROVIDER_SETTINGS_AGENT_IDS.map((agentId) => ({
 
 export default React.memo(function ProviderSettingsIndexScreen() {
     const router = useRouter();
+    const scrollRef = React.useRef<ScrollView>(null);
+    const offsetY = useSharedValue(0);
+    const contentHeight = useSharedValue(0);
+    const edgeScroll = React.useMemo(() => ({ offsetY, contentHeight }), [offsetY, contentHeight]);
+    const onScroll = React.useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+        offsetY.value = event.nativeEvent.contentOffset.y;
+    }, [offsetY]);
+    const onContentSizeChange = React.useCallback((_width: number, height: number) => {
+        contentHeight.value = height;
+    }, [contentHeight]);
     const backendEnabledByTargetKey = useSetting('backendEnabledByTargetKey');
     const [backendOrderTargetKeys, setBackendOrderTargetKeys] = useSettingMutable('backendOrderTargetKeysV1');
     const providers = React.useMemo(() => sortItemsByBackendTargetKeyOrder(
@@ -35,13 +46,23 @@ export default React.memo(function ProviderSettingsIndexScreen() {
     }, [backendOrderTargetKeys, setBackendOrderTargetKeys]);
 
     return (
-        <ItemList style={{ paddingTop: 0 }}>
+        <ItemList
+            ref={scrollRef}
+            testID="provider-settings-list"
+            style={{ paddingTop: 0 }}
+            scrollEventThrottle={16}
+            onScroll={onScroll}
+            onContentSizeChange={onContentSizeChange}
+            removeClippedSubviews={false}
+        >
             <ItemGroup
                 title={t('settingsProviders.title')}
                 footer={t('settingsProviders.footer')}
             >
                 <ReorderableList
                     items={providers}
+                    scrollRef={scrollRef}
+                    edgeScroll={edgeScroll}
                     longPressMs={Platform.OS === 'web' ? 0 : 200}
                     onReorderIds={onReorderIds}
                     renderItem={({ item: { agentId }, index, renderDragHandle }) => {
