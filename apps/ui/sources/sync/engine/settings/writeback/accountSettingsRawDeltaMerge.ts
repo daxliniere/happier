@@ -148,8 +148,7 @@ export function removeCommittedPendingSettings(
     const submittedOrders = submittedPendingSettings.modelOrderByBackendTargetKeyV1;
     const remainingOrders = Object.entries(currentPendingSettings.modelOrderByBackendTargetKeyV1 ?? {})
         .filter(([targetKey, order]) => !areAccountSettingsJsonValuesEqual(order, submittedOrders?.[targetKey]));
-    if (remainingOrders.length > 0) {
-        nextPendingSettings.modelOrderByBackendTargetKeyV1 = Object.fromEntries(remainingOrders);
-    }
-    return nextPendingSettings;
+    return remainingOrders.length > 0
+        ? { ...nextPendingSettings, modelOrderByBackendTargetKeyV1: Object.fromEntries(remainingOrders) }
+        : nextPendingSettings;
 }
