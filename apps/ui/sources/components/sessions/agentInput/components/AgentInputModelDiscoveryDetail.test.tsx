@@ -6,14 +6,14 @@ import { installCapabilitiesOpsModuleMock } from '@/dev/testkit/mocks/capabiliti
 import { installStorageModuleStub } from '@/dev/testkit/mocks/storage';
 import { resetDynamicModelProbeCacheForTests } from '@/sync/domains/models/dynamicModelProbeCache';
 import { getModelOptionsForSession, isModelSelectableForSession } from '@/sync/domains/models/modelOptions';
+import { getStorage } from '@/sync/domains/state/storageStore';
 import { AgentInputEngineDetail } from './AgentInputEngineDetail';
 import { AgentInputModelDiscoveryDetail, type AgentInputModelDetailState } from './AgentInputModelDiscoveryDetail';
 
 const invoke = vi.hoisted(() => vi.fn());
 const hiddenModels = vi.hoisted(() => ({ value: [] as { backendTargetKey: string; modelId: string }[] }));
-const modelOrder = vi.hoisted(() => ({ value: {} as Record<string, string[]> }));
 vi.mock('@/sync/domains/state/storage', () => installStorageModuleStub({
-    useSetting: (key: string) => key === 'modelOrderByBackendTargetKeyV1' ? modelOrder.value : hiddenModels.value,
+    useSetting: () => hiddenModels.value,
 })());
 vi.mock('@/sync/ops/capabilities', (importOriginal) => installCapabilitiesOpsModuleMock({ machineCapabilitiesInvoke: invoke })(importOriginal));
 
@@ -32,12 +32,16 @@ describe('AgentInputModelDiscoveryDetail', () => {
     beforeEach(() => {
         invoke.mockReset();
         hiddenModels.value = [];
-        modelOrder.value = {};
         resetDynamicModelProbeCacheForTests();
     });
 
     it('renders the saved backend order and restores a hidden model to its saved position', async () => {
-        modelOrder.value = { 'agent:codex': ['third', 'second', 'first'], 'agent:claude': ['first', 'second', 'third'] };
+        const store = getStorage();
+        const previousSettings = store.getState().settings;
+        store.setState({ settings: {
+            ...previousSettings,
+            modelOrderByBackendTargetKeyV1: { 'agent:codex': ['third', 'second', 'first'], 'agent:claude': ['first', 'second', 'third'] },
+        } });
         hiddenModels.value = [{ backendTargetKey: 'agent:codex', modelId: 'second' }];
         const picker = <AgentInputEngineDetail
             backendTargetKey="agent:codex"
@@ -54,10 +58,15 @@ describe('AgentInputModelDiscoveryDetail', () => {
             )).map((node, rowIndex) => ({ id: node.props.testID.split(':')[1], index: rowIndex * columns.length + columnIndex })))
                 .sort((left, right) => left.index - right.index).map(({ id }) => id);
         };
-        expect(optionIds()).toEqual(['default', 'third', 'first', 'new']);
-        hiddenModels.value = [];
-        await screen.update(<React.Fragment>{React.cloneElement(picker)}</React.Fragment>);
-        expect(optionIds()).toEqual(['default', 'third', 'second', 'first', 'new']);
+        try {
+            expect(optionIds()).toEqual(['default', 'third', 'first', 'new']);
+            hiddenModels.value = [];
+            await screen.update(React.cloneElement(picker));
+            expect(optionIds()).toEqual(['default', 'third', 'second', 'first', 'new']);
+        } finally {
+            await screen.unmount();
+            store.setState({ settings: previousSettings });
+        }
     });
 
     it('keeps the requested model applicable while removing it from the refreshed running-session picker', async () => {

@@ -38,7 +38,10 @@ test('keeps model order and visibility after reopening Settings', async ({ page 
                 const proHandle = page.getByTestId('model-order-handle:gemini-2.5-pro');
                 const flashHandle = page.getByTestId('model-order-handle:gemini-2.5-flash');
                 const getHandleOrder = () => proHandle.or(flashHandle).evaluateAll(
-                    (handles) => handles.map((handle) => handle.getAttribute('data-testid')),
+                    (handles) => handles.map((handle) => ({
+                        id: handle.getAttribute('data-testid'),
+                        top: handle.getBoundingClientRect().top,
+                    })).sort((left, right) => left.top - right.top).map(({ id }) => id),
                 );
 
                 await openGeminiModels();
