@@ -120,6 +120,14 @@ export function createReanimatedModuleMock() {
     };
     const runOnJS = <TArgs extends unknown[], TResult>(fn: (...args: TArgs) => TResult) => fn;
     const runOnUI = <TArgs extends unknown[], TResult>(fn: (...args: TArgs) => TResult) => fn;
+    const useFrameCallback = (_callback: unknown, autostart = true) => {
+        const ref = React.useRef({
+            isActive: autostart,
+            callbackId: 0,
+            setActive(active: boolean) { this.isActive = active; },
+        });
+        return ref.current;
+    };
 
     // Reanimated's animated ref is a callback ref that also exposes `.current`, so production
     // code can hand it to both a component's `ref` prop and `measure(...)`.
@@ -220,6 +228,7 @@ export function createReanimatedModuleMock() {
         },
         useAnimatedStyle: <T,>(factory: () => T): T => factory(),
         useDerivedValue,
+        useFrameCallback,
         useSharedValue,
         withDelay: <T,>(_delayMs: number, animation: T): T => animation,
         withRepeat: <T,>(value: T): T => value,

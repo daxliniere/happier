@@ -53,17 +53,20 @@ export function findTargetIndexAtCenterY(
     orderedIds: ReadonlyArray<string>,
     heights: Readonly<Record<string, number>>,
     centerY: number,
+    draggedId?: string,
 ): number {
     'worklet';
     let y = 0;
-    for (let i = 0; i < orderedIds.length; i += 1) {
-        const id = orderedIds[i]!;
+    let targetIndex = 0;
+    for (const id of orderedIds) {
         const heightPx = resolveRowHeightPx(heights, id);
-        const midpoint = y + heightPx / 2;
-        if (centerY < midpoint) return i;
+        if (id !== draggedId) {
+            if (centerY < y + heightPx / 2) return targetIndex;
+            targetIndex += 1;
+        }
         y += heightPx;
     }
-    return orderedIds.length - 1;
+    return Math.min(targetIndex, orderedIds.length - 1);
 }
 
 export function moveIdToIndex(

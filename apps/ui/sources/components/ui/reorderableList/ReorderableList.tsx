@@ -3,6 +3,7 @@ import { Platform, ScrollView, View } from 'react-native';
 import Animated, {
     useAnimatedStyle,
     useDerivedValue,
+    useFrameCallback,
     useSharedValue,
     withSpring,
 } from 'react-native-reanimated';
@@ -26,6 +27,10 @@ export type ReorderableListProps<Item extends { id: string }> = Readonly<{
     onScrollToOffset?: ((y: number) => void) | null;
     viewportHeightPx?: number | null;
     scrollOffsetY?: number | null;
+    edgeScroll?: Readonly<{
+        offsetY: SharedValue<number>;
+        contentHeight: SharedValue<number>;
+    }>;
     onReorderIds?: ((ids: string[]) => DragHapticsOutcome | void | Promise<DragHapticsOutcome | void>) | null;
     renderItem: (args: {
         item: Item;
@@ -69,12 +74,20 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
     // drag and during the round trip that persists its result, and written from the UI thread.
     const orderedIdsSv = useSharedValue<string[]>(props.items.map((m) => m.id));
     const heightsSv = useSharedValue<Record<string, number>>({});
+    const measuredHeights = React.useRef<Record<string, number>>({});
     const activeIdSv = useSharedValue<string | null>(null);
     const dragY = useSharedValue(0);
     const startDragY = useSharedValue(0);
     const startScrollOffsetY = useSharedValue(0);
     const scrollOffsetYSv = useSharedValue(0);
     const viewportHeightSv = useSharedValue(0);
+    const recordRowHeight = React.useCallback((id: string, height: number) => {
+        if (!Number.isFinite(height) || height <= 0 || measuredHeights.current[id] === height) return;
+        // Layout events can arrive together on Android. Compose their writes on JS rather
+        // than reading back a UI-thread value that might still contain the previous batch.
+        measuredHeights.current = { ...measuredHeights.current, [id]: height };
+        heightsSv.value = measuredHeights.current;
+    }, [heightsSv]);
 
     React.useEffect(() => {
         orderedIdsSv.value = flowIds;
@@ -93,13 +106,16 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
     }, [props.viewportHeightPx, viewportHeightSv]);
 
     const scrollToOffset = React.useCallback((y: number) => {
-        const value = Math.max(0, Math.trunc(y));
+        const value = Math.max(0, y);
         if (props.onScrollToOffset) {
             props.onScrollToOffset(value);
             return;
         }
         props.scrollRef?.current?.scrollTo({ y: value, animated: false });
     }, [props.onScrollToOffset, props.scrollRef]);
+    const measureViewport = React.useCallback((onMeasure: (top: number, height: number) => void) => {
+        props.scrollRef?.current?.getNativeScrollRef()?.measureInWindow((_x, top, _width, height) => onMeasure(top, height));
+    }, [props.scrollRef]);
 
     return (
         <View>
@@ -112,12 +128,15 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
                     flowIds={flowIds}
                     orderedIdsSv={orderedIdsSv}
                     heightsSv={heightsSv}
+                    recordRowHeight={recordRowHeight}
                     activeIdSv={activeIdSv}
                     dragY={dragY}
                     startDragY={startDragY}
                     scrollOffsetYSv={scrollOffsetYSv}
                     startScrollOffsetY={startScrollOffsetY}
                     viewportHeightSv={viewportHeightSv}
+                    edgeScroll={props.edgeScroll}
+                    measureViewport={measureViewport}
                     scrollToOffset={scrollToOffset}
                     onReorderIds={props.onReorderIds}
                     renderItem={props.renderItem}
@@ -136,33 +155,84 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
     flowIds: ReadonlyArray<string>;
     orderedIdsSv: SharedValue<string[]>;
     heightsSv: SharedValue<Record<string, number>>;
+    recordRowHeight: (id: string, height: number) => void;
     activeIdSv: SharedValue<string | null>;
     dragY: SharedValue<number>;
     startDragY: SharedValue<number>;
     scrollOffsetYSv: SharedValue<number>;
     startScrollOffsetY: SharedValue<number>;
     viewportHeightSv: SharedValue<number>;
+    edgeScroll: ReorderableListProps<Item>['edgeScroll'];
+    measureViewport: (onMeasure: (top: number, height: number) => void) => void;
     scrollToOffset: (y: number) => void;
     onReorderIds?: ReorderableListProps<Item>['onReorderIds'];
     renderItem: ReorderableListProps<Item>['renderItem'];
 }) {
     const messageId = props.item.id;
+    const { edgeScroll, measureViewport, scrollToOffset } = props;
     const initialOrderSv = useSharedValue<string[]>([]);
+    const pointerYSv = useSharedValue<number | null>(null);
+    const initialPointerYSv = useSharedValue<number | null>(null);
+    const translationYSv = useSharedValue(0);
+    const scrollViewportSv = useSharedValue<{ top: number; height: number } | null>(null);
     const hapticsRef = React.useRef<ReturnType<typeof createDragHapticsSession> | null>(null);
     const initialIdsRef = React.useRef<ReadonlyArray<string>>([]);
-    const beginDrag = React.useCallback((ids: string[], index: number) => {
-        hapticsRef.current?.cancel();
-        initialIdsRef.current = ids;
-        hapticsRef.current = createDragHapticsSession(String(index));
-    }, []);
     const updateDragDestination = React.useCallback((index: number) => {
         hapticsRef.current?.updateDestination(String(index));
     }, []);
+    const updateDragPosition = React.useCallback(() => {
+        'worklet';
+        const offsetY = edgeScroll?.offsetY.value ?? props.scrollOffsetYSv.value;
+        props.dragY.value = props.startDragY.value + translationYSv.value + offsetY - props.startScrollOffsetY.value;
+        const heights = props.heightsSv.value;
+        const initialOrder = initialOrderSv.value;
+        const centerY = props.dragY.value + (heights[messageId] ?? 0) / 2;
+        // Judge the drop against the original row midpoints. Using the already displaced
+        // rows can make the same finger position alternate between adjacent slots.
+        const targetIndex = findTargetIndexAtCenterY(initialOrder, heights, centerY, messageId);
+        if (props.orderedIdsSv.value[targetIndex] !== messageId) {
+            props.orderedIdsSv.value = moveIdToIndex(initialOrder, messageId, targetIndex);
+            scheduleOnRN(updateDragDestination, targetIndex);
+        }
+        return centerY;
+    }, [edgeScroll, initialOrderSv, messageId, props.dragY, props.heightsSv, props.orderedIdsSv, props.scrollOffsetYSv,
+        props.startDragY, props.startScrollOffsetY, translationYSv, updateDragDestination]);
+    const autoScrollFrame = useFrameCallback(React.useCallback((frame) => {
+        'worklet';
+        if (!edgeScroll || props.activeIdSv.value !== messageId) return;
+        updateDragPosition();
+        const viewport = scrollViewportSv.value;
+        const pointerY = pointerYSv.value;
+        if (!viewport || pointerY === null) return;
+        const localY = pointerY - viewport.top;
+        const edgeSize = Math.min(44, viewport.height / 2);
+        const towardTop = clamp((edgeSize - localY) / edgeSize, 0, 1);
+        const towardBottom = clamp((localY - (viewport.height - edgeSize)) / edgeSize, 0, 1);
+        const step = (towardBottom - towardTop) * Math.min(frame.timeSincePreviousFrame ?? 0, 32) * 0.8;
+        if (step === 0) return;
+        const offset = edgeScroll.offsetY.value;
+        const next = clamp(offset + step, 0, Math.max(0, edgeScroll.contentHeight.value - viewport.height));
+        if (next !== offset) scheduleOnRN(scrollToOffset, next);
+    }, [edgeScroll, messageId, pointerYSv, props.activeIdSv, scrollToOffset, scrollViewportSv, updateDragPosition]), false);
+    const beginDrag = React.useCallback((ids: string[], index: number, measureForScroll = false) => {
+        hapticsRef.current?.cancel();
+        initialIdsRef.current = ids;
+        const haptics = createDragHapticsSession(String(index));
+        hapticsRef.current = haptics;
+        if (!edgeScroll || !measureForScroll) return;
+        measureViewport((top, height) => {
+            if (hapticsRef.current !== haptics || !Number.isFinite(top) || !Number.isFinite(height) || height <= 0) return;
+            scrollViewportSv.value = { top, height };
+            autoScrollFrame.setActive(true);
+        });
+    }, [autoScrollFrame, edgeScroll, measureViewport, scrollViewportSv]);
     const cancelDrag = React.useCallback(() => {
+        autoScrollFrame.setActive(false);
         hapticsRef.current?.cancel();
         hapticsRef.current = null;
-    }, []);
+    }, [autoScrollFrame]);
     const finishDrag = React.useCallback(async (ids: string[]) => {
+        autoScrollFrame.setActive(false);
         const haptics = hapticsRef.current;
         hapticsRef.current = null;
         if (!haptics) return;
@@ -176,7 +246,7 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
             console.warn('List reorder result could not be confirmed.');
             haptics.finish('unknown');
         }
-    }, [props.onReorderIds]);
+    }, [autoScrollFrame, props.onReorderIds]);
     React.useEffect(() => cancelDrag, [cancelDrag]);
 
     const translateY = useDerivedValue(() => {
@@ -211,35 +281,35 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
     const pan = React.useMemo(() => {
         return Gesture.Pan()
             .activateAfterLongPress(props.longPressMs)
-            .onStart(() => {
+            .onStart((event) => {
                 'worklet';
+                const heights = props.heightsSv.value;
+                const order = props.flowIds;
+                if (props.activeIdSv.value !== null || order.some((id) => !(heights[id]! > 0))) return;
                 props.activeIdSv.value = messageId;
-                initialOrderSv.value = props.orderedIdsSv.value.slice();
-                props.startDragY.value = resolveRowOffsetPx(props.orderedIdsSv.value, props.heightsSv.value, messageId);
+                initialOrderSv.value = order.slice();
+                props.orderedIdsSv.value = initialOrderSv.value;
+                props.startDragY.value = resolveRowOffsetPx(order, heights, messageId);
                 props.dragY.value = props.startDragY.value;
-                props.startScrollOffsetY.value = props.scrollOffsetYSv.value;
-                scheduleOnRN(beginDrag, props.orderedIdsSv.value.slice(), props.orderedIdsSv.value.indexOf(messageId));
+                props.startScrollOffsetY.value = edgeScroll?.offsetY.value ?? props.scrollOffsetYSv.value;
+                pointerYSv.value = Number.isFinite(event?.absoluteY) ? event.absoluteY : null;
+                initialPointerYSv.value = pointerYSv.value === null ? null : pointerYSv.value - event.translationY;
+                translationYSv.value = 0;
+                scrollViewportSv.value = null;
+                scheduleOnRN(beginDrag, order.slice(), order.indexOf(messageId), true);
             })
             .onUpdate((e) => {
                 'worklet';
-                const scrollDelta = props.scrollOffsetYSv.value - props.startScrollOffsetY.value;
-                props.dragY.value = props.startDragY.value + e.translationY + scrollDelta;
-
-                const heights = props.heightsSv.value;
-                const heightPx = heights[messageId] ?? 0;
-                const centerY = props.dragY.value + heightPx / 2;
-
-                const order = props.orderedIdsSv.value;
-                const targetIndex = findTargetIndexAtCenterY(order, heights, centerY);
-                const next = moveIdToIndex(order, messageId, targetIndex);
-                if (next.join('|') !== order.join('|')) {
-                    props.orderedIdsSv.value = next;
-                    scheduleOnRN(updateDragDestination, next.indexOf(messageId));
-                }
-
+                if (props.activeIdSv.value !== messageId) return;
+                const startY = initialPointerYSv.value;
+                pointerYSv.value = Number.isFinite(e.absoluteY) ? e.absoluteY : null;
+                translationYSv.value = edgeScroll && startY !== null && pointerYSv.value !== null
+                    ? pointerYSv.value - startY
+                    : e.translationY;
+                const centerY = updateDragPosition();
                 const viewportHeightPx = props.viewportHeightSv.value;
-                if (viewportHeightPx > 0) {
-                    const maxScroll = Math.max(0, resolveRowsTotalHeightPx(order, heights) - viewportHeightPx);
+                if (!edgeScroll && viewportHeightPx > 0) {
+                    const maxScroll = Math.max(0, resolveRowsTotalHeightPx(initialOrderSv.value, props.heightsSv.value) - viewportHeightPx);
                     const localY = centerY - props.scrollOffsetYSv.value;
                     const edgeThreshold = 44;
                     const step = 14;
@@ -258,8 +328,14 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
                     }
                 }
             })
-            .onEnd((_event, success) => {
+            .onEnd((event, success) => {
                 'worklet';
+                if (props.activeIdSv.value !== messageId) return;
+                const startY = initialPointerYSv.value;
+                if (edgeScroll && startY !== null && Number.isFinite(event?.absoluteY)) {
+                    translationYSv.value = event.absoluteY - startY;
+                }
+                if (success !== false) updateDragPosition();
                 const ids = props.orderedIdsSv.value.slice();
                 if (success === false) props.orderedIdsSv.value = initialOrderSv.value;
                 props.activeIdSv.value = null;
@@ -267,21 +343,27 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
             })
             .onFinalize((_event, success) => {
                 'worklet';
-                if (success === false && props.activeIdSv.value === messageId) {
-                    props.orderedIdsSv.value = initialOrderSv.value;
+                if (props.activeIdSv.value === messageId) {
+                    if (success === false) props.orderedIdsSv.value = initialOrderSv.value;
+                    props.activeIdSv.value = null;
                 }
-                props.activeIdSv.value = null;
                 scheduleOnRN(cancelDrag);
             });
     }, [
         messageId,
         initialOrderSv,
+        initialPointerYSv,
+        pointerYSv,
+        translationYSv,
+        scrollViewportSv,
+        edgeScroll,
         beginDrag,
-        updateDragDestination,
+        updateDragPosition,
         finishDrag,
         cancelDrag,
         props.activeIdSv,
         props.dragY,
+        props.flowIds,
         props.heightsSv,
         props.longPressMs,
         props.onReorderIds,
@@ -338,11 +420,10 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
             <View
                 onLayout={(e) => {
                     const h = e.nativeEvent.layout.height;
-                    if (!Number.isFinite(h) || h <= 0) return;
                     // Recorded as measured: this height decides drop targets and the auto-scroll
                     // bound, never a painted position, so the `Math.ceil` that used to quantise it
                     // (when it WAS the row's absolute offset) has nothing left to protect.
-                    props.heightsSv.value = { ...props.heightsSv.value, [messageId]: h };
+                    props.recordRowHeight(messageId, h);
                 }}
             >
                 {props.renderItem({
