@@ -168,6 +168,17 @@ describe('Appearance settings haptics', () => {
     });
 });
 
+describe('Appearance settings logo connection status', () => {
+    it('names the switch for screen readers', async () => {
+        const mod = await import('@/app/(app)/settings/appearance');
+        const screen = await renderSettingsView(React.createElement(mod.default), {
+            flushOptions: { cycles: 0 },
+        });
+        const row = screen.findByProps({ title: 'settingsAppearance.headerLogoConnectionStatus' });
+        expect(row.props.rightElement.props.accessibilityLabel).toBe('settingsAppearance.headerLogoConnectionStatus');
+    });
+});
+
 describe('Appearance settings glass intensity', () => {
     async function renderAppearance() {
         const mod = await import('@/app/(app)/settings/appearance');
