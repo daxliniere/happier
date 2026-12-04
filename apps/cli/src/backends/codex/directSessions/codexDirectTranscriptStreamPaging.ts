@@ -28,6 +28,7 @@ import {
   compareCodexProjectedRecordsOldestFirst,
   measureDirectTranscriptItemBytes,
   projectCodexRolloutLineToTranscriptRecords,
+  CODEX_MAX_ROLLOUT_RECORD_BYTES,
   type CodexDirectTranscriptRolloutStream,
   type CodexProjectedTranscriptRecord,
   type CodexStreamProgress,
@@ -49,6 +50,7 @@ const readDiscoveredChildThreadIds = async (params: Readonly<{
   const parent = params.streams.find((stream) => stream.fileRelPath === params.discovery.fileRelPath);
   if (!parent) return [];
   const page = await readJsonlFileForward({
+    maxOversizeLineBytes: CODEX_MAX_ROLLOUT_RECORD_BYTES,
     filePath: parent.filePath,
     offsetBytes: params.discovery.lineStartOffsetBytes,
     maxBytes: 1024,
@@ -209,6 +211,7 @@ async function collectReadAfterRecords(params: Readonly<{
     const semanticTracker = semanticTrackerByStreamId.get(stream.fileRelPath) ?? createCodexRolloutSemanticTracker();
     semanticTrackerByStreamId.set(stream.fileRelPath, semanticTracker);
     const page = await readJsonlFileForward({
+      maxOversizeLineBytes: CODEX_MAX_ROLLOUT_RECORD_BYTES,
       filePath: stream.filePath,
       offsetBytes,
       maxBytes: Math.max(params.maxBytes, 1),
@@ -515,6 +518,7 @@ export async function pageCodexRolloutStreams(params: Readonly<{
     initialEndByStreamId.set(stream.fileRelPath, endOffsetBytes);
     if (endOffsetBytes <= 0) continue;
     const page = await readJsonlFileBackwardPage({
+      maxOversizeLineBytes: CODEX_MAX_ROLLOUT_RECORD_BYTES,
       filePath: stream.filePath,
       endOffsetBytes,
       maxBytes,
