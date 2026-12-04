@@ -120,6 +120,16 @@ function parseOpenCodeV2ModelsApiOutput(outputRaw: string): OpenCodePreflightMod
   return parsed.length > 0 ? parsed : null;
 }
 
+/** `opencode models`: one `provider/model` id per line, with no metadata. */
+function parseOpenCodeModelIdListOutput(outputRaw: string): OpenCodePreflightModelBlock[] | null {
+  const lines = outputRaw.split('\n').map((line) => line.trim()).filter(Boolean);
+  const parsed = lines.flatMap((fullId): OpenCodePreflightModelBlock[] => {
+    const model = /\s/u.test(fullId) ? null : parseOpenCodeModelId(fullId);
+    return model ? [{ fullId, record: { id: model.modelID, providerID: model.providerID } }] : [];
+  });
+  return parsed.length > 0 && parsed.length === lines.length ? parsed : null;
+}
+
 function buildOpenCodePreflightModels(
   blocks: readonly OpenCodePreflightModelBlock[],
 ): unknown[] {
@@ -254,9 +264,17 @@ export const openCodePreflightModelsProbeAdapter: PreflightSessionControlsProbeA
       });
     };
 
-    return await probe(
+    const apiModels = await probe(
       ['api', 'get', '/api/model', '--standalone', '--param', `location[directory]=${cwd}`],
       parseOpenCodeV2ModelsApiOutput,
-    ) ?? await probe(['models', '--verbose'], parseOpenCodeModelsVerboseOutput);
+    );
+    if (apiModels) {
+      if (apiModels.length > 0) return apiModels;
+      // OpenCode 2 can answer an empty list (seen with a spent usage limit) while its CLI listing
+      // still names the models.
+      return await probe(['models', '--standalone'], parseOpenCodeModelIdListOutput) ?? apiModels;
+    }
+    return await probe(['models', '--verbose'], parseOpenCodeModelsVerboseOutput)
+      ?? await probe(['models'], parseOpenCodeModelIdListOutput);
   },
 };
