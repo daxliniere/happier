@@ -121,6 +121,27 @@ describe('Codex native paginated direct history (0.162.1 contract)', () => {
     expect(items.map(item => item.id)).toEqual(page.items.map(item => item.id));
   });
 
+  it('imports continuation items when only the original rollout event has their date', async () => {
+    const entries = ['u1', 'u2'].map(id => ({ ...message(id, id, 'user'), startedAtMs: null, completedAtMs: null }));
+    const f = await fixture(entries);
+    const db = openSqliteDatabaseSync(join(f.codexHome, 'thread_history_1.sqlite'));
+    db.exec('CREATE TABLE thread_items (thread_id TEXT, turn_id TEXT, item_id TEXT, created_at_ms INTEGER)');
+    db.close();
+    await writeRollout(f.codexHome, [
+      paginatedLine(0, 'session_meta', { id: 'thread-native', history_mode: 'paginated',
+        history_base: { thread_id: 'thread-native', end_byte_offset: 200, end_ordinal_exclusive: 2 } }),
+      paginatedLine(0, 'event_msg', { type: 'item_completed', thread_id: 'another-thread',
+        turn_id: entries[0]!.turnId, item: { id: entries[0]!.item.id } }),
+      ...entries.map((entry, index) => paginatedLine(index + 1, 'event_msg', {
+        type: 'item_completed', thread_id: 'thread-native', turn_id: entry.turnId, item: { id: entry.item.id },
+      })),
+    ]);
+    const items = await loadDirectSessionTranscriptItems({ readPage: cursor => pageCodexTranscript({
+      ...f.params, maxItems: 1, direction: 'older', cursor,
+    }) });
+    expect(items.map(item => item.createdAtMs)).toEqual([Date.UTC(2026, 9, 5, 0, 55, 21), Date.UTC(2026, 9, 5, 0, 55, 22)]);
+  });
+
   it('reports unavailable dates instead of inventing epoch dates or creating a native index', async () => {
     const f = await fixture([{ ...message('u1', 'question', 'user'), startedAtMs: null, completedAtMs: null }]);
     await expect(pageCodexTranscript({ ...f.params, direction: 'older' })).rejects.toBeInstanceOf(DirectSessionsProviderUnavailableError);
