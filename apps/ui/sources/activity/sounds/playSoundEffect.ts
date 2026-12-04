@@ -11,6 +11,8 @@ type HappierQuietModeModule = Readonly<{
 }>;
 
 let reportedMissingQuietModeModule = false;
+let latestPlaybackRequest = 0;
+let stopActivePlayback: (() => void) | undefined;
 
 /**
  * Android plays sound effects as media audio, which Do Not Disturb and a silent or vibrate ringer
@@ -49,10 +51,13 @@ function isFailedPlaybackState(playbackState: string | undefined): boolean {
 export async function playSoundEffect(id: SoundEffectChoice, volumePercent: number): Promise<void> {
     if (id === NO_SOUND_EFFECT || volumePercent === 0) return;
     if (Platform.OS === 'android' && isAndroidQuietModeActive()) return;
-    if (!(await prepareSoundEffectAudioSession())) return;
+    // Multiple completions can arrive together during startup. Only the latest cue should start.
+    const request = ++latestPlaybackRequest;
+    if (!(await prepareSoundEffectAudioSession()) || request !== latestPlaybackRequest) return;
 
     const { createAudioPlayer } = await import('expo-audio');
-    if (!canPlaySoundEffectNow()) return;
+    if (request !== latestPlaybackRequest || !canPlaySoundEffectNow()) return;
+    stopActivePlayback?.();
 
     let player: ReturnType<typeof createAudioPlayer> | null = null;
     let subscription: { remove(): void } | null = null;
@@ -61,10 +66,19 @@ export async function playSoundEffect(id: SoundEffectChoice, volumePercent: numb
     const release = () => {
         if (released) return;
         released = true;
+        if (stopActivePlayback === stop) stopActivePlayback = undefined;
         try {
             subscription?.remove();
         } finally {
             player?.remove();
+        }
+    };
+    const stop = () => {
+        // Native Expo players may release asynchronously. Pause before starting the next cue.
+        try {
+            player?.pause();
+        } finally {
+            release();
         }
     };
 
@@ -74,6 +88,7 @@ export async function playSoundEffect(id: SoundEffectChoice, volumePercent: numb
         subscription = player.addListener('playbackStatusUpdate', (status) => {
             if (status.didJustFinish || isFailedPlaybackState(status.playbackState)) release();
         });
+        stopActivePlayback = stop;
         player.play();
     } catch (error) {
         release();
