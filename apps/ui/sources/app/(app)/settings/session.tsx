@@ -183,6 +183,11 @@ export default React.memo(function SessionSettingsScreen() {
             subtitle: t('settingsSession.sessionList.identityDisplayAgentLogoSubtitle'),
         },
         {
+            id: 'workspaceIcon',
+            title: t('settingsSession.sessionList.identityDisplayWorkspaceIconTitle'),
+            subtitle: t('settingsSession.sessionList.identityDisplayWorkspaceIconSubtitle'),
+        },
+        {
             id: 'none',
             title: t('settingsSession.sessionList.identityDisplayNoneTitle'),
             subtitle: t('settingsSession.sessionList.identityDisplayNoneSubtitle'),
@@ -190,11 +195,11 @@ export default React.memo(function SessionSettingsScreen() {
     ], []);
 
     const normalizedSessionListIdentityDisplay =
-        sessionListIdentityDisplay === 'agentLogo' || sessionListIdentityDisplay === 'none'
+        sessionListIdentityDisplay === 'agentLogo' || sessionListIdentityDisplay === 'workspaceIcon' || sessionListIdentityDisplay === 'none'
             ? sessionListIdentityDisplay
             : 'avatar';
     const handleSessionListIdentityDisplaySelect = React.useCallback((itemId: string) => {
-        if (itemId !== 'avatar' && itemId !== 'agentLogo' && itemId !== 'none') return;
+        if (itemId !== 'avatar' && itemId !== 'agentLogo' && itemId !== 'workspaceIcon' && itemId !== 'none') return;
         setSessionListIdentityDisplay(itemId);
     }, [setSessionListIdentityDisplay]);
 

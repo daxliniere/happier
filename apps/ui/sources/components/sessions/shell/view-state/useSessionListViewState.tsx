@@ -45,6 +45,7 @@ import { HappyError } from '@/utils/errors/errors';
 import type { SessionAppearanceColor } from '@/sync/domains/session/organization/appearanceColor';
 import { useSessionAppearancesSupported } from '@/hooks/session/useSessionAppearance';
 import { storage } from '@/sync/domains/state/storageStore';
+import type { WorkspaceIconPatch } from '@/sync/domains/session/organization/workspaceDisplay';
 
 import {
     countCollapsedSessionListGroups,
@@ -167,6 +168,7 @@ export function useSessionListViewState({
     const [hideInactiveSessionsSetting, setHideInactiveSessions] = useSettingMutable('hideInactiveSessions');
     const rememberLastProjectSessionSelections = useSetting('rememberLastProjectSessionSelections') !== false;
     const workspaceFaviconsEnabled = useSetting('workspaceFaviconsEnabled') !== false;
+    const groupGitWorktreesByRepository = useSetting('sessionListGroupGitWorktreesV1') !== false;
     const workspaceMachineSubtitlesEnabled = useSetting('workspaceMachineSubtitlesEnabled') !== false;
     const [collapsedGroupKeysV1, setCollapsedGroupKeysV1] = useCollapsedGroupKeysMutable('collapsedGroupKeysV1');
     const sessionListDensity = useSetting('sessionListDensity');
@@ -383,6 +385,12 @@ export function useSessionListViewState({
         });
     }, [getOrganizationMutationContext, runOrganizationMutation]);
 
+    const setWorkspaceIcon = React.useCallback(async (workspaceKey: string, patch: WorkspaceIconPatch, opts?: Readonly<{ serverId?: string | null }>) => {
+        const mutation = await getOrganizationMutationContext(opts?.serverId);
+        if (!mutation) throw new Error('Project organization is unavailable');
+        await setWorkspaceDisplay({ ...mutation, workspaceKey, patch });
+    }, [getOrganizationMutationContext]);
+
     /** Raw session id (not server:session); pass the row's server in a multi-server list. */
     const setSessionAppearance = React.useCallback((sessionId: string, color: SessionAppearanceColor | null, opts?: Readonly<{ serverId?: string | null }>) => {
         runOrganizationMutation(async () => {
@@ -470,9 +478,10 @@ export function useSessionListViewState({
                 activeServerId: activeOrganizationServerId,
                 machinesById: renderMachineDisplayById,
                 workspaceLabelsByLabelKey,
+                groupGitWorktreesByRepository,
             }),
         );
-    }, [activeOrganizationServerId, filteredListItems, renderMachineDisplayById, workspaceLabelsByLabelKey]);
+    }, [activeOrganizationServerId, filteredListItems, groupGitWorktreesByRepository, renderMachineDisplayById, workspaceLabelsByLabelKey]);
 
     const selectedItemsRef = React.useRef<ReadonlyArray<SessionListSelectedItem> | null>(null);
     const visibleListItems = React.useMemo(() => {
@@ -532,6 +541,7 @@ export function useSessionListViewState({
         setWorkspaceLabelsV1,
         workspaceColorsV1,
         setWorkspaceColor,
+        setWorkspaceIcon,
         setSessionAppearance,
         sessionAppearancesSupported,
         workspaceFaviconsEnabled,

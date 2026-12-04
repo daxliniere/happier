@@ -15,34 +15,55 @@ export type WorkspaceFaviconResult =
 export type ResolveWorkspaceFaviconInput = Readonly<{
     machineId: string;
     workspacePath: string;
+    relativePath?: string;
     serverId?: string | null;
     enabled?: boolean;
     timeoutMs?: number | null;
+    refresh?: boolean;
 }>;
 
 const faviconCache = new Map<string, Promise<WorkspaceFaviconResult>>();
+type FaviconRefreshListener = (result: Promise<WorkspaceFaviconResult>) => void;
+const refreshListeners = new Map<string, Set<FaviconRefreshListener>>();
 
 export function clearWorkspaceFaviconCacheForTests(): void {
     faviconCache.clear();
+}
+
+/** Subscribe to explicit revalidation of the same icon, without polling the daemon. */
+export function subscribeToWorkspaceFaviconRefresh(input: ResolveWorkspaceFaviconInput, listener: FaviconRefreshListener): () => void {
+    const key = buildWorkspaceFaviconCacheKey(input);
+    const listeners = refreshListeners.get(key) ?? new Set<FaviconRefreshListener>();
+    listeners.add(listener);
+    refreshListeners.set(key, listeners);
+    return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) refreshListeners.delete(key);
+    };
 }
 
 export function resolveWorkspaceFavicon(input: ResolveWorkspaceFaviconInput): Promise<WorkspaceFaviconResult> {
     if (input.enabled === false) return Promise.resolve({ status: 'disabled' });
     const cacheKey = buildWorkspaceFaviconCacheKey(input);
     const cached = faviconCache.get(cacheKey);
-    if (cached) return cached;
+    if (cached && !input.refresh) return cached;
 
-    const promise = resolveWorkspaceFaviconUncached(input).catch((error) => {
-        faviconCache.delete(cacheKey);
+    const promise = resolveWorkspaceFaviconUncached(input).then((result) => {
+        if (input.relativePath && result.status === 'missing' && faviconCache.get(cacheKey) === promise) faviconCache.delete(cacheKey);
+        return result;
+    }, (error: unknown) => {
+        if (faviconCache.get(cacheKey) === promise) faviconCache.delete(cacheKey);
         throw error;
     });
     faviconCache.set(cacheKey, promise);
+    if (input.refresh) refreshListeners.get(cacheKey)?.forEach((listener) => listener(promise));
     return promise;
 }
 
 async function resolveWorkspaceFaviconUncached(input: ResolveWorkspaceFaviconInput): Promise<WorkspaceFaviconResult> {
     const payload = WorkspaceFaviconResolveRequestV1Schema.parse({
         workspacePath: input.workspacePath,
+        ...(input.relativePath ? { relativePath: input.relativePath } : {}),
     } satisfies WorkspaceFaviconResolveRequestV1);
 
     const response = await machineRpcWithServerScope<unknown, WorkspaceFaviconResolveRequestV1>({
@@ -57,6 +78,8 @@ async function resolveWorkspaceFaviconUncached(input: ResolveWorkspaceFaviconInp
     if (!parsed.success || !parsed.data.success || !parsed.data.found) {
         return { status: 'missing' };
     }
+    // Older daemons ignore the optional path and may return their auto-detected icon.
+    if (input.relativePath && parsed.data.relativePath !== input.relativePath) return { status: 'missing' };
 
     return {
         status: 'found',
@@ -70,5 +93,6 @@ function buildWorkspaceFaviconCacheKey(input: ResolveWorkspaceFaviconInput): str
         input.serverId ?? '',
         input.machineId,
         input.workspacePath,
+        input.relativePath ?? '',
     ].join('\0');
 }

@@ -1,6 +1,7 @@
 import React from 'react';
 import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
-import { Animated, Platform, Pressable, View, type GestureResponderEvent, type LayoutChangeEvent } from 'react-native';
+import { Animated, Platform, Pressable, View, type GestureResponderEvent, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
+import { Image } from 'expo-image';
 import { GestureDetector, Swipeable, type ComposedGesture, type GestureType } from 'react-native-gesture-handler';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useRouter } from 'expo-router';
@@ -65,6 +66,8 @@ import {
 } from '@/components/sessions/actions/sessionActionIds';
 import { resolveKeyboardPlatform } from '@/keyboard/runtime';
 import { SessionListSelectionCheckbox } from './selection/SessionListSelectionCheckbox';
+import { useWorkspaceFavicon } from './useWorkspaceFavicon';
+import { useUploadedWorkspaceIcon } from './useUploadedWorkspaceIcon';
 import {
     SessionListIdentity,
     normalizeSessionListIdentityDisplay,
@@ -192,6 +195,7 @@ type SessionItemRenderProps = Omit<SessionItemBaseProps, 'activityTimeMode' | 's
     onDeleteDraft?: (() => void | Promise<void>) | null;
     updatedSessionAnimation: UpdatedSessionAnimation;
     sessionListIdentityDisplay: SessionListIdentityDisplay;
+    workspaceIcon?: SessionListRowModel['workspaceIcon'];
     sessionListActiveColorMode: SessionItemActiveColorMode;
     hideInactiveSessions: boolean;
 }>;
@@ -314,6 +318,10 @@ const stylesheet = StyleSheet.create((theme) => ({
     avatarContainerMinimalNativePhone: {
         width: SESSION_LIST_ROW_IDENTITY_METRICS.minimalNativePhone.slotSize,
         height: SESSION_LIST_ROW_IDENTITY_METRICS.minimalNativePhone.slotSize,
+    },
+    workspaceIconFrame: {
+        backgroundColor: theme.colors.surface.elevated,
+        overflow: 'hidden',
     },
     avatarLoading: {
         width: SESSION_LIST_ROW_IDENTITY_METRICS.default.slotSize,
@@ -686,6 +694,28 @@ const stylesheet = StyleSheet.create((theme) => ({
     },
 }));
 
+const SessionWorkspaceIcon = React.memo(function SessionWorkspaceIcon(props: Readonly<{
+    uri: string;
+    size: number;
+    testID: string;
+    frameStyle: StyleProp<ViewStyle>;
+    renderFallback: () => React.ReactElement;
+}>) {
+    const [failedUri, setFailedUri] = React.useState<string | null>(null);
+    if (failedUri === props.uri) return props.renderFallback();
+    return (
+        <View testID={props.testID} style={[props.frameStyle, { width: props.size, height: props.size, borderRadius: Math.max(4, Math.round(props.size / 5)) }]}>
+            <Image
+                source={{ uri: props.uri }}
+                style={{ width: props.size, height: props.size }}
+                contentFit="cover"
+                accessibilityIgnoresInvertColors
+                onError={() => setFailedUri(props.uri)}
+            />
+        </View>
+    );
+});
+
 const SessionItemContent = React.memo(
     ({
         embedded,
@@ -745,6 +775,7 @@ const SessionItemContent = React.memo(
         onDeleteDraft,
         updatedSessionAnimation,
         sessionListIdentityDisplay,
+        workspaceIcon,
         sessionListActiveColorMode,
         hideInactiveSessions,
     }: SessionItemRenderProps) => {
@@ -1248,9 +1279,19 @@ const SessionItemContent = React.memo(
         const showTrailingActivityTime = Boolean(activityTimeLabel) && !trailingAttentionReplacesTime;
         const hasTrailingMeta = showTrailingAttentionIndicator || showTrailingActivityTime;
         const resolvedSessionListIdentityDisplay =
-            sessionListIdentityDisplay === 'agentLogo' || sessionListIdentityDisplay === 'none'
+            sessionListIdentityDisplay === 'agentLogo' || sessionListIdentityDisplay === 'workspaceIcon' || sessionListIdentityDisplay === 'none'
                 ? sessionListIdentityDisplay
                 : 'avatar';
+        const showWorkspaceIcon = resolvedSessionListIdentityDisplay === 'workspaceIcon' && Boolean(workspaceIcon);
+        const uploadedWorkspaceIcon = useUploadedWorkspaceIcon(workspaceIcon?.serverId, showWorkspaceIcon ? workspaceIcon?.workspaceKey : null);
+        const workspaceFavicon = useWorkspaceFavicon({
+            enabled: showWorkspaceIcon && !uploadedWorkspaceIcon,
+            serverId: workspaceIcon?.serverId ?? null,
+            machineId: workspaceIcon?.machineId ?? null,
+            workspacePath: workspaceIcon?.workspacePath ?? null,
+            relativePath: workspaceIcon?.relativePath ?? null,
+        });
+        const workspaceIconUri = uploadedWorkspaceIcon ?? workspaceFavicon?.uri;
         const shouldRenderSessionListIdentity = resolvedSessionListIdentityDisplay !== 'none';
         const shouldRenderSelectionCheckbox = Boolean(resolvedSelectionKey)
             && (rowSelection.isSelectionMode || rowSelection.isSelected);
@@ -1435,10 +1476,27 @@ const SessionItemContent = React.memo(
                                     { opacity: identitySkeletonOpacity },
                                 ]}
                             />
+                        ) : showWorkspaceIcon && workspaceIconUri ? (
+                            <SessionWorkspaceIcon
+                                uri={workspaceIconUri}
+                                size={avatarSize}
+                                testID={`session-list-workspace-icon-${resolvedSession.id}`}
+                                frameStyle={styles.workspaceIconFrame}
+                                renderFallback={() => (
+                                    <SessionListIdentity
+                                        session={resolvedSession}
+                                        display="avatar"
+                                        avatarSize={avatarSize}
+                                        agentLogoSize={agentLogoSize}
+                                        monochrome={shouldRenderAvatarMonochrome}
+                                        color={sessionTitleColor}
+                                    />
+                                )}
+                            />
                         ) : (
                             <SessionListIdentity
                                 session={resolvedSession}
-                                display={resolvedSessionListIdentityDisplay}
+                                display={resolvedSessionListIdentityDisplay === 'workspaceIcon' ? 'avatar' : resolvedSessionListIdentityDisplay}
                                 avatarSize={avatarSize}
                                 agentLogoSize={agentLogoSize}
                                 monochrome={shouldRenderAvatarMonochrome}
@@ -1988,6 +2046,7 @@ function SessionItemFromRowModel(props: SessionItemProps & { rowModel: SessionLi
             rowAttentionAnimationEnabled={itemProps.rowAttentionAnimationEnabled !== false}
             updatedSessionAnimation={rowModel.updatedSessionAnimation}
             sessionListIdentityDisplay={normalizeSessionListIdentityDisplay(rowModel.identityDisplay)}
+            workspaceIcon={rowModel.workspaceIcon}
             sessionListActiveColorMode={normalizeSessionItemActiveColorMode(rowModel.activeColorMode)}
             hideInactiveSessions={itemProps.hideInactiveSessions ?? rowModel.hideInactiveSessions}
         />

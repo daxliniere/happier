@@ -79,4 +79,86 @@ describe('workspaceFavicon ops', () => {
 
         expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(1);
     });
+
+    it('sends a custom relative icon path and rejects an older daemon’s auto-detected answer', async () => {
+        machineRpcWithServerScopeMock
+            .mockResolvedValueOnce({
+                success: true,
+                found: true,
+                relativePath: 'assets/project.png',
+                mimeType: 'image/png',
+                contentBase64: 'aWNvbg==',
+                sizeBytes: 4,
+            })
+            .mockResolvedValueOnce({
+                success: true,
+                found: true,
+                relativePath: 'favicon.ico',
+                mimeType: 'image/x-icon',
+                contentBase64: 'b2xk',
+                sizeBytes: 3,
+            });
+
+        const { resolveWorkspaceFavicon } = await import('./workspaceFavicon');
+        await expect(resolveWorkspaceFavicon({
+            serverId: 'server-a',
+            machineId: 'machine-a',
+            workspacePath: '/repo',
+            relativePath: 'assets/project.png',
+            enabled: true,
+        })).resolves.toMatchObject({ status: 'found', relativePath: 'assets/project.png' });
+        await expect(resolveWorkspaceFavicon({
+            serverId: 'server-a',
+            machineId: 'machine-a',
+            workspacePath: '/repo',
+            relativePath: 'assets/project.png',
+            enabled: true,
+        })).resolves.toMatchObject({ status: 'found', relativePath: 'assets/project.png' });
+        const missingInput = {
+            serverId: 'server-a',
+            machineId: 'machine-a',
+            workspacePath: '/repo',
+            relativePath: 'assets/missing.png',
+            enabled: true,
+        } as const;
+        await expect(resolveWorkspaceFavicon(missingInput)).resolves.toEqual({ status: 'missing' });
+
+        expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(2);
+        expect(machineRpcWithServerScopeMock).toHaveBeenNthCalledWith(1, expect.objectContaining({
+            payload: { workspacePath: '/repo', relativePath: 'assets/project.png' },
+        }));
+        expect(machineRpcWithServerScopeMock).toHaveBeenNthCalledWith(2, expect.objectContaining({
+            payload: { workspacePath: '/repo', relativePath: 'assets/missing.png' },
+        }));
+    });
+
+    it('asks the daemon again for an explicit icon path that was missing, and shares in-flight requests', async () => {
+        const input = { serverId: 'server-a', machineId: 'machine-a', workspacePath: '/repo', relativePath: 'assets/new.png', enabled: true } as const;
+        machineRpcWithServerScopeMock
+            .mockResolvedValueOnce({ success: true, found: false })
+            .mockResolvedValueOnce({
+                success: true, found: true, relativePath: 'assets/new.png', mimeType: 'image/png', contentBase64: 'aWNvbg==', sizeBytes: 4,
+            });
+
+        const { resolveWorkspaceFavicon } = await import('./workspaceFavicon');
+        const [a, b] = await Promise.all([resolveWorkspaceFavicon(input), resolveWorkspaceFavicon(input)]);
+        expect(a).toEqual({ status: 'missing' });
+        expect(b).toEqual({ status: 'missing' });
+        expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(1);
+
+        await expect(resolveWorkspaceFavicon(input)).resolves.toMatchObject({ status: 'found', relativePath: 'assets/new.png' });
+        expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('revalidates a previously found icon when saving its path', async () => {
+        const input = { serverId: 'server-a', machineId: 'machine-a', workspacePath: '/repo', relativePath: 'assets/icon.png' };
+        machineRpcWithServerScopeMock
+            .mockResolvedValueOnce({
+                success: true, found: true, relativePath: 'assets/icon.png', mimeType: 'image/png', contentBase64: 'aWNvbg==', sizeBytes: 4,
+            })
+            .mockResolvedValueOnce({ success: true, found: false });
+        const { resolveWorkspaceFavicon } = await import('./workspaceFavicon');
+        await expect(resolveWorkspaceFavicon(input)).resolves.toMatchObject({ status: 'found' });
+        await expect(resolveWorkspaceFavicon({ ...input, refresh: true })).resolves.toEqual({ status: 'missing' });
+    });
 });

@@ -37,7 +37,7 @@ export type SessionListRowPresentationSettings = Readonly<{
     density: SessionRowDensity;
     compact: boolean;
     compactMinimal: boolean;
-    identityDisplay: 'avatar' | 'agentLogo' | 'none';
+    identityDisplay: 'avatar' | 'agentLogo' | 'workspaceIcon' | 'none';
     activeColorMode: 'activityAndAttention' | 'attentionOnly' | 'allActive';
     workingIndicatorMode: 'spinner' | 'pulse';
     updatedSessionAnimation?: 'none' | 'fade' | 'glow' | 'sweep';
@@ -78,9 +78,14 @@ export type SessionListRowPresentationSettings = Readonly<{
     reachableSessionDisplayByKey: Readonly<Record<string, {
         workspaceSubtitle?: string;
         machineLabel?: string;
+        machineId?: string | null;
+        workspaceRootPath?: string;
+        workspaceIconPath?: string | null;
+        workspaceKey?: string;
         workspaceSubtitleEllipsizeMode?: 'head' | 'tail';
     } | undefined>>;
     folderViewEnabled: boolean;
+    workspaceFaviconsEnabled?: boolean;
     relativeNowMs: number;
     runtimeNowMs: number;
 }>;
@@ -112,6 +117,13 @@ export type SessionListRowModel = Readonly<{
     isIdentityLoading: boolean;
     title: string;
     subtitle: string;
+    workspaceIcon?: Readonly<{
+        serverId: string | null;
+        machineId: string;
+        workspacePath: string;
+        relativePath?: string;
+        workspaceKey?: string;
+    }> | null;
     subtitleEllipsizeMode: 'head' | 'tail';
     groupKey: string;
     groupKind: SessionListRowSessionItem['groupKind'] | null;
@@ -154,7 +166,7 @@ export type SessionListRowModel = Readonly<{
     showServerBadge: boolean;
     compact: boolean;
     compactMinimal: boolean;
-    identityDisplay: 'avatar' | 'agentLogo' | 'none';
+    identityDisplay: 'avatar' | 'agentLogo' | 'workspaceIcon' | 'none';
     activeColorMode: 'activityAndAttention' | 'attentionOnly' | 'allActive';
     workingIndicatorMode: 'spinner' | 'pulse';
     updatedSessionAnimation: 'none' | 'fade' | 'glow' | 'sweep';

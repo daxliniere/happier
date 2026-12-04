@@ -798,7 +798,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'commandPalette.commands.': 3,
         'releaseNotes.onboardingShowcase.': 0,
         // +2: "Orange" and "Indigo" are the French colour names (sessionsList.appearance.colors).
-        'sessionsList.': 8,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 9,
     },
     ru: {
         'settingsAppearance.themeProfiles.': 106,
@@ -807,7 +808,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 0,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     pl: {
         'settingsAppearance.themeProfiles.': 106,
@@ -816,7 +818,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 0,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     es: {
         'settingsAppearance.themeProfiles.': 106,
@@ -825,7 +828,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 14,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     it: {
         'settingsAppearance.themeProfiles.': 106,
@@ -834,7 +838,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 14,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     pt: {
         'settingsAppearance.themeProfiles.': 106,
@@ -843,7 +848,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 0,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     ca: {
         'settingsAppearance.themeProfiles.': 106,
@@ -852,7 +858,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 0,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     'zh-Hans': {
         'settingsAppearance.themeProfiles.': 106,
@@ -861,7 +868,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 0,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     'zh-Hant': {
         'settingsAppearance.themeProfiles.': 106,
@@ -870,7 +878,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 0,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     ja: {
         'settingsAppearance.themeProfiles.': 106,
@@ -879,7 +888,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'settingsSession.promptPersonalization.': 15,
         'commandPalette.commands.': 35,
         'releaseNotes.onboardingShowcase.': 0,
-        'sessionsList.': 22,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 23,
     },
     de: {
         'settingsAppearance.themeProfiles.': 29,
@@ -889,7 +899,8 @@ const UNTRANSLATED_PREFIX_BASELINE_COUNTS: Record<string, Record<string, number>
         'commandPalette.commands.': 6,
         'releaseNotes.onboardingShowcase.': 0,
         // +2: "Orange" and "Indigo" are the German colour names (sessionsList.appearance.colors).
-        'sessionsList.': 3,
+        // +1: "assets/logo.png" is a language-neutral file path placeholder (sessionsList.setWorkspaceIconPromptPlaceholder).
+        'sessionsList.': 4,
     },
 };
 
