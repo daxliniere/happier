@@ -151,6 +151,19 @@ function mountQueue(onReorderIds: NonNullable<React.ComponentProps<typeof Pendin
 describe('PendingMessagesDragReorderList · flow layout', () => {
     beforeEach(() => { hapticEvents.length = 0; });
 
+    it('drops a bottom row into the middle even when an update repeats at the same position', async () => {
+        const persist = vi.fn();
+        const queue = mountQueue(persist);
+        const gesture = queue.dragHandleGesture(2);
+        await act(async () => {
+            gesture.__handlers.onStart?.();
+            gesture.__handlers.onUpdate?.({ translationY: -65 });
+            gesture.__handlers.onUpdate?.({ translationY: -65 });
+            gesture.__handlers.onEnd?.({}, true);
+        });
+        expect(persist).toHaveBeenCalledWith(['a', 'c', 'b']);
+    });
+
     it('feeds back activation and distinct slots, then settles only after an applied reorder', async () => {
         let resolveReorder!: (value: 'applied') => void;
         const queue = mountQueue(() => new Promise<'applied'>((resolve) => { resolveReorder = resolve; }));
