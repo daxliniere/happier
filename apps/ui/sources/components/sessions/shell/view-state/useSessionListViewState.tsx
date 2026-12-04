@@ -45,6 +45,7 @@ import { HappyError } from '@/utils/errors/errors';
 import type { SessionAppearanceColor } from '@/sync/domains/session/organization/appearanceColor';
 import { useSessionAppearancesSupported } from '@/hooks/session/useSessionAppearance';
 import { storage } from '@/sync/domains/state/storageStore';
+import type { WorkspaceIconPatch } from '@/sync/domains/session/organization/workspaceDisplay';
 
 import {
     countCollapsedSessionListGroups,
@@ -384,12 +385,11 @@ export function useSessionListViewState({
         });
     }, [getOrganizationMutationContext, runOrganizationMutation]);
 
-    const setWorkspaceIcon = React.useCallback((workspaceKey: string, iconPath: string | null, opts?: Readonly<{ serverId?: string | null }>) => {
-        runOrganizationMutation(async () => {
-            const mutation = await getOrganizationMutationContext(opts?.serverId);
-            if (mutation) await setWorkspaceDisplay({ ...mutation, workspaceKey, patch: { iconPath } });
-        });
-    }, [getOrganizationMutationContext, runOrganizationMutation]);
+    const setWorkspaceIcon = React.useCallback(async (workspaceKey: string, patch: WorkspaceIconPatch, opts?: Readonly<{ serverId?: string | null }>) => {
+        const mutation = await getOrganizationMutationContext(opts?.serverId);
+        if (!mutation) throw new Error('Project organization is unavailable');
+        await setWorkspaceDisplay({ ...mutation, workspaceKey, patch });
+    }, [getOrganizationMutationContext]);
 
     /** Raw session id (not server:session); pass the row's server in a multi-server list. */
     const setSessionAppearance = React.useCallback((sessionId: string, color: SessionAppearanceColor | null, opts?: Readonly<{ serverId?: string | null }>) => {

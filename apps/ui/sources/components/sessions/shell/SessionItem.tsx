@@ -67,6 +67,7 @@ import {
 import { resolveKeyboardPlatform } from '@/keyboard/runtime';
 import { SessionListSelectionCheckbox } from './selection/SessionListSelectionCheckbox';
 import { useWorkspaceFavicon } from './useWorkspaceFavicon';
+import { useUploadedWorkspaceIcon } from './useUploadedWorkspaceIcon';
 import {
     SessionListIdentity,
     normalizeSessionListIdentityDisplay,
@@ -1281,13 +1282,16 @@ const SessionItemContent = React.memo(
             sessionListIdentityDisplay === 'agentLogo' || sessionListIdentityDisplay === 'workspaceIcon' || sessionListIdentityDisplay === 'none'
                 ? sessionListIdentityDisplay
                 : 'avatar';
+        const showWorkspaceIcon = resolvedSessionListIdentityDisplay === 'workspaceIcon' && Boolean(workspaceIcon);
+        const uploadedWorkspaceIcon = useUploadedWorkspaceIcon(workspaceIcon?.serverId, showWorkspaceIcon ? workspaceIcon?.workspaceKey : null);
         const workspaceFavicon = useWorkspaceFavicon({
-            enabled: resolvedSessionListIdentityDisplay === 'workspaceIcon' && Boolean(workspaceIcon),
+            enabled: showWorkspaceIcon && !uploadedWorkspaceIcon,
             serverId: workspaceIcon?.serverId ?? null,
             machineId: workspaceIcon?.machineId ?? null,
             workspacePath: workspaceIcon?.workspacePath ?? null,
             relativePath: workspaceIcon?.relativePath ?? null,
         });
+        const workspaceIconUri = uploadedWorkspaceIcon ?? workspaceFavicon?.uri;
         const shouldRenderSessionListIdentity = resolvedSessionListIdentityDisplay !== 'none';
         const shouldRenderSelectionCheckbox = Boolean(resolvedSelectionKey)
             && (rowSelection.isSelectionMode || rowSelection.isSelected);
@@ -1472,9 +1476,9 @@ const SessionItemContent = React.memo(
                                     { opacity: identitySkeletonOpacity },
                                 ]}
                             />
-                        ) : resolvedSessionListIdentityDisplay === 'workspaceIcon' && workspaceFavicon ? (
+                        ) : showWorkspaceIcon && workspaceIconUri ? (
                             <SessionWorkspaceIcon
-                                uri={workspaceFavicon.uri}
+                                uri={workspaceIconUri}
                                 size={avatarSize}
                                 testID={`session-list-workspace-icon-${resolvedSession.id}`}
                                 frameStyle={styles.workspaceIconFrame}

@@ -81,6 +81,7 @@ export type SessionListRowPresentationSettings = Readonly<{
         machineId?: string | null;
         workspaceRootPath?: string;
         workspaceIconPath?: string | null;
+        workspaceKey?: string;
         workspaceSubtitleEllipsizeMode?: 'head' | 'tail';
     } | undefined>>;
     folderViewEnabled: boolean;
@@ -121,6 +122,7 @@ export type SessionListRowModel = Readonly<{
         machineId: string;
         workspacePath: string;
         relativePath?: string;
+        workspaceKey?: string;
     }> | null;
     subtitleEllipsizeMode: 'head' | 'tail';
     groupKey: string;
