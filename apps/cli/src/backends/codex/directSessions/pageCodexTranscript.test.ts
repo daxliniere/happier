@@ -52,7 +52,7 @@ describe('pageCodexTranscript', () => {
     expect(JSON.stringify(page.items)).not.toContain('opaque-private-reasoning');
   }));
 
-  it('fails an import explicitly when a nine-MiB native record exceeds the existing read allowance', async () => withTempDir('happier-codex-direct-oversized-', async (root) => {
+  it('imports a nine-MiB tool result intact across a smaller page budget', async () => withTempDir('happier-codex-direct-oversized-', async (root) => {
     const codexHome = join(root, 'codex-home');
     const sessionsDir = join(codexHome, 'sessions');
     await mkdir(sessionsDir, { recursive: true });
@@ -63,11 +63,13 @@ describe('pageCodexTranscript', () => {
     const candidates = await listCodexDirectSessionCandidatesViaRollouts({ source: { kind: 'codexHome', home: 'user' },
       env: { CODEX_HOME: codexHome }, activeServerDir: join(root, 'server'), limit: 10 });
     expect(candidates.candidates.map(candidate => candidate.remoteSessionId)).toContain(sessionId);
-    await expect(loadDirectSessionTranscriptItems({ maxPages: 2, readPage: cursor => pageCodexTranscript({
+    const items = await loadDirectSessionTranscriptItems({ maxPages: 5, readPage: cursor => pageCodexTranscript({
       source: { kind: 'codexHome', home: 'user' }, env: { CODEX_HOME: codexHome },
       activeServerDir: join(root, 'server'), remoteSessionId: sessionId, direction: 'older',
       maxBytes: 64 * 1024, maxItems: 30, cursor,
-    }) })).rejects.toMatchObject({ code: 'JSONL_RECORD_TOO_LARGE' });
+    }) });
+    expect(items).toHaveLength(1);
+    expect(JSON.stringify(items[0]!.raw)).toContain('x'.repeat(9 * 1024 * 1024));
   }));
 
   it('pages newest-first (direction=older) from a rollout jsonl transcript', async () => {

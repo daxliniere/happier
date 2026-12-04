@@ -3,7 +3,7 @@ import { readJsonlFileForward } from '@/api/directSessions/filePaging/jsonlForwa
 import { mapCodexRolloutEventToActions } from '../localControl/rolloutMapper';
 import { createCodexRolloutSemanticTracker } from '../rollout/createCodexRolloutSemanticTracker';
 import { collectCodexSessionRolloutFiles, type CodexRolloutFile } from './collectCodexSessionRolloutFiles';
-import type { CodexDirectTranscriptRolloutStream } from './codexDirectTranscriptProjection';
+import { CODEX_MAX_ROLLOUT_RECORD_BYTES, type CodexDirectTranscriptRolloutStream } from './codexDirectTranscriptProjection';
 
 const CHILD_DISCOVERY_MAX_BYTES = 1024 * 1024;
 const CHILD_DISCOVERY_MAX_ITEMS = 512;
@@ -17,6 +17,7 @@ async function discoverSpawnedThreadIdsFromFilesBounded(files: readonly CodexRol
     let scannedItems = 0;
     while (scannedBytes < CHILD_DISCOVERY_MAX_BYTES && scannedItems < CHILD_DISCOVERY_MAX_ITEMS) {
       const page = await readJsonlFileForward({
+        maxOversizeLineBytes: CODEX_MAX_ROLLOUT_RECORD_BYTES,
         filePath: file.filePath,
         offsetBytes,
         maxBytes: Math.min(128 * 1024, CHILD_DISCOVERY_MAX_BYTES - scannedBytes),
