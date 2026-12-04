@@ -110,6 +110,13 @@ test('uploads, replaces and clears the project icon across a session list reload
     await expect(rowIcon).toBeVisible();
 
     await openIconDialog(page);
+    await selectIconFile(page, 'image/gif', 'R0lGODlh');
+    await expect(page.getByTestId('project-icon-error')).toBeVisible();
+    await expect(page.getByTestId('project-icon-save')).toBeDisabled();
+    await expect(page.getByTestId('project-icon-clear')).toBeEnabled();
+    await page.getByTestId('project-icon-cancel').click();
+
+    await openIconDialog(page);
     await selectIconFile(page, 'image/gif', gif);
     await expect(page.getByText('icon.gif', { exact: true })).toBeVisible();
     await page.getByTestId('project-icon-cancel').click();

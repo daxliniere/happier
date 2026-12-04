@@ -149,4 +149,16 @@ describe('workspaceFavicon ops', () => {
         await expect(resolveWorkspaceFavicon(input)).resolves.toMatchObject({ status: 'found', relativePath: 'assets/new.png' });
         expect(machineRpcWithServerScopeMock).toHaveBeenCalledTimes(2);
     });
+
+    it('revalidates a previously found icon when saving its path', async () => {
+        const input = { serverId: 'server-a', machineId: 'machine-a', workspacePath: '/repo', relativePath: 'assets/icon.png' };
+        machineRpcWithServerScopeMock
+            .mockResolvedValueOnce({
+                success: true, found: true, relativePath: 'assets/icon.png', mimeType: 'image/png', contentBase64: 'aWNvbg==', sizeBytes: 4,
+            })
+            .mockResolvedValueOnce({ success: true, found: false });
+        const { resolveWorkspaceFavicon } = await import('./workspaceFavicon');
+        await expect(resolveWorkspaceFavicon(input)).resolves.toMatchObject({ status: 'found' });
+        await expect(resolveWorkspaceFavicon({ ...input, refresh: true })).resolves.toEqual({ status: 'missing' });
+    });
 });

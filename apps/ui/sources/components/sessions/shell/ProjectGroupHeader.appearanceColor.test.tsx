@@ -214,7 +214,11 @@ describe('ProjectGroupHeader colour', () => {
                 { kind: 'memory', name: 'new.gif', bytes: new TextEncoder().encode('GIF89a') },
             ]);
         });
+        expect(dialog.findByTestId('project-icon-save')?.props.disabled).toBe(true);
+        await pressAction(dialog, 'project-icon-save');
         expect(onSave).not.toHaveBeenCalled();
+        const preview = dialog.root.find((node) => String(node.type) === 'Image');
+        await act(async () => preview.props.onLoad());
         await pressAction(dialog, 'project-icon-save');
         expect(onSave).toHaveBeenCalledWith({ iconPath: null, iconUri: 'data:image/gif;base64,R0lGODlh' });
         expect(onClose).toHaveBeenCalledOnce();

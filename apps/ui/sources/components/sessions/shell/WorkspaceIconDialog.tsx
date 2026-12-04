@@ -40,6 +40,8 @@ type IconDialogProps = CustomModalInjectedProps & Readonly<{
     onSave: (patch: WorkspaceIconPatch) => Promise<void>;
 }>;
 
+type UploadPreview = Readonly<{ uri: string; fileName: string | null; decoded: boolean }>;
+
 function readImageMime(bytes: Uint8Array): string | null {
     const startsWith = (signature: readonly number[], offset = 0) => signature.every((byte, index) => bytes[offset + index] === byte);
     if (startsWith([137, 80, 78, 71, 13, 10, 26, 10])) return 'image/png';
@@ -51,12 +53,14 @@ function readImageMime(bytes: Uint8Array): string | null {
 
 export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onSave, onClose }: IconDialogProps) {
     const [path, setPath] = React.useState(initialPath ?? '');
-    const [upload, setUpload] = React.useState(initialUpload);
-    const [fileName, setFileName] = React.useState<string | null>(null);
+    const [upload, setUpload] = React.useState<UploadPreview | null>(
+        initialUpload ? { uri: initialUpload, fileName: null, decoded: true } : null,
+    );
     const [error, setError] = React.useState<string | null>(null);
     const [busy, setBusy] = React.useState<'reading' | 'validating' | 'saving' | 'clearing' | null>(null);
     const picker = React.useRef<AttachmentFilePickerHandle>(null);
     const activeOperation = React.useRef<AbortController | null>(null);
+    const canSave = upload ? upload.decoded : Boolean(path.trim());
     React.useEffect(() => () => activeOperation.current?.abort(), []);
     const cancel = () => {
         activeOperation.current?.abort();
@@ -84,8 +88,9 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
                     return;
                 }
                 setPath('');
-                setUpload(`data:${mime};base64,${encodeBase64(bytes)}`);
-                setFileName(file.kind === 'web' ? file.file.name : file.name);
+                const uri = `data:${mime};base64,${encodeBase64(bytes)}`;
+                const fileName = file.kind === 'web' ? file.file.name : file.name;
+                setUpload((current) => ({ uri, fileName, decoded: current?.uri === uri && current.decoded }));
             } finally {
                 await reader.close();
             }
@@ -98,20 +103,20 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
     };
 
     const commit = async (clear: boolean) => {
-        if (activeOperation.current) return;
+        if (activeOperation.current || (!clear && !canSave)) return;
         const operation = new AbortController();
         activeOperation.current = operation;
         setBusy(clear ? 'clearing' : upload ? 'saving' : 'validating');
         setError(null);
         try {
-            let patch: WorkspaceIconPatch = { iconPath: null, iconUri: clear ? null : upload };
+            let patch: WorkspaceIconPatch = { iconPath: null, iconUri: clear ? null : upload?.uri ?? null };
             if (!clear && !upload) {
                 const normalizedPath = normalizeWorkspaceIconPathInput(path);
                 if (!normalizedPath) {
                     setError(t('sessionsList.workspaceIconInvalidPath'));
                     return;
                 }
-                const result = await resolveWorkspaceFavicon({ ...workspace, relativePath: normalizedPath });
+                const result = await resolveWorkspaceFavicon({ ...workspace, relativePath: normalizedPath, refresh: true });
                 if (operation.signal.aborted) return;
                 if (result.status !== 'found') {
                     setError(t('sessionsList.workspaceIconNotFound'));
@@ -138,18 +143,23 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
                     onPress={() => picker.current?.openFiles()} />
                 {upload ? (
                     <Image
-                        key={upload}
-                        source={{ uri: upload }}
+                        key={upload.uri}
+                        source={{ uri: upload.uri }}
                         style={styles.preview}
                         contentFit="contain"
+                        onLoad={() => {
+                            setUpload((current) => current?.uri === upload.uri && !current.decoded
+                                ? { ...current, decoded: true }
+                                : current);
+                        }}
                         onError={() => {
-                            if (!fileName) return;
-                            setUpload((current) => current === upload ? null : current);
+                            if (upload.fileName === null) return;
+                            setUpload((current) => current?.uri === upload.uri ? null : current);
                             setError(t('sessionsList.workspaceIconUploadInvalid', { size: MAX_WORKSPACE_ICON_UPLOAD_BYTES / 1024 }));
                         }}
                     />
                 ) : null}
-                {fileName ? <Text style={styles.secondary} numberOfLines={1}>{fileName}</Text> : null}
+                {upload?.fileName ? <Text style={styles.secondary} numberOfLines={1}>{upload.fileName}</Text> : null}
             </View>
             <TextInput
                 testID="project-icon-path"
@@ -163,11 +173,10 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
                 onChangeText={(value) => {
                     setPath(value);
                     setUpload(null);
-                    setFileName(null);
                     setError(null);
                 }}
             />
-            {error ? <Text accessibilityRole="alert" style={styles.secondary}>{error}</Text> : null}
+            {error ? <Text testID="project-icon-error" accessibilityRole="alert" style={styles.secondary}>{error}</Text> : null}
             <View style={styles.actions}>
                 <RoundButton size="small" display="inverted" title={t('sessionsList.clearWorkspaceIcon')} testID="project-icon-clear"
                     disabled={busy !== null || (!initialPath && !initialUpload && !path && !upload)} loading={busy === 'clearing'}
@@ -175,7 +184,7 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
                 <RoundButton size="small" display="inverted" title={t('common.cancel')} testID="project-icon-cancel"
                     disabled={busy === 'saving' || busy === 'clearing'} onPress={cancel} />
                 <RoundButton size="small" title={t('common.save')} testID="project-icon-save"
-                    disabled={busy !== null || (!upload && !path.trim())} loading={busy === 'saving' || busy === 'validating'}
+                    disabled={busy !== null || !canSave} loading={busy === 'saving' || busy === 'validating'}
                     onPress={() => void commit(false)} />
             </View>
         </View>
