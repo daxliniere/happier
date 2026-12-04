@@ -226,7 +226,7 @@ export function ModelVisibilitySettingsView() {
 
     const commitOrder = React.useCallback((ids: string[]) => {
         const byId = new Map(rows.map((row) => [row.id, row]));
-        if (ids.length !== rows.length || ids.some((id) => !byId.has(id))) return 'unchanged';
+        if (ids.some((id) => !byId.has(id))) return 'unchanged';
         const latest = getStorage().getState().settings.modelOrderByBackendTargetKeyV1;
         const saved = latest[providerKey] ?? EMPTY_MODEL_ORDER;
         const ordered = sortItemsByModelOrder(groups, saved, (group) => group.modelIds);
