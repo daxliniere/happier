@@ -92,6 +92,7 @@ test('uploads, replaces and clears the project icon across a session list reload
       env: {
         ...process.env,
         EXPO_PUBLIC_DEBUG: '1',
+        EXPO_PUBLIC_HAPPIER_BUILD_FEATURES_DENY: 'app.analytics',
         EXPO_PUBLIC_HAPPY_SERVER_URL: proxy.baseUrl,
         EXPO_PUBLIC_HAPPY_STORAGE_SCOPE: `e2e-${run.runId}`,
       },
@@ -99,6 +100,8 @@ test('uploads, replaces and clears the project icon across a session list reload
     const url = `${normalizeLoopbackBaseUrl(ui.baseUrl)}/?happier_hmr=0`;
     const rowIcon = page.getByTestId(`session-list-workspace-icon-${sessionId}`);
     const headerIcon = page.getByTestId('session-list-workspace-favicon');
+    const originalImage = headerIcon.locator(`img[src="data:image/png;base64,${png}"]`);
+    const replacementImage = `img[src="data:image/gif;base64,${gif}"]`;
     await page.setViewportSize({ width: 1440, height: 900 });
     await gotoDomContentLoadedWithRetries(page, url, 300_000);
     await waitForInitialAppUi({ page, timeoutMs: 180_000 });
@@ -120,15 +123,17 @@ test('uploads, replaces and clears the project icon across a session list reload
     await selectIconFile(page, 'image/gif', gif);
     await expect(page.getByText('icon.gif', { exact: true })).toBeVisible();
     await page.getByTestId('project-icon-cancel').click();
-    await expect(headerIcon.locator('img')).toHaveAttribute('src', `data:image/png;base64,${png}`);
+    await expect(originalImage).toBeVisible();
+    await expect(headerIcon.locator(replacementImage)).toHaveCount(0);
 
     await openIconDialog(page);
     await selectIconFile(page, 'image/gif', gif);
     await expect(page.getByText('icon.gif', { exact: true })).toBeVisible();
     await page.getByTestId('project-icon-save').click();
-    await expect(headerIcon.locator('img')).toHaveAttribute('src', `data:image/gif;base64,${gif}`);
+    await expect(headerIcon.locator(replacementImage)).toBeVisible();
+    await expect(originalImage).toHaveCount(0);
     await gotoDomContentLoadedWithRetries(page, url, 300_000);
-    await expect(rowIcon.locator('img')).toHaveAttribute('src', `data:image/gif;base64,${gif}`);
+    await expect(rowIcon.locator(replacementImage)).toBeVisible();
 
     await openIconDialog(page);
     await page.getByTestId('project-icon-clear').click();
