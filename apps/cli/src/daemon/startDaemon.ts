@@ -3755,7 +3755,6 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       leases: connectedServiceAuthGroupSwitchLeases,
                       quotaFreshnessMs: connectedServiceAuthQuotaFreshnessMs,
                       nowMs: () => Date.now(),
-                      restartSession: async () => {},
                       probeQuotaSnapshotsForGroup: async (input) => {
                         if (!connectedServiceQuotasCoordinator) return {
                           status: 'incomplete' as const,
@@ -6943,8 +6942,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           ? await connectedServiceQuotasCoordinator.consumeAvailableRecoveryCreditForProfile(input)
           : { ok: false, errorCode: 'connected_service_quota_recovery_credit_unavailable', error: 'Quota coordinator unavailable' },
         probeQuotaSnapshotsForGroup: async (input) => await connectedServiceQuotasCoordinator?.probeGroupQuotaSnapshots(input),
-        // A run consumes only the pool decision; its controller owns rematerialization/continuation.
-        restartSession: async () => {},
+        // No restartSession: a run consumes only the pool decision; its controller owns rematerialization/continuation.
       }),
     });
 

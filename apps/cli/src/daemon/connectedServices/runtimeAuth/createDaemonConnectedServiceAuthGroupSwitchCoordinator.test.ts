@@ -1321,6 +1321,40 @@ describe('createDaemonConnectedServiceAuthGroupSwitchCoordinator', () => {
     }));
   });
 
+  it('reports a soft switch made while a session starts as switched, as there is no live session to apply to', async () => {
+    const usage = { primary: accountUsageSnapshot('primary', 0), backup: accountUsageSnapshot('backup', 90) };
+    let currentGroup = group('primary', 1);
+    const accountUsageStore = {
+      resolveBySource: (source: { profileId: string }) => (source.profileId === 'primary' ? usage.primary : usage.backup),
+    };
+    const events: Array<Readonly<{ resultStatus: string; success: boolean }>> = [];
+    const coordinator = createTestDaemonConnectedServiceAuthGroupSwitchCoordinator({
+      api: {
+        getConnectedServiceAuthGroup: async () => currentGroup,
+        updateConnectedServiceAuthGroupRuntimeState: async () => currentGroup,
+        updateConnectedServiceAuthGroupActiveProfile: async ({ activeProfileId }: { activeProfileId: string }) => {
+          currentGroup = group(activeProfileId, 2);
+          return currentGroup;
+        },
+      },
+      runtimeQuotaSnapshots: new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore(),
+      accountUsageStore,
+      quotaFreshnessMs: 60_000,
+      nowMs: () => 1_000,
+      emitEvent: (event) => events.push(event),
+    } as TestCoordinatorParams & Readonly<{
+      accountUsageStore: typeof accountUsageStore;
+    }>);
+
+    await expect(coordinator.switchBeforeTurn({
+      sessionId: 'sess_resuming',
+      serviceId: 'openai-codex',
+      groupId: 'main',
+      reason: 'soft_threshold',
+    })).resolves.toMatchObject({ status: 'switched', activeProfileId: 'backup', generation: 2 });
+    expect(events).toContainEqual(expect.objectContaining({ resultStatus: 'switched', success: true }));
+  });
+
   it('preflights a session-scoped soft switch before CAS without requiring an exact revision', async () => {
     const primary = accountUsageSnapshot('primary', 0);
     const backup = accountUsageSnapshot('backup', 90);

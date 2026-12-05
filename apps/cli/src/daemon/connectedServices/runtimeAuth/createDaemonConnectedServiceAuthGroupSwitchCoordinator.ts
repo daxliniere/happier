@@ -176,7 +176,9 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
   }>) => Promise<ConnectedServiceQuotaRecoveryCreditConsumeResult>;
   nowMs: () => number;
   sleepMs?: (ms: number) => Promise<void>;
-  restartSession: (input: Readonly<{
+  // Omit when nothing is running that the switch could disturb (a session that is still starting,
+  // an execution run that rematerializes itself): committing the pool choice is then the whole switch.
+  restartSession?: (input: Readonly<{
     sessionId?: string;
     serviceId: ConnectedServiceId;
     groupId: string;
@@ -467,6 +469,7 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
           ...(applied.diagnostics === undefined ? {} : { diagnostics: applied.diagnostics }),
         });
       }
+      if (!params.restartSession) return {};
       assertPredictiveSoftSwitchSessionApplyAllowed({
         reason: input.reason ?? 'unknown',
         sessionId: input.sessionId,
