@@ -110,6 +110,11 @@ installNewSessionModulesCommonModuleMocks({
     },
 });
 
+vi.mock('@react-navigation/native', async () => {
+    const { createReactNavigationNativeMock } = await import('@/dev/testkit/mocks/reactNavigation');
+    return createReactNavigationNativeMock();
+});
+
 vi.mock('@/components/ui/rendering/normalizeNodeForView', () => ({
     normalizeNodeForView: (node: React.ReactNode) => node,
 }));
@@ -3314,5 +3319,37 @@ describe('useSessionConnectedServicesAuthSwitch', () => {
         expect(modalOrder.slice(0, 2)).toEqual(['close', 'confirm']);
 
         await hook.unmount();
+    });
+
+    it('switches the session to an account signed in from it once the session is shown again', async () => {
+        const { useSessionConnectedServicesAuthSwitch } = await import('./useSessionConnectedServicesAuthSwitch');
+        const { beginSessionSignIn, recordSignedInProfile } = await import('@/sync/domains/connectedServices/sessionSignInAdoption');
+        beginSessionSignIn('session-1');
+        recordSignedInProfile({ serviceId: 'anthropic', profileId: 'work' });
+
+        await renderHook(() => useSessionConnectedServicesAuthSwitch({
+            sessionId: 'session-1',
+            agentId: 'claude',
+            machineId: 'machine-1',
+            serverId: 'server-1',
+            agentCore: {
+                id: 'claude',
+                connectedServices: {
+                    supportedServiceIds: ['anthropic'],
+                    sessionAuthSwitch: { continuityMode: 'restart_same_home' },
+                },
+            },
+            sessionMetadata: { connectedServices: { v: 1, bindingsByServiceId: { anthropic: { source: 'native' } } } },
+            settings: { connectedServicesProfileLabelByKey: {}, connectedServicesDefaultProfileByServiceId: {} },
+            switchingDisabledReason: null,
+            sessionActive: false,
+        }));
+        await act(async () => { await Promise.resolve(); });
+
+        expect(setSessionConnectedServiceAuthBindingMock).toHaveBeenCalledTimes(1);
+        expect(setSessionConnectedServiceAuthBindingMock).toHaveBeenCalledWith(expect.objectContaining({
+            sessionId: 'session-1',
+            bindings: { v: 1, bindingsByServiceId: { anthropic: { source: 'connected', selection: 'profile', profileId: 'work' } } },
+        }));
     });
 });
