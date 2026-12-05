@@ -57,7 +57,7 @@ describe('accountBlockModel', () => {
             { meterId: 'requests', label: 'Requests', used: 97, limit: 100, unit: 'count', utilizationPct: null, resetsAt: null, status: 'ok', details: { limitCategory: 'rate_limit' } },
         ], 2_000, formatter);
         expect(capacity.capacityPct).toBe(18);
-        expect(capacity.rings).toEqual([{ ratio: 0.18, tone: 'warning' }]);
+        expect(capacity.rings).toEqual([{ meterId: expect.any(String), ratio: 0.18, tone: 'warning' }]);
     });
     it('keeps provider credits out of capacity and reports a spent account as credits-only', () => {
         const formatter = {} as ConnectedServiceQuotaGaugeLabelFormatter;

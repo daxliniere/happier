@@ -7,6 +7,8 @@ import { getMachineConnectedServiceAuthSupportedServiceIds } from '@/sync/ops/co
 
 import { resolveConnectedServiceDisplayName } from '@/components/settings/connectedServices/model/resolveConnectedServiceDisplayName';
 import { ProviderUsageRing } from '@/components/sessions/usage/ProviderUsageRing';
+import { connectedServiceQuotaGaugeFormatter } from '@/components/sessions/usage/connectedServiceQuotaGaugeFormatter';
+import { combineConnectedServicePoolRingGauges, type ConnectedServiceQuotaRingGauge } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
 import { useConnectedServiceQuotaGauges } from '@/hooks/server/connectedServices/useConnectedServiceQuotaGauges';
 import { normalizeNodeForView } from '@/components/ui/rendering/normalizeNodeForView';
 import { StatusPill } from '@/components/ui/selectionList/accessories/StatusPill';
@@ -154,7 +156,7 @@ export function NewSessionConnectedServicesSelectionContent(props: NewSessionCon
         : undefined;
 
     const listModel = React.useMemo(() => {
-        return buildNewSessionConnectedServicesSelectionListModel({
+        return buildNewSessionConnectedServicesSelectionListModel<ConnectedServiceQuotaRingGauge>({
             supportedServiceIds: props.supportedServiceIds,
             profileOptionsByServiceId: props.profileOptionsByServiceId,
             accountGroupOptionsByServiceId: props.accountGroupOptionsByServiceId,
@@ -169,6 +171,7 @@ export function NewSessionConnectedServicesSelectionContent(props: NewSessionCon
             renderSettingsIcon: () => <SettingsActionIcon />,
             // The same coloured usage rings as the composer and the sessions pane.
             renderQuotaUsage: (gauge) => <ProviderUsageRing gauge={gauge} />,
+            combinePoolQuotaUsage: (gauges) => combineConnectedServicePoolRingGauges(gauges, connectedServiceQuotaGaugeFormatter),
             renderNeedsReauthPill: () => (
                 <StatusPill
                     variant="stale"

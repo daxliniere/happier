@@ -56,6 +56,49 @@ vi.mock('@/components/ui/selectionList', async (importOriginal) => {
 });
 
 describe('NewSessionConnectedServicesSelectionContent', () => {
+    it('shows a pool\'s usage as what is left across all its members, not the active member\'s', async () => {
+        const { NewSessionConnectedServicesSelectionContent } = await import('./NewSessionConnectedServicesSelectionContent');
+        const gauge = (fiveHour: number, weekly: number) => ({
+            ringValueLabel: String(Math.min(fiveHour, weekly)),
+            remainingPct: Math.min(fiveHour, weekly),
+            usedPct: 100 - Math.min(fiveHour, weekly),
+            badgeLabel: '',
+            tone: 'neutral',
+            usageRings: [['seven_day', weekly], ['five_hour', fiveHour]].map(([meterId, remainingPct]) => ({
+                meterId, label: meterId, remainingPct, usedPct: 100 - Number(remainingPct),
+                ringValueLabel: String(remainingPct), valueLabel: `${remainingPct}% left`, tone: 'neutral',
+            })),
+        });
+        // The active member has spent its weekly limit, so none of its 5-hour allowance is usable.
+        quotaGauges.current = { 'anthropic/spent': gauge(100, 0), 'anthropic/fresh': gauge(100, 100) };
+        capturedSelectionLists.length = 0;
+        try {
+            await renderScreen(<NewSessionConnectedServicesSelectionContent
+                supportedServiceIds={['anthropic']}
+                profileOptionsByServiceId={{ anthropic: [
+                    { profileId: 'spent', status: 'connected', kind: 'oauth' },
+                    { profileId: 'fresh', status: 'connected', kind: 'oauth' },
+                ] }}
+                accountGroupOptionsByServiceId={{ anthropic: [{
+                    groupId: 'pool', label: 'Pool', activeProfileId: 'spent', memberProfileIds: ['spent', 'fresh'],
+                    enabledMemberCount: 2, autoSwitch: true, status: 'ready',
+                }] }}
+                bindingsByServiceId={{}}
+                setBindingForService={() => {}}
+                onOpenSettings={() => {}}
+                maxHeight={420}
+            />);
+        } finally {
+            quotaGauges.current = {};
+        }
+        const section = capturedSelectionLists.at(-1)?.rootStep.sections[0];
+        const options = section?.kind === 'static' ? section.options : [];
+        const pool = options.find((option) => option.id === 'connected-service:anthropic:group:pool');
+        const poolGauge = (pool?.rightAccessory as React.ReactElement<{ gauge: { ringValueLabel: string; usageRings: ReadonlyArray<{ remainingPct?: number }> } }>).props.gauge;
+        expect(poolGauge.ringValueLabel).toBe('50');
+        expect(poolGauge.usageRings.map((ring) => ring.remainingPct)).toEqual([50, 50]);
+    });
+
     it('shows each account\'s usage as the coloured usage rings, not a percentage pill', async () => {
         const { NewSessionConnectedServicesSelectionContent } = await import('./NewSessionConnectedServicesSelectionContent');
         const { ProviderUsageRing } = await import('@/components/sessions/usage/ProviderUsageRing');
