@@ -554,6 +554,16 @@ describe('runSessionAgentTransition', () => {
       expect(mocks.enqueuePendingQueueV2MessageViaHttp).toHaveBeenCalledTimes(1);
     });
 
+    it('does not stop a source that resumed after the idle proof was skipped', async () => {
+      primeHappyPath(sourceMetadata(), { pendingCount: 1 });
+      mocks.fetchSessionByIdCompat.mockResolvedValue(rawSession(sourceMetadata(), { pendingCount: 1, active: true }));
+
+      const result = await runSessionAgentTransition({ credentials, request: request() });
+
+      expect(result).toEqual({ type: 'rejected', code: 'source_not_idle', sourceEffect: 'none' });
+      expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+    });
+
     it('still requires idle when an active source has queued input', async () => {
       primeHappyPath(sourceMetadata(), { active: true, pendingCount: 1 });
       mocks.waitForSessionIdle.mockResolvedValue({ ok: false, code: 'timeout' });
