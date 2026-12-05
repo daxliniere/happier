@@ -124,7 +124,10 @@ describe('Popover nested modal portal target', () => {
         }
     });
 
-    it('dismisses on outside scroll while allowing scrolling inside the popover', async () => {
+    async function withOpenPopover(
+        props: Readonly<{ closeOnOutsideScroll?: boolean }>,
+        run: (ctx: Readonly<{ content: Element; outside: HTMLElement; close: ReturnType<typeof vi.fn> }>) => Promise<void>,
+    ) {
         const { Popover } = await import('./Popover');
         const anchor = document.createElement('button');
         const outside = document.createElement('div');
@@ -134,48 +137,73 @@ describe('Popover nested modal portal target', () => {
         const root = createRoot(container);
         try {
             await act(async () => {
-                root.render(<Popover open anchorRef={{ current: anchor }} onRequestClose={close}>
+                root.render(<Popover open anchorRef={{ current: anchor }} {...props} onRequestClose={close}>
                     {() => <div data-testid="scrollable-content" />}
                 </Popover>);
             });
             const content = document.querySelector('[data-testid="scrollable-content"]');
             expect(content).not.toBeNull();
-            await act(async () => { content!.dispatchEvent(new Event('scroll')); });
-            expect(close).not.toHaveBeenCalled();
-            await act(async () => { outside.dispatchEvent(new Event('scroll')); });
-            expect(close).toHaveBeenCalledOnce();
+            await run({ content: content!, outside, close });
         } finally {
             await act(async () => { root.unmount(); });
             anchor.remove();
             outside.remove();
             container.remove();
         }
+    }
+
+    function dispatchTouch(target: Element, type: 'touchstart' | 'touchmove', clientY: number) {
+        const event = new Event(type, { bubbles: true });
+        Object.defineProperty(event, 'touches', { value: [{ clientX: 0, clientY }] });
+        target.dispatchEvent(event);
+    }
+
+    it('stays open when the app scrolls something by itself', async () => {
+        await withOpenPopover({}, async ({ outside, close }) => {
+            await act(async () => { outside.dispatchEvent(new Event('scroll')); });
+            expect(close).not.toHaveBeenCalled();
+        });
     });
 
-    it('can stay open during background scrolling while still dismissing on an outside press', async () => {
-        const { Popover } = await import('./Popover');
-        const anchor = document.createElement('button');
-        const outside = document.createElement('div');
-        const container = document.createElement('div');
-        document.body.append(anchor, outside, container);
-        const close = vi.fn();
-        const root = createRoot(container);
-        try {
+    it('dismisses on a wheel scroll outside but not inside or when zooming', async () => {
+        await withOpenPopover({}, async ({ content, outside, close }) => {
             await act(async () => {
-                root.render(<Popover open anchorRef={{ current: anchor }} closeOnOutsideScroll={false} onRequestClose={close}>
-                    {() => <div />}
-                </Popover>);
+                content.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+                outside.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20, ctrlKey: true }));
             });
-            await act(async () => { outside.dispatchEvent(new Event('scroll')); });
+            expect(close).not.toHaveBeenCalled();
+            await act(async () => { outside.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 })); });
+            expect(close).toHaveBeenCalledOnce();
+        });
+    });
+
+    it('dismisses on a swipe outside, ignoring jitter, held fingers and swipes inside', async () => {
+        await withOpenPopover({}, async ({ content, outside, close }) => {
+            await act(async () => {
+                // A finger already down when the popover opened (long press) has no touchstart here.
+                dispatchTouch(outside, 'touchmove', 100);
+                dispatchTouch(content, 'touchstart', 0);
+                dispatchTouch(content, 'touchmove', 100);
+                dispatchTouch(outside, 'touchstart', 0);
+                dispatchTouch(outside, 'touchmove', 4);
+            });
+            expect(close).not.toHaveBeenCalled();
+            await act(async () => { dispatchTouch(outside, 'touchmove', 40); });
+            expect(close).toHaveBeenCalledOnce();
+        });
+    });
+
+    it('can ignore user scrolling while still dismissing on an outside press', async () => {
+        await withOpenPopover({ closeOnOutsideScroll: false }, async ({ outside, close }) => {
+            await act(async () => {
+                outside.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+                dispatchTouch(outside, 'touchstart', 0);
+                dispatchTouch(outside, 'touchmove', 40);
+            });
             expect(close).not.toHaveBeenCalled();
             await act(async () => { outside.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })); });
             expect(close).toHaveBeenCalledOnce();
-        } finally {
-            await act(async () => { root.unmount(); });
-            anchor.remove();
-            outside.remove();
-            container.remove();
-        }
+        });
     });
 
     it('provides a popover-local modal portal target to portaled popover content', async () => {
