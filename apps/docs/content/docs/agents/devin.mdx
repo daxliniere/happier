@@ -42,9 +42,10 @@ separate model choices rather than being guessed.
 
 When [quota surfaces](/accounts/connected-services#quotas) are enabled, Happier
 uses the machine's authenticated Devin CLI credential to show Devin account
-usage in the provider usage gauge for active Devin sessions. Happier shows the
-weekly window when Devin reports one; when Devin exposes a separate daily
-window, that meter is available too.
+usage in the provider usage gauge for active Devin sessions. Happier shows
+every window Devin reports, daily and weekly, including a daily limit that the
+plan hides. You can turn windows off in your usage settings, as for any other
+provider.
 
 Happier reads the local CLI credential on the agent machine and does not add
 Devin as a connected-service profile or copy the credential into your Happier
