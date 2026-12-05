@@ -1,6 +1,8 @@
 import * as React from 'react';
 
 import { useRouter } from 'expo-router';
+import { useIsFocused } from '@react-navigation/native';
+import { beginSessionSignIn, takeSignedInProfile } from '@/sync/domains/connectedServices/sessionSignInAdoption';
 import { readSessionMetadataConnectedServiceBindings } from '@happier-dev/agents';
 import {
     ConnectedServiceIdSchema,
@@ -589,11 +591,17 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         void resumeSession();
     }, [metadataBindingsByServiceId, pendingResumeBindingsByServiceId, resumeSession]);
 
+    const openAccountSignIn = React.useCallback((route: Parameters<typeof router.push>[0]) => {
+        beginSessionSignIn(params.sessionId);
+        router.push(route);
+    }, [params.sessionId, router]);
+
     const setBindingForService = React.useCallback((serviceId: string, binding: ConnectedServicesServiceBinding, options?: SetBindingForServiceOptions) => {
         const machineId = params.machineId;
         const rematerializeServiceId = options?.rematerializeServiceId;
         const forceReapply = options?.forceReapply ?? false;
         if (!machineId) return;
+        if (params.switchingDisabledReason === 'read_only') return;
         if (!forceReapply && !rematerializeServiceId && areServiceBindingsEqual(optimisticBindingsByServiceId[serviceId], binding)) return;
         if (!forceReapply && !agentSupportsSessionAuthSwitchTransition({
             agentCore: params.agentCore,
@@ -704,7 +712,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
                     profileId: actionRequired.profileId,
                     route,
                 });
-                router.push(route);
+                openAccountSignIn(route);
                 return;
             }
             if (
@@ -719,7 +727,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
                     ...(actionRequired?.profileId ? { profileId: actionRequired.profileId } : {}),
                     route,
                 });
-                router.push(route);
+                openAccountSignIn(route);
                 return;
             }
             if (result?.errorCode === 'provider_session_state_unavailable_for_resume') {
@@ -755,13 +763,13 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
                                 ? () => setBindingForService(serviceId, binding, { rematerializeServiceId: diagnosticServiceId })
                                 : undefined,
                             resumeCurrentAccount: dismiss,
-                            openConnectedAccounts: () => router.push('/settings/connected-services'),
+                            openConnectedAccounts: () => openAccountSignIn('/settings/connected-services'),
                             reconnectProfile: () => {
                                 if (diagnosticProfileId) {
-                                    router.push(resolveProfileActionRoute(failureServiceId, diagnosticProfileId));
+                                    openAccountSignIn(resolveProfileActionRoute(failureServiceId, diagnosticProfileId));
                                     return;
                                 }
-                                router.push('/settings/connected-services');
+                                openAccountSignIn('/settings/connected-services');
                             },
                             enableStateSharing: () => router.push('/settings/connected-services/provider-state-sharing'),
                             dismiss,
@@ -789,13 +797,13 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
                         ? () => setBindingForService(serviceId, binding, { rematerializeServiceId: diagnosticServiceId })
                         : undefined,
                     resumeCurrentAccount: dismiss,
-                    openConnectedAccounts: () => router.push('/settings/connected-services'),
+                    openConnectedAccounts: () => openAccountSignIn('/settings/connected-services'),
                     reconnectProfile: () => {
                         if (diagnosticProfileId) {
-                            router.push(resolveProfileActionRoute(failureServiceId, diagnosticProfileId));
+                            openAccountSignIn(resolveProfileActionRoute(failureServiceId, diagnosticProfileId));
                             return;
                         }
-                        router.push('/settings/connected-services');
+                        openAccountSignIn('/settings/connected-services');
                     },
                     enableStateSharing: () => router.push('/settings/connected-services/provider-state-sharing'),
                     dismiss,
@@ -847,8 +855,10 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         params.serverId,
         params.sessionActive,
         params.sessionId,
+        params.switchingDisabledReason,
         params.settings.connectedServicesProviderStateSharingSettingsV1,
         resolveProfileActionRoute,
+        openAccountSignIn,
         router,
         supportedConnectedServiceIds,
     ]);
@@ -928,6 +938,23 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         params.switchingDisabledReason,
     ]);
 
+    // Sign-in opened from this session switches it to the new account when the owner returns. The
+    // switch itself keeps its usual confirmation and failure reporting.
+    const setBindingForServiceRef = React.useRef(setBindingForService);
+    setBindingForServiceRef.current = setBindingForService;
+    const screenFocused = useIsFocused();
+    React.useEffect(() => {
+        if (!screenFocused) return;
+        // Without a machine the switch cannot be sent, so a completed sign-in waits for one.
+        const signedIn = takeSignedInProfile(params.sessionId, Boolean(params.machineId));
+        if (!signedIn || !supportedConnectedServiceIds.some((serviceId) => serviceId === signedIn.serviceId)) return;
+        setBindingForServiceRef.current(signedIn.serviceId, {
+            source: 'connected',
+            selection: 'profile',
+            profileId: signedIn.profileId,
+        });
+    }, [params.machineId, params.sessionId, screenFocused, supportedConnectedServiceIds]);
+
     const popoverContent = React.useCallback(({ requestClose, maxHeight }: AgentInputContentPopoverRenderArgs) => (
         <NewSessionConnectedServicesSelectionContent
             launchTarget={{ machineId: params.machineId ?? null, serverId: params.serverId ?? null, agentId: params.agentId }}
@@ -943,14 +970,14 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
             resolveOptionAvailability={resolveOptionAvailability}
             onOpenSettings={(serviceId) => {
                 requestClose();
-                router.push({
+                openAccountSignIn({
                     pathname: '/settings/connected-services/[serviceId]',
                     params: { serviceId },
                 });
             }}
             onReconnectProfile={(serviceId, profileId) => {
                 requestClose();
-                router.push(resolveProfileActionRoute(serviceId, profileId));
+                openAccountSignIn(resolveProfileActionRoute(serviceId, profileId));
             }}
             maxHeight={maxHeight}
         />
@@ -964,6 +991,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         profileOptionsByServiceId,
         resolveOptionAvailability,
         resolveProfileActionRoute,
+        openAccountSignIn,
         router,
         setBindingForService,
         supportedConnectedServiceIds,
@@ -1092,6 +1120,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         params.machineId,
         params.serverId,
         resolveProfileActionRoute,
+        openAccountSignIn,
         router,
         params.settings.connectedServicesDefaultAuthByAgentIdV1,
         params.settings.connectedServicesAdditionalDefaultAuthByAgentIdV1,
@@ -1176,16 +1205,16 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
                                 )
                                 : undefined,
                             resumeCurrentAccount: dismiss,
-                            openConnectedAccounts: () => router.push('/settings/connected-services'),
+                            openConnectedAccounts: () => openAccountSignIn('/settings/connected-services'),
                             reconnectProfile: () => {
                                 if (diagnosticProfileId) {
-                                    router.push(resolveProfileActionRoute(
+                                    openAccountSignIn(resolveProfileActionRoute(
                                         providerDiagnosticActionState.failureServiceId,
                                         diagnosticProfileId,
                                     ));
                                     return;
                                 }
-                                router.push('/settings/connected-services');
+                                openAccountSignIn('/settings/connected-services');
                             },
                             enableStateSharing: () => router.push('/settings/connected-services/provider-state-sharing'),
                             dismiss,
@@ -1231,6 +1260,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         partialApplicationNotice,
         providerSessionDiagnosticActionState,
         resolveProfileActionRoute,
+        openAccountSignIn,
         router,
         setBindingForService,
     ]);
