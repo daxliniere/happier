@@ -207,10 +207,6 @@ impl SystemTasksState {
         let Some(record) = task_store.tasks.get_mut(task_id) else {
             return Ok(());
         };
-        // A status check that has to fetch the CLI first is installing, not just reading.
-        if event.event_type == "cli.acquisition.progress" {
-            record.read_only = false;
-        }
         if record.snapshot.result.is_none() {
             // Byte samples are current state, not an event log. Keep phase boundaries and
             // intervening prompts while replacing the last sample from this acquisition phase.
@@ -470,10 +466,6 @@ mod tests {
         drop(reservation);
         assert!(!state.holds_quit().unwrap());
         assert!(state.run_component_cleanup(|| panic!("a read is running")).is_err());
-        let mut acquiring = build_event("read", "download");
-        acquiring.event_type = "cli.acquisition.progress".to_string();
-        state.append_event("read", acquiring).unwrap();
-        assert!(state.holds_quit().unwrap(), "an install must hold quit");
         state
             .insert_task_of_kind("stop", child.clone(), "daemon.service.stop.v1")
             .unwrap();
