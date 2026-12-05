@@ -1,8 +1,10 @@
 import * as React from 'react';
+import { Platform, type TextStyle } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { useSetting } from '@/sync/domains/state/storage';
 
+import { FULL_USAGE_NUMBER_BLUE } from './fullUsageNumberColors';
 import { resolveRemainingUsageColor } from './tokenUsageTone';
 
 /**
@@ -53,4 +55,27 @@ export function resolveUsageLimitTextColor(
 export function useUsageLimitTextColor(remainingPct: number | null | undefined): string | undefined {
     const { theme } = useUnistyles();
     return resolveUsageLimitTextColor(theme, remainingPct);
+}
+
+/**
+ * A ring's centre number when the allowance is full: larger, blue and with a black glow all round,
+ * so "100" does not disappear into the green rings around it. Null for every other number.
+ */
+export function useFullUsageNumberStyle(
+    value: string | null | undefined,
+    base: Readonly<{ fontSize: number; lineHeight: number }>,
+): TextStyle | null {
+    const { theme } = useUnistyles();
+    if (value !== '100') return null;
+    const glow = theme.colors.shadow.color;
+    return {
+        color: theme.dark ? FULL_USAGE_NUMBER_BLUE.dark : FULL_USAGE_NUMBER_BLUE.light,
+        fontSize: base.fontSize * 1.25,
+        lineHeight: base.lineHeight * 1.25,
+        fontWeight: '700',
+        // The web stacks the shadow, because a single blurred one is barely visible there.
+        ...(Platform.OS === 'web'
+            ? { textShadow: `0 0 2px ${glow}, 0 0 2px ${glow}, 0 0 2px ${glow}` } as TextStyle
+            : { textShadowColor: glow, textShadowOffset: { width: 0, height: 0 }, textShadowRadius: 3 }),
+    };
 }

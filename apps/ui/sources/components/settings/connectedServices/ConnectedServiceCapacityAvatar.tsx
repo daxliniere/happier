@@ -4,7 +4,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { CapacityRing } from '@/components/ui/progress/CapacityRing';
 import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
 import { Text } from '@/components/ui/text/Text';
-import { resolveUsageArc, useRemainingUsageColor } from '@/components/sessions/usage/useRemainingUsageColor';
+import { resolveUsageArc, useFullUsageNumberStyle, useRemainingUsageColor } from '@/components/sessions/usage/useRemainingUsageColor';
 import { Typography } from '@/constants/Typography';
 import { resolveQuotaToneColor } from '@/sync/domains/connectedServices/resolveQuotaToneColor';
 
@@ -65,6 +65,7 @@ export function ConnectedServiceCapacityAvatar(props: ConnectedServiceCapacityAv
     // disappears against same-colored rings, e.g. a Claude account with 3 green rings).
     const centerColor = theme.colors.text.primary;
     const loading = props.loading ?? false;
+    const fullStyle = useFullUsageNumberStyle(props.centerLabel, PCT_TYPE);
 
     return (
         <CapacityRing
@@ -82,7 +83,7 @@ export function ConnectedServiceCapacityAvatar(props: ConnectedServiceCapacityAv
             ) : props.centerLabel != null ? (
                 <Text
                     testID={props.testID ? `${props.testID}:capacity` : undefined}
-                    style={[styles.pct, { color: centerColor }]}
+                    style={[styles.pct, { color: centerColor }, fullStyle]}
                     numberOfLines={1}
                     adjustsFontSizeToFit
                     minimumFontScale={0.55}
@@ -94,11 +95,12 @@ export function ConnectedServiceCapacityAvatar(props: ConnectedServiceCapacityAv
     );
 }
 
+const PCT_TYPE = { fontSize: 13, lineHeight: 15 } as const;
+
 const stylesheet = StyleSheet.create(() => ({
     pct: {
         ...Typography.default(),
-        fontSize: 13,
-        lineHeight: 15,
+        ...PCT_TYPE,
         fontWeight: '700',
         textAlign: 'center',
     },

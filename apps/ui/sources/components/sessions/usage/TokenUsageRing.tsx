@@ -7,7 +7,7 @@ import { CapacityRing, getConcentricCapacityRingSize } from '@/components/ui/pro
 
 import { resolveTokenUsageProgressRatio } from './tokenUsageFormatting';
 import { resolveTokenUsageToneColor, type TokenUsageTone } from './tokenUsageTone';
-import { resolveUsageArc, useRemainingUsageColor } from './useRemainingUsageColor';
+import { resolveUsageArc, useFullUsageNumberStyle, useRemainingUsageColor } from './useRemainingUsageColor';
 
 type TokenUsageRingMeter = Readonly<{
     used: number;
@@ -27,6 +27,8 @@ export type TokenUsageRingProps = TokenUsageRingMeter & Readonly<{
     testID?: string;
     ringTestID?: string;
     valueTestID?: string;
+    /** The value is a remaining allowance, so a full one is drawn to stand out. */
+    highlightFull?: boolean;
     progressTestID?: string;
 }>;
 
@@ -51,6 +53,7 @@ export function TokenUsageRing(props: TokenUsageRingProps) {
             criticalColor: theme.colors.state.danger.foreground,
         });
     const toneColor = resolveColor(props);
+    const fullStyle = useFullUsageNumberStyle(props.highlightFull ? props.value : null, VALUE_TYPE);
 
     return (
         <CapacityRing
@@ -70,7 +73,7 @@ export function TokenUsageRing(props: TokenUsageRingProps) {
         >
             <Text
                 testID={props.valueTestID}
-                style={[styles.value, { color: toneColor }]}
+                style={[styles.value, { color: toneColor }, fullStyle]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.5}
@@ -81,10 +84,11 @@ export function TokenUsageRing(props: TokenUsageRingProps) {
     );
 }
 
+const VALUE_TYPE = { fontSize: 8, lineHeight: 8 } as const;
+
 const styles = StyleSheet.create(() => ({
     value: {
-        fontSize: 8,
-        lineHeight: 8,
+        ...VALUE_TYPE,
         textAlign: 'center',
         ...Typography.default(),
     },
