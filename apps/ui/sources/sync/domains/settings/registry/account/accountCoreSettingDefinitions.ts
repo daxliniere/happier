@@ -444,6 +444,18 @@ export const ACCOUNT_CORE_SETTING_DEFINITIONS = defineSettingDefinitions({
         description: 'Show provider credit and spend meters in usage popups',
         storageScope: 'account',
     },
+    providerUsageStripOrder: {
+        schema: z.array(z.string()),
+        default: [],
+        description: 'Saved order of the usage rings in the header; unlisted accounts follow',
+        storageScope: 'account',
+    },
+    providerUsageStripHiddenKeys: {
+        schema: z.array(z.string()),
+        default: [],
+        description: 'Accounts whose usage ring is hidden from the header',
+        storageScope: 'account',
+    },
     sessionProviderUsageGaugeWindowMode: {
         schema: z.enum(QUOTA_GAUGE_WINDOW_MODES),
         default: 'most_constrained',

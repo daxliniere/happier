@@ -8901,6 +8901,9 @@ settingsSession: {
         customResumePromptPlaceholder: "Продолжай с того места, где остановился.",
       },
       providerUsageGauge: {
+          hudRingsTitle: "Кольца использования в заголовке",
+          hudRingsFooter: "Перетащите, чтобы изменить порядок. Отключённое кольцо скрывается только из заголовка.",
+          hudRingsReorderA11y: ({ name }: { name: string }) => `Переместить: ${name}`,
           numberTitle: "Число в центре колец",
           numberSubtitle: "Выберите лимит для числа внутри колец. Если он недоступен, используется самый ограничивающий лимит.",
         title: "Использование провайдера",

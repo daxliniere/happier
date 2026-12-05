@@ -8917,6 +8917,9 @@ settingsSession: {
         customResumePromptPlaceholder: "Kontynuuj od miejsca, w którym skończyłeś.",
       },
       providerUsageGauge: {
+          hudRingsTitle: "Pierścienie użycia w nagłówku",
+          hudRingsFooter: "Przeciągnij, aby zmienić kolejność. Wyłączony pierścień jest ukryty tylko w nagłówku.",
+          hudRingsReorderA11y: ({ name }: { name: string }) => `Zmień pozycję: ${name}`,
           numberTitle: "Liczba w środku pierścieni",
           numberSubtitle: "Wybierz limit dla liczby w pierścieniach. Jeśli jest niedostępny, używany jest najbardziej ograniczający limit.",
         title: "Użycie dostawcy",
