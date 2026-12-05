@@ -730,12 +730,18 @@ export async function runSessionAgentTransition(params: Readonly<{
   });
 
   const idleTimeoutMs = params.deps?.idleTimeoutMs ?? resolveSessionControlStopTimeoutMs();
-  const idle = await waitForSessionIdle({
-    credentials: params.credentials,
-    idOrPrefix: request.sessionId,
-    timeoutMs: idleTimeoutMs,
-  });
-  if (!idle.ok) return effects.rejected('source_not_idle');
+  // Idle waits for queued input to drain, which an inactive source can never do (for example, its
+  // runtime fails to start). Nothing is running there, and the rows stay queued for the target.
+  const queuedBehindInactiveSource = (rawSession as { active?: unknown }).active === false
+    && ((rawSession as { pendingCount?: number }).pendingCount ?? 0) > 0;
+  if (!queuedBehindInactiveSource) {
+    const idle = await waitForSessionIdle({
+      credentials: params.credentials,
+      idOrPrefix: request.sessionId,
+      timeoutMs: idleTimeoutMs,
+    });
+    if (!idle.ok) return effects.rejected('source_not_idle');
+  }
 
   /* ---------------------------------------------------------------- 7.2 */
 
