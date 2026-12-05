@@ -12,12 +12,15 @@ type CopiedPillProps = Readonly<{
     testID?: string;
     label?: string;
     style?: StyleProp<ViewStyle>;
+    /** Multiplies the pill's icon, text, gap and padding. Defaults to 1. */
+    scale?: number;
 }>;
 
 export function CopiedPill(props: CopiedPillProps) {
     if (!props.visible) return null;
 
     const label = props.label ?? t('common.copied');
+    const scale = props.scale ?? 1;
 
     return (
         <View
@@ -26,10 +29,27 @@ export function CopiedPill(props: CopiedPillProps) {
             accessibilityRole="text"
             accessibilityLabel={label}
             accessibilityLiveRegion="polite"
-            style={[styles.container, props.style]}
+            style={[
+                styles.container,
+                scale === 1
+                    ? null
+                    : {
+                        gap: 4 * scale,
+                        paddingHorizontal: 8 * scale,
+                        paddingVertical: 3 * scale,
+                    },
+                props.style,
+            ]}
         >
-            <Icon name="check" size={14} color={styles.icon.color} />
-            <Text style={styles.label}>{label}</Text>
+            <Icon name="check" size={14 * scale} color={styles.icon.color} />
+            <Text
+                style={[
+                    styles.label,
+                    scale === 1 ? null : { fontSize: 12 * scale, lineHeight: 16 * scale },
+                ]}
+            >
+                {label}
+            </Text>
         </View>
     );
 }
