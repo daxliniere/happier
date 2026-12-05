@@ -152,7 +152,7 @@ export function WebAlertModal({ config, onClose, onConfirm, showBackdrop = true,
             showBackdrop={showBackdrop}
             zIndexBase={zIndexBase}
         >
-            <ModalCardFrame dimensions={{ width: 270, maxHeightRatio: 0.48 }}>
+            <ModalCardFrame dimensions={{ width: 270, maxHeightRatio: 0.48 }} bodyScroll="auto">
                 <View style={styles.content}>
                     <Text style={[styles.title, styles.wrappingText, Typography.default('semiBold')]}>
                         {config.title}

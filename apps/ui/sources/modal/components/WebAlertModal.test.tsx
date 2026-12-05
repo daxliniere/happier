@@ -62,20 +62,15 @@ describe('WebAlertModal', () => {
                     onConfirm={vi.fn()}
                 />);
 
-        const body = screen.findByTestId('modal-card-body');
-        if (body == null) {
-            throw new Error('expected modal card body to exist');
+        // The body scrolls so a long message cannot push the buttons out of reach, and the scroll
+        // container keeps its intrinsic height (no zero flex basis) inside the fit-layout card.
+        const scroll = screen.findByTestId('modal-card-body-scroll');
+        if (scroll == null) {
+            throw new Error('expected modal card body scroll container to exist');
         }
-        expect(body.props.style).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining({
-                    flexGrow: 1,
-                    flexShrink: 1,
-                    flexBasis: 'auto',
-                    minHeight: 0,
-                }),
-            ]),
-        );
+        const style = Object.assign({}, ...[scroll.props.style].flat(5));
+        expect(style).toMatchObject({ flexGrow: 1, flexShrink: 1, minHeight: 0 });
+        expect(style.flexBasis).toBeUndefined();
     });
 
     it('wraps the dialog content in the shared card frame and keeps backdrop dismissal disabled', async () => {
