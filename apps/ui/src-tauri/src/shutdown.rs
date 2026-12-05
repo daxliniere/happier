@@ -79,7 +79,7 @@ pub fn handle_exit_requested(app: &AppHandle, code: Option<i32>) -> bool {
     let request = DesktopExitRequest {
         system_tasks_busy: app
             .state::<crate::system_tasks::SystemTasksState>()
-            .is_busy()
+            .holds_quit()
             .unwrap_or_else(|error| {
                 eprintln!("Unable to check system tasks before quitting: {error}");
                 true

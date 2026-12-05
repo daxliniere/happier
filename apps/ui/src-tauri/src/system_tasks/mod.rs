@@ -76,9 +76,9 @@ pub async fn start_system_task(
     state: State<'_, SystemTasksState>,
     spec_json: String,
 ) -> Result<StartSystemTaskResponse, String> {
-    parse_system_task_spec_json(&spec_json)?;
+    let spec = parse_system_task_spec_json(&spec_json)?;
 
-    let _starting = state.reserve_start()?;
+    let _starting = state.reserve_task_start(&spec.kind)?;
 
     let task_id = state.allocate_task_id();
     let hsetup_path = hsetup_path::resolve_hsetup_path(&app)?;
@@ -91,7 +91,7 @@ pub async fn start_system_task(
         .ok_or_else(|| "Failed to capture system task stdout.".to_string())?;
 
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
-    state.insert_running_task(&task_id, child.clone())?;
+    state.insert_task_of_kind(&task_id, child.clone(), &spec.kind)?;
 
     let system_tasks = state.inner().clone();
     monitor_child_output(app, system_tasks, task_id.clone(), child, stdout);
@@ -116,11 +116,12 @@ pub(crate) fn run_system_task_for_native(app: &AppHandle, spec_json: &str) -> Na
         code: code.to_string(),
         message,
     };
-    if let Err(message) = parse_system_task_spec_json(spec_json) {
-        return failed("invalid_spec", message);
-    }
+    let spec = match parse_system_task_spec_json(spec_json) {
+        Ok(spec) => spec,
+        Err(message) => return failed("invalid_spec", message),
+    };
     let state = app.state::<SystemTasksState>();
-    let _running = match state.reserve_start() {
+    let _running = match state.reserve_task_start(&spec.kind) {
         Ok(reservation) => reservation,
         Err(message) => return failed("desktop_cleanup_in_progress", message),
     };
@@ -291,7 +292,7 @@ fn monitor_child_output_with_emitters(
     thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         let mut buffer = Vec::new();
-        let mut emitted_final_result = false;
+        let mut final_result = None;
         let mut output_limit_exceeded = false;
         let stderr_handle = spawn_stderr_collector(&state, &task_id, &child);
 
@@ -315,13 +316,7 @@ fn monitor_child_output_with_emitters(
                             (emit_event)(&task_id, &event);
                         }
                         Some(OutputPayload::Result(result)) => {
-                            let result = rewrite_result_task_id(result, &task_id);
-                            emitted_final_result = complete_task_and_emit_result(
-                                &state,
-                                &task_id,
-                                result,
-                                &emit_result,
-                            );
+                            final_result = Some(rewrite_result_task_id(result, &task_id));
                             break;
                         }
                         None => {}
@@ -332,15 +327,20 @@ fn monitor_child_output_with_emitters(
         }
 
         wait_for_child(&child);
-        if let Some(handle) = stderr_handle {
-            let _ = handle.join();
+        // Stderr only feeds the fallback message; a result must not wait on a descendant
+        // that still holds the pipe open.
+        if final_result.is_none() {
+            if let Some(handle) = stderr_handle {
+                let _ = handle.join();
+            }
         }
         let _ = state.mark_finished(&task_id);
 
-        if !emitted_final_result {
-            let fallback = build_fallback_result(&state, &task_id, output_limit_exceeded);
-            let _ = complete_task_and_emit_result(&state, &task_id, fallback, &emit_result);
-        }
+        // Published only after the executor is released: the web UI may ask to quit as soon
+        // as it sees a result, and a task still holding its child would refuse that quit.
+        let result = final_result
+            .unwrap_or_else(|| build_fallback_result(&state, &task_id, output_limit_exceeded));
+        let _ = complete_task_and_emit_result(&state, &task_id, result, &emit_result);
     });
 }
 
@@ -889,6 +889,43 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(temp_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_published_result_no_longer_holds_quit() {
+        use std::process::{Command, Stdio};
+        use std::sync::{Arc, Mutex};
+        use crate::system_tasks::protocol::SystemTaskResult;
+        // The web UI asks to quit as soon as the stop task's result arrives.
+        let mut child = Command::new("sh")
+            .arg("-c")
+            .arg(r#"echo '{"protocolVersion":1,"taskId":"x","ok":true}'; sleep 1"#)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("test child should spawn");
+        let stdout = child.stdout.take().expect("stdout");
+        let child = Arc::new(Mutex::new(child));
+        let state = SystemTasksState::default();
+        state.insert_running_task("stop", child.clone()).unwrap();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let observed = state.clone();
+        monitor_child_output_with_emitters(
+            state,
+            "stop".to_string(),
+            child,
+            stdout,
+            Arc::new(|_: &str, _: &crate::system_tasks::protocol::SystemTaskEvent| {}),
+            Arc::new(move |_: &str, _: &SystemTaskResult| {
+                sender.send(observed.is_busy().unwrap()).unwrap();
+            }),
+        );
+        let busy_at_result = receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("result should be published");
+        assert!(!busy_at_result);
     }
 
     #[test]
