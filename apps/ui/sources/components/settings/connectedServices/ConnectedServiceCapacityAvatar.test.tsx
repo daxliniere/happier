@@ -2,6 +2,7 @@ import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, create, type ReactTestRenderer } from 'react-test-renderer';
 
+import { ProviderUsageRing } from '@/components/sessions/usage/ProviderUsageRing';
 import { TokenUsageRing } from '@/components/sessions/usage/TokenUsageRing';
 
 import { ConnectedServiceCapacityAvatar } from './ConnectedServiceCapacityAvatar';
@@ -89,5 +90,27 @@ describe('ConnectedServiceCapacityAvatar', () => {
 
         expect(tree.root.findByProps({ testID: 'av:loading' })).toBeTruthy();
         expect(tree.root.findAllByProps({ testID: 'av:capacity' }).length).toBe(0);
+    });
+
+    it('makes only a full allowance\'s number stand out, larger and in its own colour', () => {
+        const numberStyle = (tree: ReactTestRenderer, testID: string) => Object.assign(
+            {},
+            ...[tree.root.findAll((node) => node.props.testID === testID && node.props.style)[0]!.props.style].flat(Infinity),
+        ) as { color?: string; fontSize?: number; textShadowRadius?: number };
+        const avatar = (centerLabel: string) => numberStyle(
+            renderAvatar(<ConnectedServiceCapacityAvatar rings={[]} centerLabel={centerLabel} testID="av" />),
+            'av:capacity',
+        );
+        const ring = (remainingPct: number) => numberStyle(renderAvatar(<ProviderUsageRing
+            gauge={{ usedPct: 100 - remainingPct, remainingPct, tone: 'neutral', badgeLabel: '', ringValueLabel: String(remainingPct), usageRings: [] } as unknown as React.ComponentProps<typeof ProviderUsageRing>['gauge']}
+            valueTestID="value"
+        />), 'value');
+
+        for (const style of [avatar, (label: string) => ring(Number(label))]) {
+            const full = style('100');
+            const partial = style('84');
+            expect(full.color).not.toBe(partial.color);
+            expect(full.fontSize).toBe(partial.fontSize! * 1.25);
+        }
     });
 });
