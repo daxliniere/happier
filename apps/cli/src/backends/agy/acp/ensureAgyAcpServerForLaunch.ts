@@ -6,6 +6,7 @@ import { ensureRuntimeInstallablesForLaunch } from '@/installables/runtime/ensur
 import { readSettings } from '@/persistence';
 import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { resolveAgyAcpReleaseAsset } from '@/runtime/managedTools/providers/agyAcpRelease';
+import { confineAgyAcpLaunchCpus } from './confineAgyAcpLaunchCpus';
 
 export async function ensureAgyAcpServerForLaunch(params: Readonly<{
   accountSettings?: AccountSettings | null;
@@ -29,5 +30,5 @@ export async function ensureAgyAcpServerForLaunch(params: Readonly<{
   if (!command) {
     throw new Error('Agy ACP server install completed but no runnable managed executable was found');
   }
-  return { command, args: resolveAgyAcpReleaseAsset().args };
+  return confineAgyAcpLaunchCpus({ command, args: resolveAgyAcpReleaseAsset().args ?? [] });
 }

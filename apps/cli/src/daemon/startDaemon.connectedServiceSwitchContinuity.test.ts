@@ -85,4 +85,23 @@ describe('resolveSessionConnectedServiceSwitchContinuity', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ['agy', 'antigravity'],
+    ['claude', 'claude-subscription'],
+  ] as const)('lets an inactive CLI-default %s session with no conversation move to a connected account', async (agentId, serviceId) => {
+    const input = {
+      sessionId: 's', agentId, serviceId, previousBinding: null,
+      nextBinding: { source: 'connected', selection: 'profile', serviceId, profileId: 'p', groupId: null },
+      fromBindingsRaw: { v: 1, bindingsByServiceId: {} },
+      toBindings: { v: 1, bindingsByServiceId: {} },
+      accountSettings: null,
+    } as const;
+    await expect(resolveSessionConnectedServiceSwitchContinuity({ ...input, inactiveSession: true }))
+      .resolves.toEqual({ mode: 'restart_rematerialize' });
+    // A persisted conversation, or a runner that may not have published one yet, stays fail-closed.
+    await expect(resolveSessionConnectedServiceSwitchContinuity({ ...input, inactiveSession: true, vendorResumeId: 'r' }))
+      .resolves.toMatchObject({ mode: 'unsupported' });
+    await expect(resolveSessionConnectedServiceSwitchContinuity(input)).resolves.toMatchObject({ mode: 'unsupported' });
+  });
 });

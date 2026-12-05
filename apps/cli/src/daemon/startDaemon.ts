@@ -1247,6 +1247,8 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
   cwd?: string | null;
   candidatePersistedSessionFile?: string | null;
   failedFirstLaunch?: 'retry_original_transition';
+  /** No runner is tracked and the server reports none, so persisted metadata is the whole truth. */
+  inactiveSession?: boolean;
 }>) {
   const continuity = await resolveConnectedServiceSwitchContinuity(input.agentId, {
     sessionId: input.sessionId,
@@ -1272,6 +1274,14 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
     return { mode: 'hot_apply' as const };
   }
   if (continuity.mode === 'restart_same_home') {
+    return { mode: 'restart_rematerialize' as const };
+  }
+  // An inactive CLI-default session with no persisted resume identity (for example, every launch
+  // failed) has no provider conversation to carry, so reachability cannot be a condition for it.
+  if (input.inactiveSession && input.previousBinding?.source !== 'connected'
+    && !input.vendorResumeId && !input.candidatePersistedSessionFile
+    && (continuity.mode === 'restart_shared_state_required'
+      || continuity.reason === 'provider_session_state_unavailable_for_resume')) {
     return { mode: 'restart_rematerialize' as const };
   }
   if (continuity.mode === 'restart_shared_state_required') {
@@ -7113,6 +7123,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             candidatePersistedSessionFile: inactiveCandidatePersistedSessionFile,
             persistedSessionMetadata: inactivePersistedSessionMetadata,
             failedFirstLaunch,
+            confirmedInactive,
           }) => {
             const persistedSessionMetadata = tracked
               ? await resolvePersistedConnectedServiceSwitchSessionMetadata({
@@ -7137,6 +7148,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             });
             return await resolveSessionConnectedServiceSwitchContinuity({
               failedFirstLaunch,
+              inactiveSession: !tracked && confirmedInactive === true,
               sessionId,
               agentId,
               serviceId,
