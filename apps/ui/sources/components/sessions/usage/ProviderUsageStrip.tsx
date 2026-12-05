@@ -27,7 +27,7 @@ const PROVIDER_GAP = 4;
 /**
  * Remaining usage for every configured provider (one with a connected profile or a recorded native
  * login), pinned at the top of the sessions pane. Tapping a provider's rings opens the same usage
- * details for all providers in one panel and refreshes all providers. A configured provider whose figures
+ * details for all providers in one panel and refreshes all providers; tapping the panel closes it. A configured provider whose figures
  * are unavailable keeps an empty grey ring; only unconfigured providers are left out.
  */
 export const ProviderUsageStrip = React.memo(function ProviderUsageStrip() {
@@ -106,7 +106,9 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                 outsidePointerEventsMode="full"
                 testID="sessions-provider-usage-popover"
                 content={open ? (
-                    <View testID="sessions-provider-usage-sections">
+                    // The panel has no controls and can fill a phone screen, so a tap on it closes it.
+                    // `accessible={false}` keeps its figures individually readable by screen readers.
+                    <Pressable testID="sessions-provider-usage-sections" accessible={false} onPress={() => setOpen(false)}>
                         {entries.map(({ key, agentId, label, gauge }) => {
                             return (
                                 <View key={key} testID={`sessions-provider-usage-section:${key}`} style={styles.section}>
@@ -130,7 +132,7 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                                 </View>
                             );
                         })}
-                    </View>
+                    </Pressable>
                 ) : null}
             />
         </>

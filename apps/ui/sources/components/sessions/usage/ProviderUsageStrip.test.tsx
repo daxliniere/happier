@@ -75,6 +75,18 @@ describe('ProviderUsageStrip', () => {
         expect(refresh).toHaveBeenCalledTimes(3);
     });
 
+    it('closes when the open panel itself is tapped, without refreshing again', async () => {
+        const refresh = vi.fn();
+        const screen = await renderScreen(<ProviderUsageStripContent
+            entries={[{ key: 'codex', agentId: 'codex', label: 'Codex', gauge: gauge('openai-codex', 'weekly', 10) }]}
+            onRefresh={refresh}
+        />);
+        act(() => screen.findHostByTestId('sessions-provider-usage-strip')!.props.onPress());
+        act(() => screen.findHostByTestId('sessions-provider-usage-sections')!.props.onPress());
+        expect(screen.findByTestId('agent-input-provider-usage-meter:weekly')).toBeNull();
+        expect(refresh).toHaveBeenCalledOnce();
+    });
+
     it('opens the shared details from a configured provider with no figures', async () => {
         const screen = await renderScreen(<ProviderUsageStripContent
             entries={[
