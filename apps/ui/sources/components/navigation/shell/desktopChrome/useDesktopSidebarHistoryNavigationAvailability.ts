@@ -89,6 +89,40 @@ function resolveBrowserHistory(): History | null {
     return history;
 }
 
+/**
+ * The browser's own view of its history (Navigation API). Preferred over the position counter kept in
+ * `history.state`, which starts again at zero when an entry loses it (page reload, or a navigation made
+ * while no sidebar was mounted) even though the browser can still go back.
+ */
+type BrowserNavigation = Pick<EventTarget, 'addEventListener' | 'removeEventListener'> & Readonly<{
+    canGoBack: boolean;
+    canGoForward: boolean;
+}>;
+
+function resolveBrowserNavigation(): BrowserNavigation | null {
+    if (Platform.OS !== 'web') {
+        return null;
+    }
+    const navigation = (globalThis as { navigation?: Partial<BrowserNavigation> }).navigation;
+    if (
+        !navigation
+        || typeof navigation.canGoBack !== 'boolean'
+        || typeof navigation.canGoForward !== 'boolean'
+        || typeof navigation.addEventListener !== 'function'
+        || typeof navigation.removeEventListener !== 'function'
+    ) {
+        return null;
+    }
+    return navigation as BrowserNavigation;
+}
+
+function readBrowserNavigationAvailability(navigation: BrowserNavigation): DesktopSidebarHistoryNavigationAvailability {
+    return {
+        canNavigateBack: navigation.canGoBack,
+        canNavigateForward: navigation.canGoForward,
+    };
+}
+
 function resolveBrowserHistoryEventTarget(): Pick<typeof globalThis, 'addEventListener' | 'removeEventListener'> | null {
     if (
         typeof globalThis.addEventListener !== 'function'
@@ -101,11 +135,23 @@ function resolveBrowserHistoryEventTarget(): Pick<typeof globalThis, 'addEventLi
 
 export function useDesktopSidebarHistoryNavigationAvailability(): DesktopSidebarHistoryNavigationAvailability {
     const [availability, setAvailability] = React.useState<DesktopSidebarHistoryNavigationAvailability>(() => {
+        const navigation = resolveBrowserNavigation();
+        if (navigation) {
+            return readBrowserNavigationAvailability(navigation);
+        }
         const history = resolveBrowserHistory();
         return history ? readNavigationAvailability(history) : UNAVAILABLE_NAVIGATION;
     });
 
     React.useEffect(() => {
+        const navigation = resolveBrowserNavigation();
+        if (navigation) {
+            const update = () => setAvailability(readBrowserNavigationAvailability(navigation));
+            update();
+            navigation.addEventListener('currententrychange', update);
+            return () => navigation.removeEventListener('currententrychange', update);
+        }
+
         const history = resolveBrowserHistory();
         if (!history) {
             setAvailability(UNAVAILABLE_NAVIGATION);
