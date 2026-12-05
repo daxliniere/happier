@@ -1118,6 +1118,9 @@ async function continueRuntimeAuthRecoveryOnCurrentGroup(input: Readonly<{
         retryAfterMs: input.classification.retryAfterMs,
         resetsAtMs: input.classification.resetsAtMs,
         planType: input.classification.planType,
+        ...(input.classification.replayedFailureObservedAtMs === undefined
+          ? {}
+          : { replayedFailureObservedAtMs: input.classification.replayedFailureObservedAtMs }),
       },
     } : {}),
   });
