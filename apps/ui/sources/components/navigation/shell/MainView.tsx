@@ -183,6 +183,10 @@ const styles = StyleSheet.create((theme) => ({
     },
 }));
 
+// Takes the 32px row width and 20px glyph of the other phone header buttons, so no space is lost to
+// the usage rings, while its touch target stays the default 44px.
+const HEADER_ACTIVITY_SIZE = { layoutWidth: 32, iconSize: 20 } as const;
+
 const SESSION_GETTING_STARTED_GUIDANCE_FEATURE_ID = 'app.ui.sessionGettingStartedGuidance' as const satisfies FeatureId;
 
 // Tab header configuration (zen excluded as that tab is disabled)
@@ -228,7 +232,7 @@ const HeaderRight = React.memo(({ activeTab }: { activeTab: ActiveTabType }) => 
     if (activeTab === 'sessions') {
         return (
             <View style={styles.headerButtonsRow}>
-                <ActionOperationActivityButton testID="main-header-action-operations" />
+                <ActionOperationActivityButton testID="main-header-action-operations" {...HEADER_ACTIVITY_SIZE} />
                 <AppLockHeaderButton testID="main-header-app-lock" style={styles.headerButton} />
                 <DirectSessionsBrowseButton
                     testID="main-header-direct-sessions-browse"
@@ -259,24 +263,24 @@ const HeaderRight = React.memo(({ activeTab }: { activeTab: ActiveTabType }) => 
     if (activeTab === 'friends') {
         return (
             <View style={styles.headerButtonsRow}>
-                <ActionOperationActivityButton testID="main-header-action-operations" />
+                <ActionOperationActivityButton testID="main-header-action-operations" {...HEADER_ACTIVITY_SIZE} />
                 <FriendsAddButton />
             </View>
         );
     }
 
     if (activeTab === 'inbox') {
-        return <ActionOperationActivityButton testID="main-header-action-operations" />;
+        return <ActionOperationActivityButton testID="main-header-action-operations" {...HEADER_ACTIVITY_SIZE} />;
     }
 
     if (activeTab === 'settings') {
         if (!isCustomServer) {
             // Empty view to maintain header centering
-            return <ActionOperationActivityButton testID="main-header-action-operations" />;
+            return <ActionOperationActivityButton testID="main-header-action-operations" {...HEADER_ACTIVITY_SIZE} />;
         }
         return (
             <View style={styles.headerButtonsRow}>
-                <ActionOperationActivityButton testID="main-header-action-operations" />
+                <ActionOperationActivityButton testID="main-header-action-operations" {...HEADER_ACTIVITY_SIZE} />
                 <Pressable
                     onPress={() => router.push('/settings/server')}
                     hitSlop={15}
