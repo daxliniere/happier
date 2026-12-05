@@ -62,20 +62,15 @@ describe('WebAlertModal', () => {
                     onConfirm={vi.fn()}
                 />);
 
-        const body = screen.findByTestId('modal-card-body');
-        if (body == null) {
-            throw new Error('expected modal card body to exist');
+        // The body scrolls so a long message cannot push the buttons out of reach, and the scroll
+        // container keeps its intrinsic height (no zero flex basis) inside the fit-layout card.
+        const scroll = screen.findByTestId('modal-card-body-scroll');
+        if (scroll == null) {
+            throw new Error('expected modal card body scroll container to exist');
         }
-        expect(body.props.style).toEqual(
-            expect.arrayContaining([
-                expect.objectContaining({
-                    flexGrow: 1,
-                    flexShrink: 1,
-                    flexBasis: 'auto',
-                    minHeight: 0,
-                }),
-            ]),
-        );
+        const style = Object.assign({}, ...[scroll.props.style].flat(5));
+        expect(style).toMatchObject({ flexGrow: 1, flexShrink: 1, minHeight: 0 });
+        expect(style.flexBasis).toBeUndefined();
     });
 
     it('wraps the dialog content in the shared card frame and keeps backdrop dismissal disabled', async () => {
@@ -136,5 +131,22 @@ describe('WebAlertModal', () => {
             expect(pressable.props.accessibilityRole).toBe('button');
             expect(pressable.props.accessibilityLabel).toBe(text);
         }
+    });
+
+    it('wraps long text inside the card and sets a bare error code apart in smaller type', async () => {
+        const { WebAlertModal } = await import('./WebAlertModal');
+
+        const screen = await renderScreen(<WebAlertModal
+            config={{ id: 'test-code', type: 'alert', title: 'Switch unavailable', message: 'agy reported:\nprovider_session_state_unavailable_for_resume' }}
+            onClose={vi.fn()}
+        />);
+
+        const flatten = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(5));
+        const texts = screen.root.findAll((node: any) => node.type === 'Text');
+        const code = texts.find((node: any) => node.props.children === 'provider_session_state_unavailable_for_resume');
+        const body = texts.find((node: any) => node !== code && flatten(node.props.style).overflowWrap === 'anywhere' && flatten(node.props.style).fontSize === 13);
+
+        expect(flatten(code?.props.style).fontSize).toBe(11);
+        expect(flatten(body?.props.style)).toMatchObject({ alignSelf: 'stretch', minWidth: 0 });
     });
 });

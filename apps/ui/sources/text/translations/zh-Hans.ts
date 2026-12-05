@@ -2962,7 +2962,7 @@ export const zhHans: TranslationStructure = {
       body: {
         default: "检查已连接账号后重试。",
         provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-            `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
+            `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported:\n${reason}`,
         connected_service_materialization_identity_missing: "此会话缺少复用已物化提供商状态所需的已连接服务身份。请使用所选账号重新开始，或继续使用当前账号。",
         resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
             `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,

@@ -9,6 +9,20 @@ import { Text } from '@/components/ui/text/Text';
 import { ModalCardFrame } from './card/ModalCardFrame';
 
 
+// A line holding only a machine error code, such as `provider_session_state_unavailable_for_resume`.
+const MACHINE_CODE_LINE = /^[a-z0-9]+(?:_[a-z0-9]+){2,}$/;
+
+function renderMessage(message: string, codeStyle: object): React.ReactNode {
+    const lines = message.split('\n');
+    if (!lines.some((line) => MACHINE_CODE_LINE.test(line))) return message;
+    return lines.map((line, index) => (
+        <React.Fragment key={index}>
+            {index > 0 ? '\n' : null}
+            {MACHINE_CODE_LINE.test(line) ? <Text style={codeStyle}>{line}</Text> : line}
+        </React.Fragment>
+    ));
+}
+
 interface WebAlertModalProps {
     config: AlertModalConfig | ConfirmModalConfig;
     onClose: () => void;
@@ -23,6 +37,18 @@ const stylesheet = StyleSheet.create((theme) => ({
         paddingTop: 20,
         paddingBottom: 16,
         alignItems: 'center',
+    },
+    // Centred flex children size to their content, so a long unbroken token would otherwise widen
+    // the text past both edges of the card.
+    wrappingText: {
+        alignSelf: 'stretch',
+        flexShrink: 1,
+        minWidth: 0,
+        ...({ overflowWrap: 'anywhere' } as object),
+    },
+    codeLine: {
+        fontSize: 11,
+        color: theme.colors.text.secondary,
     },
     title: {
         fontSize: 17,
@@ -126,14 +152,14 @@ export function WebAlertModal({ config, onClose, onConfirm, showBackdrop = true,
             showBackdrop={showBackdrop}
             zIndexBase={zIndexBase}
         >
-            <ModalCardFrame dimensions={{ width: 270, maxHeightRatio: 0.48 }}>
+            <ModalCardFrame dimensions={{ width: 270, maxHeightRatio: 0.48 }} bodyScroll="auto">
                 <View style={styles.content}>
-                    <Text style={[styles.title, Typography.default('semiBold')]}>
+                    <Text style={[styles.title, styles.wrappingText, Typography.default('semiBold')]}>
                         {config.title}
                     </Text>
                     {config.message && (
-                        <Text style={[styles.message, Typography.default()]}>
-                            {config.message}
+                        <Text style={[styles.message, styles.wrappingText, Typography.default()]}>
+                            {renderMessage(config.message, styles.codeLine)}
                         </Text>
                     )}
                 </View>

@@ -2815,7 +2815,7 @@ export const es: TranslationStructure = {
       body: {
         default: "Revisa las cuentas conectadas e inténtalo de nuevo.",
         provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-            `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
+            `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported:\n${reason}`,
         connected_service_materialization_identity_missing: "A esta sesión le falta la identidad del servicio conectado necesaria para reutilizar el estado materializado del proveedor. Inicia una sesión nueva con la cuenta seleccionada o continúa con la cuenta actual.",
         resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
             `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,
