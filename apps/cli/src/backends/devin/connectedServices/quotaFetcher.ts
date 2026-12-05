@@ -35,6 +35,12 @@ function readPercent(value: unknown): number | null {
   return Math.max(0, Math.min(100, value));
 }
 
+/** Devin leaves zero values out of its response, so a window with a reset time but no figure is spent. */
+function readRemainingPercent(value: unknown, resetsAtMs: number | null): number | null {
+  if (value === undefined) return resetsAtMs === null ? null : 0;
+  return readPercent(value);
+}
+
 function readUnixMs(value: unknown): number | null {
   const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 1000) : null;
@@ -153,21 +159,19 @@ export function mapDevinUserStatusToQuotaSnapshot(params: Readonly<{
   const userId = readString(userStatus?.userId);
   if (!userStatus || !planStatus || !userId) return null;
 
-  const hideDailyQuota = planInfo?.hideDailyQuota === true;
-  const dailyPct = readPercent(planStatus.dailyQuotaRemainingPercent);
-  const weeklyPct = readPercent(planStatus.weeklyQuotaRemainingPercent);
   const dailyResetAtMs = readUnixMs(planStatus.dailyQuotaResetAtUnix);
   const weeklyResetAtMs = readUnixMs(planStatus.weeklyQuotaResetAtUnix);
+  // Every limit Devin reports is shown, including a daily one the plan hides; people turn windows
+  // off in their usage settings, as for any provider.
+  const dailyPct = readRemainingPercent(planStatus.dailyQuotaRemainingPercent, dailyResetAtMs);
+  const weeklyPct = readRemainingPercent(planStatus.weeklyQuotaRemainingPercent, weeklyResetAtMs);
   const meters = [];
 
-  if (!hideDailyQuota && dailyPct !== null) {
+  if (dailyPct !== null) {
     meters.push(buildPercentQuotaMeter({ meterId: 'daily', label: 'Daily', remainingPct: dailyPct, resetsAt: dailyResetAtMs }));
   }
   if (weeklyPct !== null) {
     meters.push(buildPercentQuotaMeter({ meterId: 'weekly', label: 'Weekly', remainingPct: weeklyPct, resetsAt: weeklyResetAtMs }));
-  } else if (hideDailyQuota && dailyPct !== null) {
-    // Devin Max reports one visible quota in the daily field even though the user-facing line is weekly.
-    meters.push(buildPercentQuotaMeter({ meterId: 'weekly', label: 'Weekly', remainingPct: dailyPct, resetsAt: weeklyResetAtMs ?? dailyResetAtMs }));
   }
 
   const email = readString(userStatus.email);

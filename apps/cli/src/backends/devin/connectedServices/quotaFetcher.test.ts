@@ -32,7 +32,7 @@ function userStatusResponse(overrides?: Record<string, unknown>) {
 }
 
 describe('mapDevinUserStatusToQuotaSnapshot', () => {
-  it('maps the visible weekly Devin quota with account identity and reset time', () => {
+  it('maps both Devin quotas with account identity and reset times, including a daily limit the plan hides', () => {
     const snapshot = mapDevinUserStatusToQuotaSnapshot({
       raw: userStatusResponse(), now: 1_700_000_000_000, staleAfterMs: 60_000,
     });
@@ -41,27 +41,28 @@ describe('mapDevinUserStatusToQuotaSnapshot', () => {
       serviceId: 'devin', providerId: 'devin', activeAccountId: 'user-123', providerOrganizationId: 'team-123',
       planLabel: 'Max', accountLabel: 'devin@example.com', source: 'provider_api', confidence: 'exact',
     });
-    expect(snapshot?.meters).toEqual([expect.objectContaining({
+    expect(snapshot?.meters).toEqual([expect.objectContaining({ meterId: 'daily', remainingPct: 100 }), expect.objectContaining({
       meterId: 'weekly', label: 'Weekly', remaining: 92, remainingPct: 92, used: 8, usedPct: 8,
       limit: 100, utilizationPct: 8, resetsAt: 1_795_939_200_000, resetAtMs: 1_795_939_200_000,
       status: 'ok', windowDurationMs: 7 * 24 * 60 * 60 * 1000,
     })]);
-    expect(snapshot?.meters).toHaveLength(1);
   });
 
-  it('uses the daily quota as Devin’s weekly line when the daily line is hidden and no weekly percent is present', () => {
+  it('reads a figure Devin omits beside its reset time as a spent limit', () => {
+    // Devin leaves zero values out of the response.
     const raw = userStatusResponse();
     delete (raw.userStatus.planStatus as Record<string, unknown>).weeklyQuotaRemainingPercent;
     const snapshot = mapDevinUserStatusToQuotaSnapshot({ raw, now: 1, staleAfterMs: 60_000 });
-    expect(snapshot?.meters).toEqual([expect.objectContaining({ meterId: 'weekly', remainingPct: 100 })]);
+    expect(snapshot?.meters.map((meter) => [meter.meterId, meter.remainingPct, meter.isExhausted]))
+      .toEqual([['daily', 100, false], ['weekly', 0, true]]);
   });
 
-  it('keeps a visible daily quota beside the weekly quota', () => {
+  it('reports no meter for a limit Devin gives neither a figure nor a reset time for', () => {
     const raw = userStatusResponse();
-    (raw.userStatus.planStatus.planInfo as Record<string, unknown>).hideDailyQuota = false;
-    (raw.userStatus.planStatus as Record<string, unknown>).dailyQuotaRemainingPercent = 75;
+    delete (raw.userStatus.planStatus as Record<string, unknown>).dailyQuotaRemainingPercent;
+    delete (raw.userStatus.planStatus as Record<string, unknown>).dailyQuotaResetAtUnix;
     const snapshot = mapDevinUserStatusToQuotaSnapshot({ raw, now: 1, staleAfterMs: 60_000 });
-    expect(snapshot?.meters.map((meter) => [meter.meterId, meter.remainingPct])).toEqual([['daily', 75], ['weekly', 92]]);
+    expect(snapshot?.meters.map((meter) => meter.meterId)).toEqual(['weekly']);
   });
 });
 
@@ -113,7 +114,7 @@ describe('createDevinQuotaFetcher', () => {
       expect(body.metadata.ideVersion).toMatch(/^3000\./);
       expect(body.metadata.extensionVersion).toBe(body.metadata.ideVersion);
       expect(snapshot).toMatchObject({ activeAccountId: 'user-123', planLabel: 'Max' });
-      expect(snapshot?.meters[0]).toMatchObject({ meterId: 'weekly', remainingPct: 92 });
+      expect(snapshot?.meters[1]).toMatchObject({ meterId: 'weekly', remainingPct: 92 });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
