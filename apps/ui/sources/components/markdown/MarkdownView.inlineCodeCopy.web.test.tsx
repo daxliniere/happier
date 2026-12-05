@@ -27,6 +27,7 @@ installMarkdownCommonModuleMocks({
 
 it('copies the whole inline code span on a double click and confirms a successful write', async () => {
     const { MarkdownView } = await import('./MarkdownView');
+    const { useUnistyles } = await import('react-native-unistyles');
     const container = document.createElement('div');
     document.body.append(container);
     const root = createRoot(container);
@@ -64,7 +65,13 @@ it('copies the whole inline code span on a double click and confirms a successfu
         setStringAsync.mockResolvedValueOnce(true);
         await click('p > code', 'dblclick');
         expect(setStringAsync).toHaveBeenCalledTimes(2);
-        expect(toast()?.textContent).toBe('Copied!');
+        const toastEl = toast();
+        expect(toastEl?.textContent).toBe('Copied!');
+        const expectedBorderProbe = document.createElement('div');
+        expectedBorderProbe.style.borderTopColor = useUnistyles().theme.colors.border.strong;
+        const toastStyle = window.getComputedStyle(toastEl!);
+        expect(toastStyle.borderTopWidth).toBe('2px');
+        expect(toastStyle.borderTopColor).toBe(expectedBorderProbe.style.borderTopColor);
 
         const position = () => {
             const wrapper = toast()?.parentElement;
