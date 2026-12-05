@@ -5,6 +5,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import * as Fonts from 'expo-font';
 import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import { usePathname, useRouter } from 'expo-router';
+import { noteSignInNavigation } from '@/sync/domains/connectedServices/sessionSignInAdoption';
 import {
     PUSH_NOTIFICATION_ANDROID_CHANNEL_IDS,
 } from '@happier-dev/protocol';
@@ -636,6 +637,9 @@ function AppBoot(props: {
     //
     const router = useRouter();
     const pathname = usePathname();
+    React.useEffect(() => {
+        noteSignInNavigation(pathname);
+    }, [pathname]);
     const safeArea = useSafeAreaInsets();
     const isTablet = useIsTablet();
     const isDesktopPetOverlayWindow = isDesktopPetOverlayWindowContext();

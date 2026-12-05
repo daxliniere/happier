@@ -3352,4 +3352,62 @@ describe('useSessionConnectedServicesAuthSwitch', () => {
             bindings: { v: 1, bindingsByServiceId: { anthropic: { source: 'connected', selection: 'profile', profileId: 'work' } } },
         }));
     });
+
+    it('does not switch a read-only session after sign-in', async () => {
+        const { useSessionConnectedServicesAuthSwitch } = await import('./useSessionConnectedServicesAuthSwitch');
+        const { beginSessionSignIn, recordSignedInProfile } = await import('@/sync/domains/connectedServices/sessionSignInAdoption');
+        beginSessionSignIn('session-1');
+        recordSignedInProfile({ serviceId: 'anthropic', profileId: 'work' });
+
+        await renderHook(() => useSessionConnectedServicesAuthSwitch({
+            sessionId: 'session-1',
+            agentId: 'claude',
+            machineId: 'machine-1',
+            serverId: 'server-1',
+            agentCore: {
+                id: 'claude',
+                connectedServices: {
+                    supportedServiceIds: ['anthropic'],
+                    sessionAuthSwitch: { continuityMode: 'restart_same_home' },
+                },
+            },
+            sessionMetadata: { connectedServices: { v: 1, bindingsByServiceId: { anthropic: { source: 'native' } } } },
+            settings: { connectedServicesProfileLabelByKey: {}, connectedServicesDefaultProfileByServiceId: {} },
+            switchingDisabledReason: 'read_only',
+            sessionActive: false,
+        }));
+        await act(async () => { await Promise.resolve(); });
+
+        expect(setSessionConnectedServiceAuthBindingMock).not.toHaveBeenCalled();
+    });
+
+    it('keeps the signed-in account while the session has no machine', async () => {
+        const { useSessionConnectedServicesAuthSwitch } = await import('./useSessionConnectedServicesAuthSwitch');
+        const { beginSessionSignIn, recordSignedInProfile } = await import('@/sync/domains/connectedServices/sessionSignInAdoption');
+        beginSessionSignIn('session-1');
+        recordSignedInProfile({ serviceId: 'anthropic', profileId: 'work' });
+
+        await renderHook(() => useSessionConnectedServicesAuthSwitch({
+            sessionId: 'session-1',
+            agentId: 'claude',
+            machineId: null,
+            serverId: 'server-1',
+            agentCore: {
+                id: 'claude',
+                connectedServices: {
+                    supportedServiceIds: ['anthropic'],
+                    sessionAuthSwitch: { continuityMode: 'restart_same_home' },
+                },
+            },
+            sessionMetadata: { connectedServices: { v: 1, bindingsByServiceId: { anthropic: { source: 'native' } } } },
+            settings: { connectedServicesProfileLabelByKey: {}, connectedServicesDefaultProfileByServiceId: {} },
+            switchingDisabledReason: null,
+            sessionActive: false,
+        }));
+        await act(async () => { await Promise.resolve(); });
+
+        const { takeSignedInProfile } = await import('@/sync/domains/connectedServices/sessionSignInAdoption');
+        expect(setSessionConnectedServiceAuthBindingMock).not.toHaveBeenCalled();
+        expect(takeSignedInProfile('session-1')).toEqual({ serviceId: 'anthropic', profileId: 'work' });
+    });
 });

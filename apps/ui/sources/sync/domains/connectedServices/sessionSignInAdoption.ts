@@ -12,15 +12,28 @@ export function beginSessionSignIn(sessionId: string): void {
     pending = { sessionId, startedAtMs: Date.now(), signedIn: null };
 }
 
+/** Leaving the sign-in screens for anywhere but the originating session ends that session's sign-in. */
+export function noteSignInNavigation(pathname: string): void {
+    if (!pending) return;
+    const sessionPath = `/session/${pending.sessionId}`;
+    if (pathname === sessionPath || pathname.startsWith(`${sessionPath}/`)) return;
+    if (pathname === '/settings/connected-services' || pathname.startsWith('/settings/connected-services/')) return;
+    pending = null;
+}
+
+function isExpired(startedAtMs: number): boolean {
+    return Date.now() - startedAtMs > SIGN_IN_INTENT_TTL_MS;
+}
+
 export function recordSignedInProfile(profile: SignedInProfile): void {
-    if (!pending || Date.now() - pending.startedAtMs > SIGN_IN_INTENT_TTL_MS) return;
+    if (!pending || isExpired(pending.startedAtMs)) return;
     pending.signedIn = { serviceId: profile.serviceId, profileId: profile.profileId };
 }
 
 /** Called when the session is shown again; this also drops a sign-in that was abandoned. */
 export function takeSignedInProfile(sessionId: string): SignedInProfile | null {
     if (pending?.sessionId !== sessionId) return null;
-    const { signedIn } = pending;
+    const { signedIn, startedAtMs } = pending;
     pending = null;
-    return signedIn;
+    return isExpired(startedAtMs) ? null : signedIn;
 }
