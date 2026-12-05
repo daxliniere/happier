@@ -543,6 +543,45 @@ describe('runSessionAgentTransition', () => {
       expect(mocks.requestSessionStop).not.toHaveBeenCalled();
     });
 
+    it('continues an inactive source whose queued input can never drain, without discarding it', async () => {
+      primeHappyPath(sourceMetadata(), { pendingCount: 1 });
+      mocks.waitForSessionIdle.mockResolvedValue({ ok: false, code: 'timeout' });
+
+      const result = await runSessionAgentTransition({ credentials, request: request() });
+
+      expect(result).toMatchObject({ type: 'accepted' });
+      // Only the newly submitted input is admitted; the older row is left in the queue untouched.
+      expect(mocks.enqueuePendingQueueV2MessageViaHttp).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not stop a source that resumed after the idle proof was skipped', async () => {
+      primeHappyPath(sourceMetadata(), { pendingCount: 1 });
+      mocks.fetchSessionByIdCompat.mockResolvedValue(rawSession(sourceMetadata(), { pendingCount: 1, active: true }));
+
+      const result = await runSessionAgentTransition({ credentials, request: request() });
+
+      expect(result).toEqual({ type: 'rejected', code: 'source_not_idle', sourceEffect: 'none' });
+      expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+    });
+
+    it('does not stop an inactive-looking source whose turn is still recorded as running', async () => {
+      primeHappyPath(sourceMetadata(), { pendingCount: 1, latestTurnStatus: 'in_progress' });
+
+      const result = await runSessionAgentTransition({ credentials, request: request() });
+
+      expect(result).toEqual({ type: 'rejected', code: 'source_not_idle', sourceEffect: 'none' });
+      expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+    });
+
+    it('still requires idle when an active source has queued input', async () => {
+      primeHappyPath(sourceMetadata(), { active: true, pendingCount: 1 });
+      mocks.waitForSessionIdle.mockResolvedValue({ ok: false, code: 'timeout' });
+
+      const result = await runSessionAgentTransition({ credentials, request: request() });
+
+      expect(result).toEqual({ type: 'rejected', code: 'source_not_idle', sourceEffect: 'none' });
+    });
+
     it('rejects when metadata moved between the idle proof and the stop', async () => {
       primeHappyPath();
       mocks.fetchSessionByIdCompat.mockResolvedValue(rawSession(sourceMetadata(), { metadataVersion: 9 }));

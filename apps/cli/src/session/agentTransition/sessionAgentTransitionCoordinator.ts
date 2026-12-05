@@ -52,6 +52,7 @@ import { resolveSessionTransportContext } from '@/session/services/resolveSessio
 import {
   resolveSessionAgentSpawnConnectedServicesDefaults,
 } from '@/session/services/spawn/normalizeSessionAgentSpawnActionRequest';
+import { readSessionProjectedTurnStatus } from '@/session/query/detectSessionTurnInFlight';
 import { waitForSessionIdle } from '@/session/services/waitForSessionIdle';
 import {
   decryptStoredSessionPayload,
@@ -730,12 +731,18 @@ export async function runSessionAgentTransition(params: Readonly<{
   });
 
   const idleTimeoutMs = params.deps?.idleTimeoutMs ?? resolveSessionControlStopTimeoutMs();
-  const idle = await waitForSessionIdle({
-    credentials: params.credentials,
-    idOrPrefix: request.sessionId,
-    timeoutMs: idleTimeoutMs,
-  });
-  if (!idle.ok) return effects.rejected('source_not_idle');
+  // Idle waits for queued input to drain, which an inactive source can never do (for example, its
+  // runtime fails to start). Nothing is running there, and the rows stay queued for the target.
+  const queuedBehindInactiveSource = (rawSession as { active?: unknown }).active === false
+    && ((rawSession as { pendingCount?: number }).pendingCount ?? 0) > 0;
+  if (!queuedBehindInactiveSource) {
+    const idle = await waitForSessionIdle({
+      credentials: params.credentials,
+      idOrPrefix: request.sessionId,
+      timeoutMs: idleTimeoutMs,
+    });
+    if (!idle.ok) return effects.rejected('source_not_idle');
+  }
 
   /* ---------------------------------------------------------------- 7.2 */
 
@@ -750,6 +757,12 @@ export async function runSessionAgentTransition(params: Readonly<{
   });
   if (!preStopSession) return effects.rejected('forbidden');
   if (preStopSession.metadataVersion !== rawSession.metadataVersion) return effects.rejected('stale_selection');
+  // The idle proof was skipped only because the source was inactive; it must still be so. A lapsed
+  // heartbeat also reads as inactive, so a turn still recorded as running is not skipped over.
+  if (queuedBehindInactiveSource && (preStopSession.active !== false
+    || readSessionProjectedTurnStatus((preStopSession as { latestTurnStatus?: unknown }).latestTurnStatus) === 'in_progress')) {
+    return effects.rejected('source_not_idle');
+  }
 
   // 7.2 step 4. The departing Agent's native pair is both current and committed
   // at this instant — the version check above just proved the preflight bytes
