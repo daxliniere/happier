@@ -7,19 +7,18 @@ import type { AgentId } from '@/agents/catalog/catalog';
 import type { ConnectedServiceQuotaGaugeViewModel } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
 
 import { AgentIcon } from '@/agents/registry/AgentIcon';
-import { useEnabledAgentIds } from '@/agents/hooks/useEnabledAgentIds';
 import { AgentInputContentPopover } from '@/components/sessions/agentInput/components/AgentInputContentPopover';
 import { Text } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { HorizontalOverflowScrollView } from '@/components/ui/scroll/HorizontalOverflowScrollView';
 import { useProviderUsageAutoRefresh } from '@/hooks/server/connectedServices/useProviderUsageAutoRefresh';
-import { useProfile, useSetting } from '@/sync/domains/state/storage';
+import { useSetting } from '@/sync/domains/state/storage';
 import { t } from '@/text';
 
+import { arrangeProviderUsageStripEntries } from './arrangeProviderUsageStrip';
 import { ProviderUsageDetails } from './ProviderUsageDetails';
 import { ProviderUsageRing } from './ProviderUsageRing';
-import { resolveProviderUsageGaugeWindowMode } from './resolveProviderUsageGaugeWindowMode';
-import { useProviderUsageGauges } from './useProviderUsageGauges';
+import { useProviderUsageStripAccounts } from './useProviderUsageStripAccounts';
 
 const STRIP_ICON_SIZE = 12;
 const PROVIDER_TOUCH_TARGET_SIZE = 48;
@@ -32,19 +31,11 @@ const PROVIDER_GAP = 4;
  * are unavailable keeps an empty grey ring; only unconfigured providers are left out.
  */
 export const ProviderUsageStrip = React.memo(function ProviderUsageStrip() {
-    const agentIds = useEnabledAgentIds();
-    const accountProfile = useProfile();
-    const windowMode = resolveProviderUsageGaugeWindowMode(useSetting('sessionProviderUsageGaugeWindowMode'));
-    const { accounts, gauges, configuredAgentIds, refreshAgent } = useProviderUsageGauges({
-        agentIds,
-        accountProfileConnectedServicesV2: accountProfile?.connectedServicesV2 ?? [],
-        windowMode,
-        fetchEnabled: true,
-    });
+    const { entries, refreshAgent } = useProviderUsageStripAccounts(true);
+    const order = useSetting('providerUsageStripOrder');
+    const hiddenKeys = useSetting('providerUsageStripHiddenKeys');
     useProviderUsageAutoRefresh();
-    // Only providers with an account of their own appear; each of their accounts is listed separately.
-    const entries = accounts.filter((account) => gauges.has(account.agentId) || configuredAgentIds.has(account.agentId));
-    return <ProviderUsageStripContent entries={entries} onRefresh={refreshAgent} />;
+    return <ProviderUsageStripContent entries={arrangeProviderUsageStripEntries(entries, order, hiddenKeys)} onRefresh={refreshAgent} />;
 });
 
 export type ProviderUsageStripEntry = Readonly<{
