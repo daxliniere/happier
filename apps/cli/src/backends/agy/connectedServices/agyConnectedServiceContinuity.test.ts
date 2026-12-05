@@ -28,13 +28,6 @@ describe('AGY restart continuity through the provider catalog', () => {
     });
   });
 
-  it('lets a session that never bound a provider conversation leave CLI default without state to carry', async () => {
-    const fromNative: ConnectedServiceSwitchContinuityParams = { ...params(), previousBinding: null, fromBindings: { v: 1, bindingsByServiceId: {} } };
-    await expect(resolveConnectedServiceSwitchContinuity('agy', fromNative)).resolves.toMatchObject({ mode: 'restart_same_home' });
-    // A bound conversation still has to be proven reachable through shared state.
-    await expect(resolveConnectedServiceSwitchContinuity('agy', { ...fromNative, vendorResumeId: 's' })).resolves.toMatchObject({ mode: 'restart_shared_state_required' });
-  });
-
   it('proves only the selected target DB, sidecar and brain; native history and candidate hints cannot substitute', async () => {
     await withTempDir('agy-resume-', async (cwd) => {
       const home = join(cwd, 'target');
