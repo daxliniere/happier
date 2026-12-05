@@ -17,6 +17,8 @@ vi.mock('@/capabilities/deps/agyAcp', () => ({
 vi.mock('@/runtime/managedTools/providers/agyAcpRelease', () => ({
   resolveAgyAcpReleaseAsset: mocks.resolveAgyAcpReleaseAsset,
 }));
+// CPU confinement depends on the test host; it has its own tests.
+vi.mock('./confineAgyAcpLaunchCpus', () => ({ confineAgyAcpLaunchCpus: (launch: unknown) => launch }));
 vi.mock('@/persistence', () => ({ readSettings: mocks.readSettings }));
 vi.mock('@/settings/accountSettings/activeAccountSettingsSnapshot', () => ({
   getActiveAccountSettingsSnapshot: mocks.getActiveAccountSettingsSnapshot,
