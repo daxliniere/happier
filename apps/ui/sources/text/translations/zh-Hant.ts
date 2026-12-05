@@ -1701,7 +1701,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             body: {
                 default: '檢查已連線帳號後再試一次。',
                 provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-                    `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
+                    `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported:\n${reason}`,
                 connected_service_materialization_identity_missing: '此工作階段缺少重用已生成提供者狀態所需的已連線服務身分。請使用所選帳號重新開始，或繼續使用目前帳號。',
                 resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
                     `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,
