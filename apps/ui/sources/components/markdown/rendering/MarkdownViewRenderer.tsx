@@ -264,7 +264,7 @@ function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.Ref
                 top: position?.top ?? 0,
             }}
         >
-            <CopiedPill visible label={`${t('common.copied')}!`} testID="markdown-inline-code-copied" />
+            <CopiedPill visible label={`${t('common.copied')}!`} testID="markdown-inline-code-copied" scale={1.2} />
         </div>
     );
 }
