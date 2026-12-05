@@ -1,9 +1,11 @@
 import * as React from 'react';
 import type { StyleProp, TextStyle } from 'react-native';
 import { Platform, View } from 'react-native';
+import { useUnistyles } from 'react-native-unistyles';
 
 import { CopiedPill } from '@/components/ui/copy/CopiedPill';
 import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyFeedback';
+import { popupOutlineStyle } from '@/components/ui/overlays/popupOutlineStyle';
 import { t } from '@/text';
 import { setClipboardStringSafe } from '@/utils/ui/clipboard';
 
@@ -201,6 +203,7 @@ export const MarkdownViewRenderer = React.memo((props: MarkdownViewRendererProps
 });
 
 function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.RefObject<View | null> }>) {
+    const { theme } = useUnistyles();
     const { copiedKey, markCopied } = useTemporaryCopyFeedback();
     const [anchor, setAnchor] = React.useState<DOMRect | null>(null);
     const [position, setPosition] = React.useState<{ left: number; top: number } | null>(null);
@@ -264,7 +267,13 @@ function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.Ref
                 top: position?.top ?? 0,
             }}
         >
-            <CopiedPill visible label={`${t('common.copied')}!`} testID="markdown-inline-code-copied" scale={1.2} />
+            <CopiedPill
+                visible
+                label={`${t('common.copied')}!`}
+                testID="markdown-inline-code-copied"
+                scale={1.2}
+                style={popupOutlineStyle(theme)}
+            />
         </div>
     );
 }
