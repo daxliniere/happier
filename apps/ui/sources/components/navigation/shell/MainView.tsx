@@ -183,9 +183,9 @@ const styles = StyleSheet.create((theme) => ({
     },
 }));
 
-// Same 32px button and 20px glyph as the other phone header buttons: the default 44px button
-// leaves extra space beside the icon that is taken from the usage rings.
-const HEADER_ACTIVITY_SIZE = { buttonSize: 32, iconSize: 20 } as const;
+// Takes the 32px row width and 20px glyph of the other phone header buttons, so no space is lost to
+// the usage rings, while its touch target stays the default 44px.
+const HEADER_ACTIVITY_SIZE = { layoutWidth: 32, iconSize: 20 } as const;
 
 const SESSION_GETTING_STARTED_GUIDANCE_FEATURE_ID = 'app.ui.sessionGettingStartedGuidance' as const satisfies FeatureId;
 
