@@ -37,6 +37,18 @@ describe('sessionSignInAdoption', () => {
         expect(takeSignedInProfile('a')).toBeNull();
     });
 
+    it('while it cannot apply, keeps a completed sign-in but drops an abandoned one', () => {
+        beginSessionSignIn('a');
+        recordSignedInProfile(profile);
+        expect(takeSignedInProfile('a', false)).toBeNull();
+        expect(takeSignedInProfile('a')).toEqual(profile);
+
+        beginSessionSignIn('a');
+        expect(takeSignedInProfile('a', false)).toBeNull();
+        recordSignedInProfile(profile);
+        expect(takeSignedInProfile('a')).toBeNull();
+    });
+
     it('keeps the sign-in only while the owner stays in its screens', () => {
         beginSessionSignIn('a');
         noteSignInNavigation('/session/a');

@@ -30,9 +30,13 @@ export function recordSignedInProfile(profile: SignedInProfile): void {
     pending.signedIn = { serviceId: profile.serviceId, profileId: profile.profileId };
 }
 
-/** Called when the session is shown again; this also drops a sign-in that was abandoned. */
-export function takeSignedInProfile(sessionId: string): SignedInProfile | null {
+/**
+ * Called when the session is shown again; this also drops a sign-in that was abandoned. A completed
+ * sign-in is kept while the session cannot apply it yet.
+ */
+export function takeSignedInProfile(sessionId: string, canApply = true): SignedInProfile | null {
     if (pending?.sessionId !== sessionId) return null;
+    if (!canApply && pending.signedIn) return null;
     const { signedIn, startedAtMs } = pending;
     pending = null;
     return isExpired(startedAtMs) ? null : signedIn;
