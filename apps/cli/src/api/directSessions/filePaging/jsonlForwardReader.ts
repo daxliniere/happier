@@ -61,7 +61,11 @@ export async function readJsonlFileForward(params: Readonly<{
 
       const buffer = Buffer.allocUnsafe(readSize);
       const res = await fh.read(buffer, 0, readSize, nextReadOffset);
-      const chunk = res.bytesRead > 0 ? buffer.subarray(0, res.bytesRead) : Buffer.alloc(0);
+      // The file shrank after its size was read; the caller has to revalidate its position.
+      if (res.bytesRead === 0) {
+        return { items: [], nextOffsetBytes: 0, truncated: true, reachedEnd: true, hitPageLimit: false };
+      }
+      const chunk = buffer.subarray(0, res.bytesRead);
       bytesReadTotal += chunk.length;
       nextReadOffset += chunk.length;
 
