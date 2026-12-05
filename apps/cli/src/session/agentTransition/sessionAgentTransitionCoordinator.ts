@@ -756,6 +756,8 @@ export async function runSessionAgentTransition(params: Readonly<{
   });
   if (!preStopSession) return effects.rejected('forbidden');
   if (preStopSession.metadataVersion !== rawSession.metadataVersion) return effects.rejected('stale_selection');
+  // The idle proof was skipped only because the source was inactive; it must still be so.
+  if (queuedBehindInactiveSource && preStopSession.active !== false) return effects.rejected('source_not_idle');
 
   // 7.2 step 4. The departing Agent's native pair is both current and committed
   // at this instant — the version check above just proved the preflight bytes
