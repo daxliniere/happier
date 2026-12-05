@@ -60,6 +60,8 @@ export async function resolveInactiveConnectedServiceSessionForAuthSwitch(params
    */
   metadata?: Record<string, unknown> | null;
   failedFirstLaunch?: 'retry_original_transition';
+  /** The server itself reports no live runner; an untracked child alone does not prove that. */
+  confirmedInactive?: boolean;
 }> | null> {
   const token = typeof params.credentials.token === 'string' ? params.credentials.token.trim() : '';
   if (!token) return null;
@@ -86,6 +88,7 @@ export async function resolveInactiveConnectedServiceSessionForAuthSwitch(params
     ?? resolveVendorResumeIdFromSessionMetadata(agentId, metadata);
   return {
     agentId,
+    ...(attachContext.active === false ? { confirmedInactive: true } : {}),
     failedFirstLaunch: await resolveFailedFirstLaunchAccountSwitch({
       token, sessionId: params.sessionId, agentId,
       active: attachContext.active,

@@ -382,6 +382,7 @@ export type SwitchSessionConnectedServiceAuthInput = Readonly<{
     /** Persisted vendor session-file hint (provider-derived by the caller) — reachability fast path. */
     candidatePersistedSessionFile?: string | null;
     failedFirstLaunch?: 'retry_original_transition';
+    confirmedInactive?: boolean;
     metadata?: Record<string, unknown> | null;
   }> | null>;
   api: ConnectedServiceProfilesApi;
@@ -407,6 +408,7 @@ export type SwitchSessionConnectedServiceAuthInput = Readonly<{
     cwd?: string | null;
     candidatePersistedSessionFile?: string | null;
     failedFirstLaunch?: 'retry_original_transition';
+    confirmedInactive?: boolean;
   }>): Promise<SessionConnectedServiceSwitchContinuity>;
   materializeRuntimeAuthSelection?(
     input: SessionConnectedServiceRuntimeAuthSelectionMaterializerInput,
@@ -2012,6 +2014,7 @@ export async function switchSessionConnectedServiceAuth(
           const continuity = await input.resolveContinuity({
             tracked: null,
             failedFirstLaunch: inactive.failedFirstLaunch,
+            ...(inactive.confirmedInactive ? { confirmedInactive: true } : {}),
             sessionId: input.request.sessionId,
             agentId: inactive.agentId,
             serviceId,
