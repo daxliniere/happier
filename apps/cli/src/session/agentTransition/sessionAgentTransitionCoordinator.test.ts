@@ -564,6 +564,15 @@ describe('runSessionAgentTransition', () => {
       expect(mocks.requestSessionStop).not.toHaveBeenCalled();
     });
 
+    it('does not stop an inactive-looking source whose turn is still recorded as running', async () => {
+      primeHappyPath(sourceMetadata(), { pendingCount: 1, latestTurnStatus: 'in_progress' });
+
+      const result = await runSessionAgentTransition({ credentials, request: request() });
+
+      expect(result).toEqual({ type: 'rejected', code: 'source_not_idle', sourceEffect: 'none' });
+      expect(mocks.requestSessionStop).not.toHaveBeenCalled();
+    });
+
     it('still requires idle when an active source has queued input', async () => {
       primeHappyPath(sourceMetadata(), { active: true, pendingCount: 1 });
       mocks.waitForSessionIdle.mockResolvedValue({ ok: false, code: 'timeout' });
