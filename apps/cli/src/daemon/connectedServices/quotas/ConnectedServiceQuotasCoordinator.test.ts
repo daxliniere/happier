@@ -2832,6 +2832,63 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     }));
   });
 
+  it.each([
+    { name: 'its account is used up', activeRemainingPct: 0, autoSwitch: true, running: false, switches: 1 },
+    { name: 'its account still has usage left', activeRemainingPct: 5, autoSwitch: true, running: false, switches: 0 },
+    { name: 'auto switch is off', activeRemainingPct: 0, autoSwitch: false, running: false, switches: 0 },
+    // The running-session path owns this case and names the session.
+    { name: 'a session is running on it', activeRemainingPct: 0, autoSwitch: true, running: true, switches: 0 },
+  ])('moves a pool nobody is running on when $name ($switches)', async ({ activeRemainingPct, autoSwitch, running, switches }) => {
+    const now = 1_000_000;
+    const serviceId = 'openai-codex';
+    const credentials = {
+      token: 'happy-token', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) },
+    } satisfies Credentials;
+    const fixture = createSoftSwitchEligibilityFixture({ serviceId, now, targetProfileIds: ['backup'] });
+    const baseGroup = (await fixture.getConnectedServiceAuthGroup!({ serviceId, groupId: 'team' }))!;
+    const group = { ...baseGroup, policy: { ...baseGroup.policy, autoSwitch } };
+    const api = {
+      getAccountEncryptionMode: async () => 'plain',
+      getConnectedServiceQuotaSnapshotPlain: async () => null,
+      getConnectedServiceQuotaSnapshotSealed: async () => null,
+      getConnectedServiceCredentialPlain: async ({ profileId }: { profileId: string }) => ({ content: { t: 'plain', v: buildConnectedServiceCredentialRecord({
+        now, serviceId, profileId, kind: 'oauth', expiresAt: now + 3_600_000,
+        oauth: { accessToken: `access-${profileId}`, refreshToken: 'refresh', idToken: null, scope: null,
+          tokenType: null, providerAccountId: `acct_${profileId}`, providerEmail: null, raw: {} },
+      }) } }),
+      registerProviderAccountUsageSnapshotPlain: async () => {},
+      listConnectedServiceProfiles: async () => ({ serviceId, profiles: [
+        { profileId: 'active', status: 'connected' }, { profileId: 'backup', status: 'connected' },
+      ] }),
+      listConnectedServiceAuthGroups: async () => [group],
+      getConnectedServiceAuthGroup: async () => group,
+    } as unknown as QuotaApi;
+    const switchBeforeTurn = vi.fn(async (_input: unknown) => ({ status: 'switched', activeProfileId: 'backup', generation: 2 }));
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api, credentials, now: () => now, randomBytes,
+      accountUsageStore: createProviderAccountUsageStore(),
+      runtimeQuotaSnapshots: new ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore(),
+      quotaFetchers: [{ serviceId, fetch: async ({ record }) => buildQuotaSnapshotFixture({
+        serviceId, profileId: record.profileId, now,
+        remainingPct: record.profileId === 'active' ? activeRemainingPct : 90,
+      }) }],
+      authGroupSwitchCoordinator: { switchBeforeTurn },
+    });
+    if (running) {
+      coordinator.registerSpawnTarget({ pid: 123, sessionId: 'sess_1', connectedServicesBindingsRaw: {
+        v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'team', profileId: 'active' } },
+      } });
+    }
+
+    await coordinator.tickOnce();
+
+    const idleRequests = switchBeforeTurn.mock.calls.filter(([input]) => !(input as { sessionId?: string }).sessionId);
+    expect(idleRequests).toHaveLength(switches);
+    if (switches > 0) {
+      expect(idleRequests[0]?.[0]).toEqual({ serviceId, groupId: 'team', reason: 'soft_threshold', observedProfileId: 'active' });
+    }
+  });
+
   it.each([false, true])('requests a soft switch and records request failures (fails=%s)', async (fails) => {
     const now = 1_000_000;
 
