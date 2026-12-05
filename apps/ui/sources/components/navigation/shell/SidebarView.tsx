@@ -1,6 +1,6 @@
 import { useLocalSettingMutable, useSetting } from '@/sync/domains/state/storage';
 import * as React from 'react';
-import { View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useHeaderHeight } from '@/utils/platform/responsive';
 import { VoiceSurface } from '@/components/voice/surface/VoiceSurface';
@@ -76,7 +76,16 @@ export const SidebarView = React.memo((props: SidebarViewProps) => {
     }, [setSidebarCollapsed]);
 
     const handleNavigateBack = React.useCallback(() => {
-        const result = runGuardedNavigation(() => router.back());
+        const result = runGuardedNavigation(() => {
+            // On web, step the browser history like the mouse back button: after a reload the
+            // router's stack has nothing to pop although the browser still does.
+            const historyLike = (globalThis as { history?: { back?: () => void } }).history;
+            if (Platform.OS === 'web' && historyLike?.back) {
+                historyLike.back();
+            } else {
+                router.back();
+            }
+        });
         if (result !== true) {
             fireAndForget(result, { tag: 'SidebarView.nav.back' });
         }
