@@ -8493,6 +8493,9 @@ settingsSession: {
               customResumePromptPlaceholder: 'Continue from where you left off.',
           },
           providerUsageGauge: {
+              hudRingsTitle: "Header usage rings",
+              hudRingsFooter: "Drag to reorder. A ring you switch off is hidden from the header only.",
+              hudRingsReorderA11y: ({ name }: { name: string }) => `Reorder ${name}`,
               numberTitle: "Ring centre number",
               numberSubtitle: "Choose the limit for the number inside the rings. If unavailable, use the most constrained limit.",
               title: 'Provider usage',

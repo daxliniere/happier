@@ -9172,6 +9172,9 @@ settingsSession: {
         customResumePromptPlaceholder: "中断したところから続けてください。",
       },
       providerUsageGauge: {
+          hudRingsTitle: "ヘッダーの使用量リング",
+          hudRingsFooter: "ドラッグして並べ替えます。オフにしたリングはヘッダーでのみ非表示になります。",
+          hudRingsReorderA11y: ({ name }: { name: string }) => `${name}を並べ替え`,
           numberTitle: "リング中央の数値",
           numberSubtitle: "リング内の数値に使う上限を選択します。利用できない場合は、残量が最も少ない上限を使います。",
         title: "プロバイダー使用量",

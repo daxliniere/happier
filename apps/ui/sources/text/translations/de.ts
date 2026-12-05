@@ -8461,6 +8461,9 @@ settingsSession: {
               customResumePromptPlaceholder: 'Mach da weiter, wo du aufgehört hast.',
           },
           providerUsageGauge: {
+              hudRingsTitle: "Nutzungsringe in der Kopfzeile",
+              hudRingsFooter: "Zum Sortieren ziehen. Ein ausgeschalteter Ring wird nur in der Kopfzeile ausgeblendet.",
+              hudRingsReorderA11y: ({ name }: { name: string }) => `${name} verschieben`,
               numberTitle: "Zahl in der Ringmitte",
               numberSubtitle: "Wähle das Limit für die Zahl in den Ringen. Ist es nicht verfügbar, gilt das knappste Limit.",
               title: 'Provider-Nutzung',
