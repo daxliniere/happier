@@ -138,4 +138,24 @@ describe('useDesktopSidebarHistoryNavigationAvailability', () => {
             canNavigateForward: false,
         });
     });
+
+    it('follows the browser history when entries carry no saved position, as after a reload', async () => {
+        const navigation = Object.assign(new EventTarget(), { canGoBack: true, canGoForward: false });
+        vi.stubGlobal('navigation', navigation);
+        try {
+            const { useDesktopSidebarHistoryNavigationAvailability } = await import('./useDesktopSidebarHistoryNavigationAvailability');
+            const hook = await renderHook(() => useDesktopSidebarHistoryNavigationAvailability(), {
+                flushOptions: { cycles: 1, turns: 1 },
+            });
+            expect(hook.getCurrent()).toEqual({ canNavigateBack: true, canNavigateForward: false });
+
+            await act(async () => {
+                Object.assign(navigation, { canGoBack: false, canGoForward: true });
+                navigation.dispatchEvent(new Event('currententrychange'));
+            });
+            expect(hook.getCurrent()).toEqual({ canNavigateBack: false, canNavigateForward: true });
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
 });
