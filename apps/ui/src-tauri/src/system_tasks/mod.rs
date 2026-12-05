@@ -897,6 +897,8 @@ mod tests {
         use std::process::{Command, Stdio};
         use std::sync::{Arc, Mutex};
         use crate::system_tasks::protocol::SystemTaskResult;
+
+        let _env = env_lock();
         // The web UI asks to quit as soon as the stop task's result arrives.
         let mut child = Command::new("sh")
             .arg("-c")
