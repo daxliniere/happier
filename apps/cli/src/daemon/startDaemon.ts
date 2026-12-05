@@ -7897,15 +7897,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         5 * 60_000,
         { min: 1_000, max: 60 * 60_000 },
       );
-      const createQuotaAuthGroupSwitchCoordinatorForSession = (input: Readonly<{
-        sessionId: string;
-        switchReason: ConnectedServiceSessionAuthSwitchReason;
-        executionAuthority: ConnectedServiceExecutionAuthorityV1;
-      }>) => createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator({
+      const quotaAuthGroupSwitchCoordinatorParams = {
         resolveProjectedCredentialHealth,
-        resolveRequiredModelIdsForGroup: (input) => resolveConnectedServiceAuthGroupRequiredModelIds({
-          ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
-        }),
+        resolveRequiredModelIdsForGroup: (input: Readonly<{ serviceId: ConnectedServiceId; groupId: string }>) =>
+          resolveConnectedServiceAuthGroupRequiredModelIds({
+            ...input, targets: connectedServiceRuntimeRegistry.listTargets(), sessions: getCurrentChildren(),
+          }),
         api,
         prepareCandidateForSwitch: prepareAuthGroupCandidateForSwitch,
         runtimeQuotaSnapshots: connectedServiceRuntimeQuotaSnapshots,
@@ -7913,9 +7910,16 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
         leases: connectedServiceAuthGroupSwitchLeases,
         quotaFreshnessMs: quotaGroupFreshnessMs,
         nowMs: () => Date.now(),
+        resolveCurrentCredentialRevision: resolveCurrentConnectedServiceCredentialRevision,
+      };
+      const createQuotaAuthGroupSwitchCoordinatorForSession = (input: Readonly<{
+        sessionId: string;
+        switchReason: ConnectedServiceSessionAuthSwitchReason;
+        executionAuthority: ConnectedServiceExecutionAuthorityV1;
+      }>) => createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator({
+        ...quotaAuthGroupSwitchCoordinatorParams,
         get quotaCoordinator() { return connectedServiceQuotasCoordinator; },
         switchReasonForApplyGeneration: input.switchReason,
-        resolveCurrentCredentialRevision: resolveCurrentConnectedServiceCredentialRevision,
         applyConnectedServiceAuthGeneration: buildConnectedServiceApplyAuthGeneration({
           commitAccountSwitchEvents: false,
           executionAuthority: input.executionAuthority,
@@ -8266,7 +8270,14 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               authGroupSwitchCoordinator: {
                 async switchBeforeTurn(input) {
                   const sessionId = typeof input.sessionId === 'string' ? input.sessionId.trim() : '';
-                  if (!sessionId) return { status: 'session_not_found' };
+                  // A pool nobody is running on: committing the selection is the whole switch.
+                  if (!sessionId) {
+                    return await createQuotaDrivenConnectedServiceAuthGroupSwitchCoordinator({
+                      ...quotaAuthGroupSwitchCoordinatorParams,
+                      quotaCoordinator: connectedServiceQuotasCoordinator,
+                      restartSession: async () => {},
+                    }).switchBeforeTurn(input);
+                  }
                   const tracked = getCurrentChildren().find((child) => child.happySessionId === sessionId) ?? null;
                   if (!tracked) return { status: 'session_not_found' };
                   const switchCoordinator = createQuotaAuthGroupSwitchCoordinatorForSession({

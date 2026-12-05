@@ -2641,7 +2641,7 @@ export class ConnectedServiceQuotasCoordinator {
     });
   }
 
-  private makeGroupSwitchCheckKey(input: ActiveGroupQuotaSwitchTarget): string {
+  private makeGroupSwitchCheckKey(input: Pick<ActiveGroupQuotaSwitchTarget, 'serviceId' | 'groupId'>): string {
     return `${input.serviceId}\u0000${input.groupId}`;
   }
 
@@ -2930,6 +2930,61 @@ export class ConnectedServiceQuotasCoordinator {
           fromProfileId: target.activeProfileId,
         })),
       });
+    }
+  }
+
+  /**
+   * A pool with nothing running on it has no session-bound soft switch to move it, so it would keep
+   * naming a used-up account until its next use. Only a spent account (not merely a low one) moves.
+   */
+  private async maybeMoveIdleGroupsOffSpentAccounts(input: Readonly<{
+    now: number;
+    spentProfileIdsByServiceId: ReadonlyMap<ConnectedServiceId, ReadonlySet<string>>;
+  }>): Promise<void> {
+    const coordinator = this.authGroupSwitchCoordinator;
+    if (!coordinator || !this.api.listConnectedServiceAuthGroups || input.spentProfileIdsByServiceId.size === 0) return;
+    if (this.checkQuotaWorkGate('soft_switch').status !== 'open') return;
+    const runningGroupKeys = new Set(this.runtimeRegistry.listQuotaTargets().flatMap((target) => (
+      extractActiveBindings(target).flatMap((entry) => (
+        entry.groupId ? [this.makeGroupSwitchCheckKey({ serviceId: entry.serviceId, groupId: entry.groupId.trim() })] : []
+      ))
+    )));
+    for (const [serviceId, spentProfileIds] of input.spentProfileIdsByServiceId) {
+      const groups = await this.api.listConnectedServiceAuthGroups({ serviceId }).catch(() => {
+        this.recordDiagnostic?.({ event: 'quota_work_suppressed', phase: 'soft_switch',
+          reason: 'idle_group_list_failed', serviceId });
+        return [];
+      });
+      for (const group of groups) {
+        const { groupId } = group;
+        const observedProfileId = group.activeProfileId?.trim() ?? '';
+        const key = this.makeGroupSwitchCheckKey({ serviceId, groupId });
+        if (!group.policy.autoSwitch || !spentProfileIds.has(observedProfileId) || runningGroupKeys.has(key)) continue;
+        if (input.now < (this.groupSwitchCheckAtByKey.get(key) ?? 0)) continue;
+        this.groupSwitchCheckAtByKey.set(
+          key,
+          input.now + this.groupSwitchCheckMinIntervalMs + this.computeBoundedJitterMs(this.groupSwitchCheckJitterMs),
+        );
+        // Nothing has recorded these accounts as this pool's members, which eligibility reads.
+        await this.probeGroupQuotaSnapshots({
+          serviceId,
+          groupId,
+          profileIds: group.members.filter((member) => member.enabled).map((member) => member.profileId),
+        });
+        const eligibility = await this.resolveGroupSwitchTargetEligibility({ serviceId, groupId });
+        if (eligibility.status === 'no_eligible_target') {
+          this.recordNoEligibleSoftSwitchTarget(eligibility);
+          if (eligibility.retryAfterMs !== null) this.groupSwitchCheckAtByKey.set(key, input.now + eligibility.retryAfterMs);
+          continue;
+        }
+        if (eligibility.status !== 'eligible' || (eligibility.sourceRemainingPercent ?? 100) > 0) continue;
+        this.recordDiagnostic?.({ event: 'quota_work_requested', phase: 'soft_switch',
+          reason: 'idle_group_switch_requested', serviceId, groupId, activeProfileId: observedProfileId });
+        await coordinator.switchBeforeTurn({ serviceId, groupId, reason: 'soft_threshold', observedProfileId }).catch(() => {
+          this.recordDiagnostic?.({ event: 'quota_work_suppressed', phase: 'soft_switch',
+            reason: 'soft_switch_request_failed', serviceId, groupId, activeProfileId: observedProfileId });
+        });
+      }
     }
   }
 
@@ -4269,6 +4324,7 @@ export class ConnectedServiceQuotasCoordinator {
     const groupSwitchTargetsByBindingKey = new Map<string, ActiveGroupQuotaSwitchTarget[]>();
     const activeGroupTargetsByServiceId = new Map<ConnectedServiceId, ActiveGroupQuotaSwitchTarget[]>();
     const pendingSoftSwitchTargets: ActiveGroupQuotaSwitchTarget[] = [];
+    const spentProfileIdsByServiceId = new Map<ConnectedServiceId, Set<string>>();
     const profileHealthByServiceId: ProfileHealthByServiceId = new Map();
     const profileHealthLoadFailures = new Set<ConnectedServiceId>();
     const authGroupByKey = new Map<string, Promise<ConnectedServiceAuthGroupV1 | null>>();
@@ -4624,6 +4680,10 @@ export class ConnectedServiceQuotasCoordinator {
           });
           pendingSoftSwitchTargets.push(...directGroupTargets);
           void recordedAccountUsage;
+          if (snapshot.meters.some((meter) => meter.remainingPct === 0 || meter.utilizationPct === 100)) {
+            const spent = spentProfileIdsByServiceId.get(serviceId) ?? new Set<string>();
+            spentProfileIdsByServiceId.set(serviceId, spent.add(profileId));
+          }
           this.failureStateByBindingKey.delete(bindingKey);
         } catch (error) {
           const bindingKey = this.makeBindingKey({ serviceId, profileId });
@@ -4701,6 +4761,7 @@ export class ConnectedServiceQuotasCoordinator {
         targets: pendingSoftSwitchTargets,
       });
     }
+    await this.maybeMoveIdleGroupsOffSpentAccounts({ now, spentProfileIdsByServiceId });
     await this.refreshRequestedNativeUsage(accountMode, now);
   }
 
