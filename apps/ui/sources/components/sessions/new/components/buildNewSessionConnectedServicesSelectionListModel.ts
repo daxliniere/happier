@@ -71,6 +71,8 @@ export type BuildNewSessionConnectedServicesSelectionListModelParams<TUsage = un
     renderSelectionIcon: (params: Readonly<{ selected: boolean; variant?: ConnectedServicesSelectionIconVariant }>) => React.ReactNode;
     renderSettingsIcon: () => React.ReactNode;
     renderQuotaUsage: (usage: TUsage) => React.ReactNode;
+    /** A pool row's usage, from the usage of those of its members that have one. */
+    combinePoolQuotaUsage: (usages: ReadonlyArray<TUsage>) => TUsage | undefined;
     renderNeedsReauthPill: () => React.ReactNode;
     onReconnectProfile?: (serviceId: string, profileId: string) => void;
     resolveOptionAvailability?: (params: Readonly<{
@@ -224,9 +226,12 @@ export function buildNewSessionConnectedServicesSelectionListModel<TUsage>(
             if (!groupId) continue;
             const selected = selectedGroup?.groupId === groupId;
             const optionId = createConnectedServiceGroupOptionId(serviceId, groupId);
-            const quotaUsage = fallbackProfileId
-                ? params.quotaUsageByKey[connectedServiceProfileKey({ serviceId, profileId: fallbackProfileId })]
-                : undefined;
+            const memberProfileIds = group.memberProfileIds?.filter((profileId) => selectableProfileIds.includes(profileId))
+                ?? (fallbackProfileId ? [fallbackProfileId] : []);
+            const quotaUsage = params.combinePoolQuotaUsage(memberProfileIds.flatMap((profileId) => {
+                const usage = params.quotaUsageByKey[connectedServiceProfileKey({ serviceId, profileId })];
+                return usage === undefined ? [] : [usage];
+            }));
             const optionBinding = {
                 source: 'connected',
                 selection: 'group',

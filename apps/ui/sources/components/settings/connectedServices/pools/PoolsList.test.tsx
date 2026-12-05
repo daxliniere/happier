@@ -350,6 +350,37 @@ describe('PoolsList', () => {
     expect(flattenRenderedText(warningCount?.props.children)).toBe('1');
   });
 
+  it('shows what is left across all pool members, not only the active one', async () => {
+    fetchAccountEncryptionModeSpy.mockResolvedValue({ mode: 'plain', updatedAt: 0 });
+    getConnectedServiceQuotaSnapshotPlainSpy.mockImplementation(async (_credentials, params) => {
+      const snapshot = lowCapacitySnapshot(params.profileId);
+      const remainingPct = params.profileId === 'work' ? 0 : 100;
+      return {
+        ...snapshot,
+        meters: snapshot.meters.map((meter) => ({
+          ...meter, used: 100 - remainingPct, limit: 100, remainingPct, utilizationPct: 100 - remainingPct,
+        })),
+      };
+    });
+
+    const tree = (await renderPools({
+      quotasEnabled: true,
+      groups: [buildGroup({
+        activeProfileId: 'work',
+        members: [
+          { profileId: 'work', enabled: true, priority: 100, state: {} },
+          { profileId: 'home', enabled: true, priority: 90, state: {} },
+        ],
+      })],
+    })).tree;
+
+    await flushHookEffects({ turns: 8 });
+
+    expect(flattenRenderedText(
+      tree.findByTestId('connected-services-pool:pool-1:avatar:capacity')?.props.children,
+    )).toBe('50');
+  });
+
   it('derives pool-row capacity from only the pool-selected allowance', async () => {
     fetchAccountEncryptionModeSpy.mockResolvedValue({ mode: 'plain', updatedAt: 0 });
     getConnectedServiceQuotaSnapshotPlainSpy.mockImplementation(async (_credentials, params) => (
