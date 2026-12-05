@@ -2598,7 +2598,7 @@ export const en = {
             body: {
                 default: 'Review connected accounts and try again.',
                 provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-                    `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
+                    `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported:\n${reason}`,
                 connected_service_materialization_identity_missing: 'This session is missing the connected-service identity needed to reuse its materialized provider state. Start fresh under the selected account or continue with the current account.',
                 resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
                     `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,

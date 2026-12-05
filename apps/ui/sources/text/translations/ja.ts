@@ -3127,7 +3127,7 @@ localTailscale: {
       body: {
         default: "接続済みアカウントを確認してから再試行してください。",
         provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-            `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
+            `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported:\n${reason}`,
         connected_service_materialization_identity_missing: "このセッションには、マテリアライズ済みのプロバイダー状態を再利用するために必要な接続サービスの識別情報がありません。選択したアカウントで新しく開始するか、現在のアカウントで続行してください。",
         resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
             `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,

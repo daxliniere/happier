@@ -137,4 +137,21 @@ describe('WebAlertModal', () => {
             expect(pressable.props.accessibilityLabel).toBe(text);
         }
     });
+
+    it('wraps long text inside the card and sets a bare error code apart in smaller type', async () => {
+        const { WebAlertModal } = await import('./WebAlertModal');
+
+        const screen = await renderScreen(<WebAlertModal
+            config={{ id: 'test-code', type: 'alert', title: 'Switch unavailable', message: 'agy reported:\nprovider_session_state_unavailable_for_resume' }}
+            onClose={vi.fn()}
+        />);
+
+        const flatten = (style: unknown): Record<string, unknown> => Object.assign({}, ...[style].flat(5));
+        const texts = screen.root.findAll((node: any) => node.type === 'Text');
+        const code = texts.find((node: any) => node.props.children === 'provider_session_state_unavailable_for_resume');
+        const body = texts.find((node: any) => node !== code && flatten(node.props.style).overflowWrap === 'anywhere' && flatten(node.props.style).fontSize === 13);
+
+        expect(flatten(code?.props.style).fontSize).toBe(11);
+        expect(flatten(body?.props.style)).toMatchObject({ alignSelf: 'stretch', minWidth: 0 });
+    });
 });

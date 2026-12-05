@@ -2597,7 +2597,7 @@ export const de: TranslationStructure = {
             body: {
                 default: 'Prüf die verbundenen Konten und versuch es noch einmal.',
                 provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-                    `Prüf die verbundenen Konten und starte dann neu unter dem gewählten Konto oder mach mit dem aktuellen Konto weiter. ${agentId} meldet: ${reason}.`,
+                    `Prüf die verbundenen Konten und starte dann neu unter dem gewählten Konto oder mach mit dem aktuellen Konto weiter. ${agentId} meldet:\n${reason}`,
                 connected_service_materialization_identity_missing: 'Dieser Session fehlt die Identität des verbundenen Dienstes, die zum Wiederverwenden ihres materialisierten Provider-Zustands nötig ist. Starte neu unter dem gewählten Konto oder mach mit dem aktuellen Konto weiter.',
                 resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
                     `Der Daemon konnte Folgendes nicht verifizieren: ${agentId} Fortsetzungszustand, weil nötige Eingaben zum Fortsetzen fehlten. Gemeldeter Grund: ${reason}. Starte neu unter dem gewählten Konto oder mach mit dem aktuellen Konto weiter.`,

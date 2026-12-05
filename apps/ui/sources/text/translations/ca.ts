@@ -2683,7 +2683,7 @@ export const ca: TranslationStructure = {
             body: {
                 default: 'Revisa els comptes connectats i torna-ho a provar.',
                 provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-                    `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported: ${reason}.`,
+                    `Review connected accounts, then start fresh under the selected account or continue with the current account. ${agentId} reported:\n${reason}`,
                 connected_service_materialization_identity_missing: 'A aquesta sessió li falta la identitat del servei connectat necessària per reutilitzar l\'estat materialitzat del proveïdor. Comença de nou amb el compte seleccionat o continua amb el compte actual.',
                 resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
                     `The daemon could not verify ${agentId} resume state because required resume inputs were missing. Reported reason: ${reason}. Start fresh under the selected account or continue with the current account.`,

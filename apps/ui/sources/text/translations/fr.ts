@@ -2597,7 +2597,7 @@ export const fr: TranslationStructure = {
             body: {
                 default: 'Vérifie les comptes connectés et réessaie.',
                 provider_session_state_unavailable_for_resume: ({ reason, agentId }: { reason: string; agentId: string }) =>
-                    `Vérifie les comptes connectés, puis repars de zéro avec le compte sélectionné ou continue avec le compte actuel. ${agentId} a signalé : ${reason}.`,
+                    `Vérifie les comptes connectés, puis repars de zéro avec le compte sélectionné ou continue avec le compte actuel. ${agentId} a signalé :\n${reason}`,
                 connected_service_materialization_identity_missing: 'Il manque à cette session l’identité de service connecté nécessaire pour réutiliser son état de provider matérialisé. Repars de zéro avec le compte sélectionné ou continue avec le compte actuel.',
                 resume_reachability_inputs_missing: ({ reason, agentId }: { reason: string; agentId: string }) =>
                     `Le daemon n’a pas pu vérifier ${agentId} l’état de reprise, car des entrées de reprise requises manquaient. Raison signalée : ${reason}. Repars de zéro avec le compte sélectionné ou continue avec le compte actuel.`,
