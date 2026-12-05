@@ -35,7 +35,6 @@ struct TaskStore {
     tasks: HashMap<String, TaskRecord>,
     completed_task_ids: VecDeque<String>,
     starting_tasks: usize,
-    starting_reads: usize,
     component_removal: ComponentRemoval,
 }
 
@@ -49,36 +48,18 @@ enum ComponentRemoval {
 
 impl TaskStore {
     fn is_busy(&self) -> bool {
-        self.holds_quit()
-            || self.starting_reads > 0
-            || self.tasks.values().any(|task| task.child.is_some())
-    }
-
-    /// Read-only checks do not count: the tray starts one when it is pointed at, which is
-    /// exactly when someone is about to choose Quit.
-    fn holds_quit(&self) -> bool {
         self.component_removal == ComponentRemoval::Running
             || self.starting_tasks > 0
-            || self
-                .tasks
-                .values()
-                .any(|task| task.child.is_some() && !task.read_only)
+            || self.tasks.values().any(|task| task.child.is_some())
     }
 }
 
-pub(crate) struct TaskStartReservation {
-    state: SystemTasksState,
-    read_only: bool,
-}
+pub(crate) struct TaskStartReservation(SystemTasksState);
 
 impl Drop for TaskStartReservation {
     fn drop(&mut self) {
-        if let Ok(mut store) = self.state.lock_tasks() {
-            if self.read_only {
-                store.starting_reads -= 1;
-            } else {
-                store.starting_tasks -= 1;
-            }
+        if let Ok(mut store) = self.0.lock_tasks() {
+            store.starting_tasks -= 1;
         }
     }
 }
@@ -86,7 +67,6 @@ impl Drop for TaskStartReservation {
 struct TaskRecord {
     child: Option<SharedChild>,
     cancel_requested: bool,
-    read_only: bool,
     snapshot: SystemTaskSnapshot,
     stderr_preview: Vec<u8>,
 }
@@ -98,33 +78,13 @@ impl SystemTasksState {
         Ok(self.lock_tasks()?.is_busy())
     }
 
-    pub(crate) fn holds_quit(&self) -> Result<bool, String> {
-        Ok(self.lock_tasks()?.holds_quit())
-    }
-
     pub(crate) fn reserve_start(&self) -> Result<TaskStartReservation, String> {
-        self.reserve(false)
-    }
-
-    /// The reservation for a task of `kind`; only a status check is known to change nothing.
-    pub(crate) fn reserve_task_start(&self, kind: &str) -> Result<TaskStartReservation, String> {
-        self.reserve(is_read_only_kind(kind))
-    }
-
-    fn reserve(&self, read_only: bool) -> Result<TaskStartReservation, String> {
         let mut store = self.lock_tasks()?;
         if store.component_removal != ComponentRemoval::Idle {
             return Err("Desktop component cleanup is in progress or complete. Quit the app before starting more system tasks.".to_string());
         }
-        if read_only {
-            store.starting_reads += 1;
-        } else {
-            store.starting_tasks += 1;
-        }
-        Ok(TaskStartReservation {
-            state: self.clone(),
-            read_only,
-        })
+        store.starting_tasks += 1;
+        Ok(TaskStartReservation(self.clone()))
     }
 
     pub(crate) fn run_component_cleanup(
@@ -176,27 +136,8 @@ impl SystemTasksState {
             TaskRecord {
                 child: Some(child),
                 cancel_requested: false,
-                read_only: false,
                 snapshot: SystemTaskSnapshot::default(),
                 stderr_preview: Vec::new(),
-            },
-        );
-        Ok(())
-    }
-
-    pub(crate) fn insert_task_of_kind(
-        &self,
-        task_id: &str,
-        child: SharedChild,
-        kind: &str,
-    ) -> Result<(), String> {
-        let mut task_store = self.lock_tasks()?;
-        task_store.tasks.insert(
-            task_id.to_string(),
-            TaskRecord {
-                child: Some(child),
-                read_only: is_read_only_kind(kind),
-                ..TaskRecord::default()
             },
         );
         Ok(())
@@ -331,10 +272,6 @@ impl SystemTasksState {
     }
 }
 
-fn is_read_only_kind(kind: &str) -> bool {
-    kind == "daemon.service.status.v1"
-}
-
 fn replaceable_acquisition_sample(previous: &SystemTaskEvent, next: &SystemTaskEvent) -> bool {
     if next.event_type != "cli.acquisition.progress" || previous.step_id != next.step_id {
         return false;
@@ -386,7 +323,6 @@ impl Default for TaskRecord {
         Self {
             child: None,
             cancel_requested: false,
-            read_only: false,
             snapshot: SystemTaskSnapshot::default(),
             stderr_preview: Vec::new(),
         }
@@ -451,26 +387,6 @@ mod tests {
         }).unwrap();
         assert!(!state.is_busy().unwrap(), "completed cleanup must allow quit");
         assert!(state.reserve_start().is_err(), "successful cleanup must block reacquisition until exit");
-    }
-
-    #[test]
-    fn a_status_check_never_holds_quit_but_still_excludes_cleanup() {
-        let state = SystemTasksState::default();
-        let reservation = state.reserve_task_start("daemon.service.status.v1").unwrap();
-        assert!(!state.holds_quit().unwrap());
-        assert!(state.is_busy().unwrap());
-        let child = spawn_test_child();
-        state
-            .insert_task_of_kind("read", child.clone(), "daemon.service.status.v1")
-            .unwrap();
-        drop(reservation);
-        assert!(!state.holds_quit().unwrap());
-        assert!(state.run_component_cleanup(|| panic!("a read is running")).is_err());
-        state
-            .insert_task_of_kind("stop", child.clone(), "daemon.service.stop.v1")
-            .unwrap();
-        assert!(state.holds_quit().unwrap(), "a change must still hold quit");
-        kill_test_child(child);
     }
 
     #[test]
