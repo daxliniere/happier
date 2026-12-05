@@ -944,9 +944,9 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
     setBindingForServiceRef.current = setBindingForService;
     const screenFocused = useIsFocused();
     React.useEffect(() => {
-        // Without a machine the switch cannot be sent, so keep the sign-in until there is one.
-        if (!screenFocused || !params.machineId) return;
-        const signedIn = takeSignedInProfile(params.sessionId);
+        if (!screenFocused) return;
+        // Without a machine the switch cannot be sent, so a completed sign-in waits for one.
+        const signedIn = takeSignedInProfile(params.sessionId, Boolean(params.machineId));
         if (!signedIn || !supportedConnectedServiceIds.some((serviceId) => serviceId === signedIn.serviceId)) return;
         setBindingForServiceRef.current(signedIn.serviceId, {
             source: 'connected',
