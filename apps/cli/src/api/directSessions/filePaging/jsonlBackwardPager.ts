@@ -52,6 +52,9 @@ export async function readJsonlFileBackwardPage(params: Readonly<{
   let bytesReadTotal = 0;
   let end = initialEnd;
   let carry = Buffer.alloc(0);
+  // Chunks without a newline wait here, oldest first, and are joined with the carry once.
+  let pendingParts: Buffer[] = [];
+  let pendingLength = 0;
   let tailOffsetBytes: number | null = null;
   let oldestConsumedStartOffsetBytes: number | null = null;
   let filteredLineCount = 0;
@@ -65,11 +68,11 @@ export async function readJsonlFileBackwardPage(params: Readonly<{
         collectedNewestFirst.length === 0 &&
         // A filtered line was complete, so the carry is not one oversized first record.
         filteredLineCount === 0 &&
-        carry.length > 0 &&
-        carry.length < maxOversizeLineBytes;
+        carry.length + pendingLength > 0 &&
+        carry.length + pendingLength < maxOversizeLineBytes;
       if (remainingBytes <= 0 && !canContinueOversizeFirstLine) break;
 
-      const oversizeRemainingBytes = maxOversizeLineBytes - carry.length;
+      const oversizeRemainingBytes = maxOversizeLineBytes - carry.length - pendingLength;
       const readBudget = canContinueOversizeFirstLine ? oversizeRemainingBytes : remainingBytes;
       const readSize = Math.min(chunkBytes, end, readBudget);
       if (readSize <= 0) break;
@@ -80,7 +83,16 @@ export async function readJsonlFileBackwardPage(params: Readonly<{
       const chunk = readRes.bytesRead > 0 ? buffer.subarray(0, readRes.bytesRead) : Buffer.alloc(0);
       bytesReadTotal += chunk.length;
 
-      const combined = carry.length > 0 ? Buffer.concat([chunk, carry]) : chunk;
+      if (start > 0 && chunk.indexOf(0x0a) === -1) {
+        pendingParts.unshift(chunk);
+        pendingLength += chunk.length;
+        end = start;
+        continue;
+      }
+
+      const combined = carry.length + pendingLength > 0 ? Buffer.concat([chunk, ...pendingParts, carry]) : chunk;
+      pendingParts = [];
+      pendingLength = 0;
       const combinedStartOffset = start;
       const carryStartOffset = end;
 
@@ -146,7 +158,7 @@ export async function readJsonlFileBackwardPage(params: Readonly<{
     ? items[0].startOffsetBytes
     : (oldestConsumedStartOffsetBytes ?? initialEnd);
   assertJsonlReadProgress({ consumedBytes: initialEnd - nextEndOffsetBytes, remainingSourceBytes: end,
-    pendingLineBytes: carry.length, maxLineBytes: maxOversizeLineBytes, direction: 'backward', offsetBytes: initialEnd });
+    pendingLineBytes: carry.length + pendingLength, maxLineBytes: maxOversizeLineBytes, direction: 'backward', offsetBytes: initialEnd });
   const reachedStart = nextEndOffsetBytes <= 0;
   return { items, nextEndOffsetBytes, reachedStart, tailOffsetBytes };
 }
