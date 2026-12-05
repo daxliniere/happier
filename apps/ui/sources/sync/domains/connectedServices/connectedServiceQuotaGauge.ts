@@ -12,6 +12,7 @@ import { getAgentCore, resolveAgentIdFromFlavor } from '@/agents/registry/regist
 
 import type { MeterTone } from '@/components/ui/lists/MeterBar';
 
+import { resolveConnectedServicePoolCapacity } from './connectedServicePoolCapacity';
 import { clampQuotaPct, deriveQuotaMeterValues, deriveQuotaUtilizationPct } from './deriveQuotaUtilizationPct';
 import {
     summarizeConnectedServiceQuotaRecoveryCredits,
@@ -114,6 +115,50 @@ export type ConnectedServiceQuotaGaugeViewModel = Readonly<{
     /** Global windows followed by reliable favorites of the active account. */
     usageRings: readonly ConnectedServiceQuotaGaugeRing[];
 }>;
+
+/** The part of a gauge a usage ring draws; one account's gauge and a pool's both satisfy it. */
+export type ConnectedServiceQuotaRingGauge = Pick<ConnectedServiceQuotaGaugeViewModel,
+    'usedPct' | 'tone' | 'badgeLabel' | 'ringValueLabel' | 'ringValueAccessibilityLabel' | 'usageRings'
+> & Readonly<{ remainingPct?: number }>;
+
+/**
+ * A pool's ring from its members' gauges: what is left across them, not whichever member is
+ * active. A single reading is that account's own gauge.
+ */
+export function combineConnectedServicePoolRingGauges(
+    gauges: ReadonlyArray<ConnectedServiceQuotaRingGauge>,
+    formatter: ConnectedServiceQuotaGaugeLabelFormatter,
+): ConnectedServiceQuotaRingGauge | undefined {
+    if (gauges.length <= 1) return gauges[0];
+    const pool = resolveConnectedServicePoolCapacity(gauges.map((gauge) => ({
+        remainingPct: Number(gauge.ringValueLabel),
+        windows: gauge.usageRings.map((ring) => ({ id: ring.meterId, remainingPct: ring.remainingPct ?? 100 - ring.usedPct })),
+    })));
+    const allRings = gauges.flatMap((gauge) => gauge.usageRings);
+    const usageRings = pool.windows.map(({ id, remainingPct }) => {
+        const rounded = Math.round(remainingPct);
+        return {
+            meterId: id,
+            label: allRings.find((ring) => ring.meterId === id)?.label ?? id,
+            usedPct: 100 - remainingPct,
+            remainingPct,
+            ringValueLabel: String(rounded),
+            valueLabel: formatter.remaining({ percent: `${rounded}%` }),
+            tone: resolveTone(remainingPct),
+        };
+    });
+    const rounded = Math.round(pool.remainingPct);
+    const label = formatter.remaining({ percent: `${rounded}%` });
+    return {
+        usedPct: 100 - pool.remainingPct,
+        remainingPct: pool.remainingPct,
+        tone: resolveTone(pool.remainingPct),
+        badgeLabel: label,
+        ringValueLabel: String(rounded),
+        ringValueAccessibilityLabel: label,
+        usageRings,
+    };
+}
 
 export type ConnectedServiceQuotaGaugeSourceKind =
     | 'connected_service_group'

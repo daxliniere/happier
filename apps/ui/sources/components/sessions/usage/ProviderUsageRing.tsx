@@ -3,12 +3,12 @@ import { useUnistyles } from 'react-native-unistyles';
 
 import { CapacityRing, getConcentricCapacityRingSize } from '@/components/ui/progress/CapacityRing';
 import { TokenUsageRing, type TokenUsageRingProps } from './TokenUsageRing';
-import type { ConnectedServiceQuotaGaugeViewModel } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
+import type { ConnectedServiceQuotaRingGauge } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
 import { t } from '@/text';
 
 const RAIL_RING_SIZE = 18;
 
-export function getProviderUsageRingSize(gauge: ConnectedServiceQuotaGaugeViewModel, baseSize = RAIL_RING_SIZE): number {
+export function getProviderUsageRingSize(gauge: ConnectedServiceQuotaRingGauge, baseSize = RAIL_RING_SIZE): number {
     // The outer size TokenUsageRing draws; it grows the base size for each extra concentric ring.
     return getConcentricCapacityRingSize(baseSize, gauge.usageRings.length, 2);
 }
@@ -19,7 +19,7 @@ export function getProviderUsageRingSize(gauge: ConnectedServiceQuotaGaugeViewMo
  * ring with no number, so it reads as "nothing to show" rather than a selection control.
  */
 export function ProviderUsageRing(props: Readonly<{
-    gauge: ConnectedServiceQuotaGaugeViewModel | null;
+    gauge: ConnectedServiceQuotaRingGauge | null;
     testID?: string;
     ringTestID?: string;
     valueTestID?: string;

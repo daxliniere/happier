@@ -31,7 +31,7 @@ describe('ConnectedServiceCapacityAvatar', () => {
     it('colours each limit by its remaining usage, exactly like every other usage ring', () => {
         for (const remainingPct of [88, 53, 12]) {
             const avatar = renderAvatar(
-                <ConnectedServiceCapacityAvatar rings={[{ ratio: remainingPct / 100, tone: 'success' }]} centerLabel="x" />,
+                <ConnectedServiceCapacityAvatar rings={[{ meterId: 'limit-1', ratio: remainingPct / 100, tone: 'success' }]} centerLabel="x" />,
             );
             const ring = renderAvatar(
                 <TokenUsageRing used={remainingPct} limit={100} remainingPct={remainingPct} label="x" value="x" />,
@@ -43,7 +43,7 @@ describe('ConnectedServiceCapacityAvatar', () => {
 
     it('draws an exhausted limit as a full ring in the empty colour', () => {
         const avatar = renderAvatar(
-            <ConnectedServiceCapacityAvatar rings={[{ ratio: 0, tone: 'danger' }]} centerLabel="0" />,
+            <ConnectedServiceCapacityAvatar rings={[{ meterId: 'limit-2', ratio: 0, tone: 'danger' }]} centerLabel="0" />,
         );
         const ring = renderAvatar(<TokenUsageRing used={0} limit={100} remainingPct={0} label="x" value="x" />);
         expect(arcStrokes(avatar)).toEqual(arcStrokes(ring));
@@ -53,7 +53,7 @@ describe('ConnectedServiceCapacityAvatar', () => {
     it('renders the center label and one concentric ring per limit (no brand glyph / dot)', () => {
         const tree = renderAvatar(
             <ConnectedServiceCapacityAvatar
-                rings={[{ ratio: 0.2, tone: 'danger' }, { ratio: 0.7, tone: 'success' }]}
+                rings={[{ meterId: 'limit-3', ratio: 0.2, tone: 'danger' }, { meterId: 'limit-4', ratio: 0.7, tone: 'success' }]}
                 centerLabel="20"
                 testID="av"
                 accessibilityLabel="20% capacity"

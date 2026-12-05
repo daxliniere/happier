@@ -123,7 +123,7 @@ export function resolveAccountHealthDotColor(theme: Theme, health: AccountHealth
 }
 
 /** One concentric capacity-ring: `ratio` is the remaining-capacity fraction it fills. */
-export type CapacityRingDatum = Readonly<{ ratio: number; tone: MeterTone }>;
+export type CapacityRingDatum = Readonly<{ meterId: string; ratio: number; tone: MeterTone }>;
 
 export type AccountCapacityView = Readonly<{
     capacityPct: number | null;
@@ -169,7 +169,7 @@ export function resolveAccountCapacityRings(
     usageRows: ReadonlyArray<AccountUsageRow>,
 ): CapacityRingDatum[] {
     return usageRows
-        .flatMap((row) => row.remaining === null ? [] : [{ ratio: row.remaining, tone: row.tone }])
+        .flatMap((row) => row.remaining === null ? [] : [{ meterId: row.meterId, ratio: row.remaining, tone: row.tone }])
         .sort((a, b) => a.ratio - b.ratio)
         .slice(0, MAX_CAPACITY_RINGS);
 }
