@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -103,5 +103,39 @@ describe('resolveSessionConnectedServiceSwitchContinuity', () => {
     await expect(resolveSessionConnectedServiceSwitchContinuity({ ...input, inactiveSession: true, vendorResumeId: 'r' }))
       .resolves.toMatchObject({ mode: 'unsupported' });
     await expect(resolveSessionConnectedServiceSwitchContinuity(input)).resolves.toMatchObject({ mode: 'unsupported' });
+  });
+
+  it('lets an inactive session switch account when the conversation to return to is gone', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'happier-daemon-continuity-'));
+    try {
+      await mkdir(join(root, 'claude-config', 'projects'), { recursive: true });
+      await writeConnectedServiceStateSharingManifest(root, {
+        v: 1, requestedStateMode: 'shared', effectiveStateMode: 'shared', lastSyncAtMs: 1_000,
+        configEntries: [], stateEntries: ['projects'], sessionFileMappings: [], diagnostics: [],
+      });
+      const input = {
+        sessionId: 's', agentId: 'claude', serviceId: 'claude-subscription', previousBinding: null,
+        nextBinding: { source: 'connected', selection: 'profile', serviceId: 'claude-subscription', profileId: 'p', groupId: null },
+        fromBindingsRaw: { v: 1, bindingsByServiceId: {} },
+        toBindings: { v: 1, bindingsByServiceId: {} },
+        accountSettings: {} as never,
+        connectedServiceMaterializationIdentityV1: { v: 1, id: 'csm_gone', createdAtMs: 1_000 },
+        vendorResumeId: 'deleted-conversation',
+        targetMaterializedRoot: root,
+        targetMaterializedEnv: { CLAUDE_CONFIG_DIR: join(root, 'claude-config') },
+        cwd: '/tmp/project',
+        inactiveSession: true,
+      } as const;
+      await expect(resolveSessionConnectedServiceSwitchContinuity({ ...input, isNativeReturnResume: async () => true }))
+        .resolves.toEqual({ mode: 'restart_rematerialize' });
+      // An ordinary resume identity, or a running session, stays fail-closed.
+      await expect(resolveSessionConnectedServiceSwitchContinuity({ ...input, isNativeReturnResume: async () => false }))
+        .resolves.toMatchObject({ mode: 'unsupported' });
+      await expect(resolveSessionConnectedServiceSwitchContinuity({
+        ...input, inactiveSession: false, isNativeReturnResume: async () => true,
+      })).resolves.toMatchObject({ mode: 'unsupported' });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

@@ -1,4 +1,9 @@
 import { observeTransitionTargetSpawn } from '@/session/agentTransition/failedFirstLaunch';
+import {
+  createLocalAgentNativeResumeRecordStore,
+  hasMatchingAgentNativeReturnIdentity,
+} from '@/session/agentTransition/agentNativeReturn';
+import { isLostConversationReason, recoverLostNativeReturn } from '@/session/agentTransition/recoverLostNativeReturn';
 import { fanoutRuntimeAuthUsageLimitRecovery } from './connectedServices/runtimeAuth/fanoutRuntimeAuthUsageLimitRecovery';
 import { createLocalServerStormTracker, createRuntimeAuthRecoveryLocalServerGate, shouldTreatRuntimeAuthRecoveryClassificationAsLocalServerFailure } from './serverWork/localServerStorm';
 export { shouldTreatRuntimeAuthRecoveryClassificationAsLocalServerFailure } from './serverWork/localServerStorm';
@@ -1249,6 +1254,8 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
   failedFirstLaunch?: 'retry_original_transition';
   /** No runner is tracked and the server reports none, so persisted metadata is the whole truth. */
   inactiveSession?: boolean;
+  /** Whether the resume identity is a native return, which can be replaced from Happier history. */
+  isNativeReturnResume?: () => Promise<boolean>;
 }>) {
   const continuity = await resolveConnectedServiceSwitchContinuity(input.agentId, {
     sessionId: input.sessionId,
@@ -1285,7 +1292,7 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
     return { mode: 'restart_rematerialize' as const };
   }
   if (continuity.mode === 'restart_shared_state_required') {
-    return resolveSharedStateRequiredSwitchContinuity({
+    const shared = await resolveSharedStateRequiredSwitchContinuity({
       failedFirstLaunch: input.failedFirstLaunch,
       agentId: input.agentId,
       accountSettings: input.accountSettings,
@@ -1298,6 +1305,12 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
       cwd: input.cwd ?? null,
       candidatePersistedSessionFile: input.candidatePersistedSessionFile ?? null,
     });
+    // A deleted conversation has nothing left to preserve; the next launch rebuilds it from history.
+    if (input.inactiveSession && shared.mode === 'unsupported'
+      && shared.warnings?.some(isLostConversationReason) && await input.isNativeReturnResume?.()) {
+      return { mode: 'restart_rematerialize' as const };
+    }
+    return shared;
   }
   return {
     mode: 'unsupported' as const,
@@ -3792,7 +3805,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                       ).stateMode,
                       descriptor: await getConnectedServiceStateSharingDescriptor(catalogAgentId),
                     }) === 'shared';
-                    connectedServiceAuth = await resolveConnectedServiceAuthForSpawn({
+                    const resolveAuthForSpawn = async () => await resolveConnectedServiceAuthForSpawn({
                       agentId: catalogAgentId,
                       sessionDirectory: resolvedDirectory,
                       connectedServicesBindingsRaw: normalizedOptions.connectedServices,
@@ -3823,6 +3836,36 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                             existingSessionPersistedMetadata,
                           ),
                     });
+                    try {
+                      connectedServiceAuth = await resolveAuthForSpawn();
+                    } catch (error) {
+                      if (!(error instanceof ConnectedServiceSpawnResumeUnreachableError)
+                        || !normalizedExistingSessionId || !effectiveResume) throw error;
+                      const recoveredMetadata = await recoverLostNativeReturn({
+                        store: createLocalAgentNativeResumeRecordStore(),
+                        credentials,
+                        sessionId: normalizedExistingSessionId,
+                        agentId: catalogAgentId,
+                        vendorResumeId: effectiveResume,
+                        reason: error.reason,
+                        workspacePath: resolvedDirectory,
+                      }).catch((recoveryError: unknown) => {
+                        logger.warn('[DAEMON RUN] Could not replace a lost provider conversation', serializeAxiosErrorForLog(recoveryError));
+                        return null;
+                      });
+                      if (!recoveredMetadata) throw error;
+                      logger.warn('[DAEMON RUN] The provider conversation to return to is gone; starting a new one from the session history', {
+                        sessionId: normalizedExistingSessionId,
+                        agentId: catalogAgentId,
+                        vendorResumeId: effectiveResume,
+                        reason: error.reason,
+                      });
+                      effectiveResume = '';
+                      resume = undefined;
+                      normalizedOptions = { ...normalizedOptions, resume: undefined };
+                      existingSessionPersistedMetadata = recoveredMetadata;
+                      connectedServiceAuth = await resolveAuthForSpawn();
+                    }
                     if (repairedMissingMaterializationIdentity && normalizedExistingSessionId) {
                       try {
                         await persistSessionConnectedServiceBindings({
@@ -7149,6 +7192,12 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             return await resolveSessionConnectedServiceSwitchContinuity({
               failedFirstLaunch,
               inactiveSession: !tracked && confirmedInactive === true,
+              isNativeReturnResume: async () => await hasMatchingAgentNativeReturnIdentity({
+                store: createLocalAgentNativeResumeRecordStore(),
+                sessionId,
+                targetAgentId: agentId,
+                vendorResumeId: continuityContext.vendorResumeId ?? '',
+              }),
               sessionId,
               agentId,
               serviceId,
