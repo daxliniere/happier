@@ -601,6 +601,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         const rematerializeServiceId = options?.rematerializeServiceId;
         const forceReapply = options?.forceReapply ?? false;
         if (!machineId) return;
+        if (params.switchingDisabledReason === 'read_only') return;
         if (!forceReapply && !rematerializeServiceId && areServiceBindingsEqual(optimisticBindingsByServiceId[serviceId], binding)) return;
         if (!forceReapply && !agentSupportsSessionAuthSwitchTransition({
             agentCore: params.agentCore,
@@ -854,6 +855,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
         params.serverId,
         params.sessionActive,
         params.sessionId,
+        params.switchingDisabledReason,
         params.settings.connectedServicesProviderStateSharingSettingsV1,
         resolveProfileActionRoute,
         openAccountSignIn,
@@ -942,7 +944,8 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
     setBindingForServiceRef.current = setBindingForService;
     const screenFocused = useIsFocused();
     React.useEffect(() => {
-        if (!screenFocused) return;
+        // Without a machine the switch cannot be sent, so keep the sign-in until there is one.
+        if (!screenFocused || !params.machineId) return;
         const signedIn = takeSignedInProfile(params.sessionId);
         if (!signedIn || !supportedConnectedServiceIds.some((serviceId) => serviceId === signedIn.serviceId)) return;
         setBindingForServiceRef.current(signedIn.serviceId, {
@@ -950,7 +953,7 @@ export function useSessionConnectedServicesAuthSwitch(params: Readonly<{
             selection: 'profile',
             profileId: signedIn.profileId,
         });
-    }, [params.sessionId, screenFocused, supportedConnectedServiceIds]);
+    }, [params.machineId, params.sessionId, screenFocused, supportedConnectedServiceIds]);
 
     const popoverContent = React.useCallback(({ requestClose, maxHeight }: AgentInputContentPopoverRenderArgs) => (
         <NewSessionConnectedServicesSelectionContent

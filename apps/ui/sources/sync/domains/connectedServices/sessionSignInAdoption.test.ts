@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { beginSessionSignIn, recordSignedInProfile, takeSignedInProfile } from './sessionSignInAdoption';
+import { beginSessionSignIn, noteSignInNavigation, recordSignedInProfile, takeSignedInProfile } from './sessionSignInAdoption';
 
 const profile = { serviceId: 'antigravity', profileId: 'work' };
 
@@ -28,6 +28,26 @@ describe('sessionSignInAdoption', () => {
         vi.useFakeTimers();
         beginSessionSignIn('a');
         vi.advanceTimersByTime(16 * 60 * 1000);
+        recordSignedInProfile(profile);
+        expect(takeSignedInProfile('a')).toBeNull();
+
+        beginSessionSignIn('a');
+        recordSignedInProfile(profile);
+        vi.advanceTimersByTime(16 * 60 * 1000);
+        expect(takeSignedInProfile('a')).toBeNull();
+    });
+
+    it('keeps the sign-in only while the owner stays in its screens', () => {
+        beginSessionSignIn('a');
+        noteSignInNavigation('/session/a');
+        noteSignInNavigation('/settings/connected-services/antigravity');
+        noteSignInNavigation('/settings/connected-services/oauth');
+        recordSignedInProfile(profile);
+        expect(takeSignedInProfile('a')).toEqual(profile);
+
+        beginSessionSignIn('a');
+        noteSignInNavigation('/settings');
+        noteSignInNavigation('/settings/connected-services');
         recordSignedInProfile(profile);
         expect(takeSignedInProfile('a')).toBeNull();
     });
