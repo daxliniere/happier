@@ -70,6 +70,24 @@ async function writeRollout(codexHome: string, lines: readonly string[]): Promis
 }
 
 describe('Codex native paginated direct history (0.162.1 contract)', () => {
+  it('reads historical function and image outputs across pages and skips empty assistant placeholders', async () => {
+    const wrap = (item: Record<string, unknown>) => ({ turnId: 'turn', startedAtMs: 1000, completedAtMs: 2000, item });
+    const f = await fixture([
+      wrap({ id: 'placeholder', type: 'agentMessage', text: '' }),
+      wrap({ id: 'function', type: 'functionCallOutput', name: 'lookup', output: 'found' }),
+      wrap({ id: 'image', type: 'imageGeneration', status: 'completed', savedPath: '/original/image.png', result: 'iVBORw0KGgo=' }),
+    ]);
+    const items = await loadDirectSessionTranscriptItems({ readPage: cursor => pageCodexTranscript({
+      ...f.params, maxItems: 1, direction: 'older', cursor,
+    }) });
+    expect(items.map(row => row.raw)).toMatchObject([
+      { content: { data: { type: 'tool-call', callId: 'function', name: 'lookup' } } },
+      { content: { data: { type: 'tool-call-result', callId: 'function', output: 'found' } } },
+      { content: { data: { type: 'tool-call', callId: 'image' } } },
+      { content: { data: { type: 'tool-call-result', callId: 'image', output: { savedPath: '/original/image.png', result: 'iVBORw0KGgo=' } } } },
+    ]);
+  });
+
   it('preserves native user client ids across pages without conflating repeated prompt text', async () => {
     const first = message('u1', 'repeat this prompt', 'user');
     const second = message('u2', 'repeat this prompt', 'user');

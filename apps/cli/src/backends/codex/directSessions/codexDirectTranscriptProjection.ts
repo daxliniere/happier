@@ -5,6 +5,9 @@ import { createCodexRolloutSemanticTracker } from '../rollout/createCodexRollout
 import type { CodexRolloutFile } from './collectCodexSessionRolloutFiles';
 import { mapCodexRolloutLineToDirectMessages } from './mapCodexRolloutLineToDirectMessages';
 
+// Legacy Codex rollouts can store an entire attachment or tool result in one JSONL record.
+export const CODEX_MAX_ROLLOUT_RECORD_BYTES = 32 * 1024 * 1024;
+
 export type CodexDirectTranscriptRolloutStream = CodexRolloutFile & Readonly<{
   threadId: string;
   sidechainId: string | null;
