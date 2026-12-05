@@ -1247,7 +1247,7 @@ export async function resolveSessionConnectedServiceSwitchContinuity(input: Read
   cwd?: string | null;
   candidatePersistedSessionFile?: string | null;
   failedFirstLaunch?: 'retry_original_transition';
-  /** No runner is tracked, so the persisted session metadata is the whole truth about it. */
+  /** No runner is tracked and the server reports none, so persisted metadata is the whole truth. */
   inactiveSession?: boolean;
 }>) {
   const continuity = await resolveConnectedServiceSwitchContinuity(input.agentId, {
@@ -7123,6 +7123,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             candidatePersistedSessionFile: inactiveCandidatePersistedSessionFile,
             persistedSessionMetadata: inactivePersistedSessionMetadata,
             failedFirstLaunch,
+            confirmedInactive,
           }) => {
             const persistedSessionMetadata = tracked
               ? await resolvePersistedConnectedServiceSwitchSessionMetadata({
@@ -7147,7 +7148,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             });
             return await resolveSessionConnectedServiceSwitchContinuity({
               failedFirstLaunch,
-              inactiveSession: !tracked,
+              inactiveSession: !tracked && confirmedInactive === true,
               sessionId,
               agentId,
               serviceId,
