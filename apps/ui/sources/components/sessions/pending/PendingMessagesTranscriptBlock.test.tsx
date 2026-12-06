@@ -1627,6 +1627,27 @@ describe('PendingMessagesTranscriptBlock', () => {
         expect(setClipboardStringSafe).toHaveBeenCalledWith('x'.repeat(600));
     });
 
+    it('opens the pending-message menu when the long-press timer passes, before release', async () => {
+        const PendingMessagesTranscriptBlock = await loadPendingMessagesTranscriptBlock();
+        const screen = await renderScreen(React.createElement(PendingMessagesTranscriptBlock, {
+            sessionId: 's1',
+            pendingMessages: [{ id: 'p1', text: 'hello', displayText: undefined, createdAt: 0, updatedAt: 0, localId: 'p1', rawRecord: {} }],
+            discardedMessages: [],
+        }));
+
+        await act(async () => {
+            invokeTestInstanceHandler(
+                screen.findByTestId('pendingMessages.message:p1')!,
+                'onLongPress',
+                { nativeEvent: { pageX: 40, pageY: 80 } },
+            );
+        });
+
+        const menu = screen.findByType('DropdownMenu' as any);
+        expect(menu?.props.open).toBe(true);
+        expect(menu?.props.popoverAnchor).toEqual({ kind: 'rect', rect: { left: 40, top: 80, height: 1 } });
+    });
+
     it('offers steer-now while a steer-capable session is thinking and does not abort the turn', async () => {
         const PendingMessagesTranscriptBlock = await loadPendingMessagesTranscriptBlock();
         sessionValue = {

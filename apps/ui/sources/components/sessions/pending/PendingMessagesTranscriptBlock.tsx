@@ -100,6 +100,9 @@ async function copyPendingMessageText(message: PendingMessage | DiscardedPending
     }
 }
 
+/** Hold time before a queued message's menu opens (matches the reorder long-press). */
+const PENDING_MESSAGE_MENU_LONG_PRESS_MS = 200;
+
 type PendingMessageMenuPressAnchor = Extract<PopoverAnchor, { kind: 'rect' }>;
 
 function resolvePendingMessageMenuPressAnchor(event: unknown): PendingMessageMenuPressAnchor | null {
@@ -832,6 +835,15 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
                                 setMenuPressAnchor(anchor ? { menuKey, anchor } : null);
                                 openMenu();
                             }}
+                            // Hold: open the menu the moment the timer passes, not on release.
+                            // Pressable then suppresses the release `onPress` for this touch.
+                            delayLongPress={PENDING_MESSAGE_MENU_LONG_PRESS_MS}
+                            onLongPress={(event) => {
+                                if (menuOpen) return;
+                                const anchor = resolvePendingMessageMenuPressAnchor(event);
+                                setMenuPressAnchor(anchor ? { menuKey, anchor } : null);
+                                openMenu();
+                            }}
                             testID={`pendingMessages.message:${message.id}`}
                             accessibilityRole="button"
                             accessibilityLabel={`${t('session.pendingMessages.title')} · ${deliveryStateLabel}`}
@@ -1222,6 +1234,15 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
                                     closeMenu();
                                     return;
                                 }
+                                const anchor = resolvePendingMessageMenuPressAnchor(event);
+                                setMenuPressAnchor(anchor ? { menuKey, anchor } : null);
+                                openMenu();
+                            }}
+                            // Hold: open the menu the moment the timer passes, not on release.
+                            // Pressable then suppresses the release `onPress` for this touch.
+                            delayLongPress={PENDING_MESSAGE_MENU_LONG_PRESS_MS}
+                            onLongPress={(event) => {
+                                if (menuOpen) return;
                                 const anchor = resolvePendingMessageMenuPressAnchor(event);
                                 setMenuPressAnchor(anchor ? { menuKey, anchor } : null);
                                 openMenu();
