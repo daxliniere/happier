@@ -1357,6 +1357,13 @@ export function Popover(props: PopoverWithBackdrop | PopoverWithoutBackdrop) {
         !overlayPresence.exiting
         && (!(shouldPortalWeb || shouldPortalNative) || portalOpacity !== 0);
 
+    // Held outside the effect below, which restarts mid-swipe whenever a parent re-render hands
+    // down a new `onRequestClose`.
+    const outsideSwipeRef = React.useRef<Readonly<{ id: number; x: number; y: number }> | null>(null);
+    React.useEffect(() => {
+        if (!open) outsideSwipeRef.current = null;
+    }, [open]);
+
     useEscapeLayer({
         enabled: Platform.OS === 'web' && open && typeof onRequestClose === 'function',
         priority: ESCAPE_LAYER_PRIORITIES.popover,
@@ -1386,17 +1393,21 @@ export function Popover(props: PopoverWithBackdrop | PopoverWithoutBackdrop) {
             onRequestClose();
         };
         // Only a swipe that starts while the popover is open counts: the finger that long-pressed it
-        // open is still down and may wobble.
-        let swipeStart: Readonly<{ x: number; y: number }> | null = null;
+        // open is still down and may wobble. The swipe is followed by its own touch identifier, as
+        // that earlier finger can still be listed ahead of it.
         const handleTouchStart = (event: Event) => {
-            const touch = (event as TouchEvent).touches[0];
-            swipeStart = touch && isOutsideContent(event.target) ? { x: touch.clientX, y: touch.clientY } : null;
+            const touch = (event as TouchEvent).changedTouches[0];
+            outsideSwipeRef.current = touch && isOutsideContent(event.target)
+                ? { id: touch.identifier, x: touch.clientX, y: touch.clientY }
+                : null;
         };
         const handleTouchMove = (event: Event) => {
-            const touch = (event as TouchEvent).touches[0];
-            if (!swipeStart || !touch) return;
-            if (Math.hypot(touch.clientX - swipeStart.x, touch.clientY - swipeStart.y) < OUTSIDE_SWIPE_DISMISS_DISTANCE_PX) return;
-            swipeStart = null;
+            const start = outsideSwipeRef.current;
+            if (!start) return;
+            const touch = Array.from((event as TouchEvent).touches).find((entry) => entry.identifier === start.id);
+            if (!touch) return;
+            if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) < OUTSIDE_SWIPE_DISMISS_DISTANCE_PX) return;
+            outsideSwipeRef.current = null;
             onRequestClose();
         };
         const scrollIntentListeners = props.closeOnOutsideScroll === false ? [] : [
