@@ -97,6 +97,10 @@ describe('ProviderUsageStrip', () => {
         expect(panel.props.accessibilityActions).toEqual([{ name: 'escape' }]);
         act(() => panel.props.onAccessibilityAction({ nativeEvent: { actionName: 'escape' } }));
         expect(screen.findByTestId('agent-input-provider-usage-meter:weekly')).toBeNull();
+        // iOS delivers the two-finger Z gesture through its own handler.
+        act(() => screen.findHostByTestId('sessions-provider-usage-strip')!.props.onPress());
+        act(() => screen.findHostByTestId('sessions-provider-usage-sections')!.props.onAccessibilityEscape());
+        expect(screen.findByTestId('agent-input-provider-usage-meter:weekly')).toBeNull();
     });
 
     it('opens the shared details from a configured provider with no figures', async () => {

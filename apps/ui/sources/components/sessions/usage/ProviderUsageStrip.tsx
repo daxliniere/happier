@@ -118,11 +118,12 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                 content={open ? (
                     // The panel has no controls and can fill a phone screen, so a tap on it closes it.
                     // `accessible={false}` keeps its figures individually readable by screen readers, who
-                    // dismiss it with the platform's standard escape gesture.
+                    // dismiss it with the platform's standard escape gesture (iOS handler plus the shared action).
                     <Pressable
                         testID="sessions-provider-usage-sections"
                         accessible={false}
                         accessibilityActions={PANEL_ACCESSIBILITY_ACTIONS}
+                        onAccessibilityEscape={() => setOpen(false)}
                         onAccessibilityAction={(event) => {
                             if (event.nativeEvent.actionName === 'escape') setOpen(false);
                         }}
