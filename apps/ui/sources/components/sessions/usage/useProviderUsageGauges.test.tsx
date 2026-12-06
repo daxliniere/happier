@@ -69,6 +69,37 @@ describe('provider usage configuration visibility', () => {
         } finally { storage.setState(previous); }
     });
 
+    it('drops a usage limit from the header and composer when its reset time passes, with nothing else changing', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        const previous = storage.getState();
+        const nowMs = Date.now();
+        const issue: SessionRuntimeIssueV1 = {
+            v: 1, scope: 'primary_session', status: 'failed', code: 'usage_limit', source: 'usage_limit',
+            provider: 'claude', occurredAt: nowMs,
+            usageLimit: { v: 1, resetAtMs: nowMs + 60_000, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait',
+                quotaSnapshotRef: { serviceId: 'anthropic', profileId: 'work', fetchedAtMs: nowMs },
+                allWindows: [{ meterId: 'five_hour', scope: 'session', remainingPct: 0, status: 'ok' }] },
+        };
+        storage.setState({ isDataReady: true, sessions: { limited: createSessionFixture({
+            id: 'limited', metadata: { flavor: 'claude', path: '/repo', host: 'test' }, lastRuntimeIssue: issue,
+        }) } });
+        try {
+            const hook = await renderHook(() => ({
+                header: useProviderUsageGauges({ agentIds: ['claude'], accountProfileConnectedServicesV2: services('connected', 'anthropic'),
+                    windowMode: 'most_constrained', fetchEnabled: false }),
+                composer: useProviderUsageGauge({ providerId: 'claude', modelId: null,
+                    profileRef: { serviceId: 'anthropic', profileId: 'work', provenance: 'connected_binding_profile' } }),
+            }));
+            try {
+                expect(hook.getCurrent().header.gauges.get('claude')?.remainingPct).toBe(0);
+                expect(hook.getCurrent().composer.gauge?.remainingPct).toBe(0);
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(hook.getCurrent().header.gauges.get('claude')?.remainingPct).not.toBe(0);
+                expect(hook.getCurrent().composer.gauge?.remainingPct).not.toBe(0);
+            } finally { await hook.unmount(); }
+        } finally { storage.setState(previous); vi.useRealTimers(); }
+    });
+
     it('updates composer and header center numbers from the same setting without changing their rings', async () => {
         const previous = storage.getState();
         const issue: SessionRuntimeIssueV1 = {

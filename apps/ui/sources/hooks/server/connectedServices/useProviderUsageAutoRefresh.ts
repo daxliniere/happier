@@ -4,7 +4,7 @@ import { useProfile, useSetting } from '@/sync/domains/state/storage';
 import { useAllSessions } from '@/sync/store/hooks';
 import { isHostVisible, startRuntimeActiveGatedInterval } from '@/utils/runtime/isRuntimeActive';
 
-import { collectAutomaticProviderUsageRefreshTargets, runProviderUsageRefresh, useProviderUsageRefreshContext, type ProviderUsageRefreshContext } from './useProviderUsageRefresh';
+import { collectAutomaticProviderUsageRefreshTargets, runProviderUsageRefresh, useProviderUsageRefreshContext, useRefreshWhenUsageLimitsLift, type ProviderUsageRefreshContext } from './useProviderUsageRefresh';
 
 const DEFAULT_AUTO_REFRESH_MINUTES = 5;
 /** Smallest interval honoured, so a mistyped value cannot hammer the server. */
@@ -46,6 +46,7 @@ function syncTimer(): void {
  */
 export function useProviderUsageAutoRefresh(): void {
     const context = useProviderUsageRefreshContext();
+    useRefreshWhenUsageLimitsLift(context);
     const connectedServices = useProfile()?.connectedServicesV2;
     const sessions = useAllSessions();
     const automaticTargets = React.useMemo(() => collectAutomaticProviderUsageRefreshTargets({
