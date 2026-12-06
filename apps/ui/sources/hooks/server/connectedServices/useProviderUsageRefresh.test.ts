@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConnectedServiceQuotaReadMetadata } from '@/sync/api/account/connectedServiceQuotaReadMetadata';
-import { flushHookEffects } from '@/dev/testkit';
-import { collectAutomaticProviderUsageRefreshTargets, runProviderUsageRefresh } from './useProviderUsageRefresh';
+import { createSessionFixture, flushHookEffects, renderHook } from '@/dev/testkit';
+import { act } from 'react-test-renderer';
+import { storage } from '@/sync/domains/state/storageStore';
+import { collectAutomaticProviderUsageRefreshTargets, runProviderUsageRefresh, useRefreshWhenUsageLimitsLift } from './useProviderUsageRefresh';
 import { __resetConnectedServiceQuotaSnapshotStore, buildQuotaSnapshotScopeKey, ensureQuotaSnapshotLoaded } from '@/sync/domains/connectedServices/connectedServiceQuotaSnapshotStore';
 import { __resetProviderAccountUsageSnapshotCache, writeProviderAccountUsageSnapshotToCache } from '@/sync/domains/connectedServices/accountUsage/cache';
 import { buildProviderAccountUsageRecordId, ConnectedServiceQuotaSnapshotV1Schema, ProviderAccountUsageSnapshotV1Schema, type ConnectedServiceQuotaSnapshotV1, type SessionRuntimeIssueV1 } from '@happier-dev/protocol';
@@ -24,6 +26,40 @@ describe('provider ring refresh', () => {
         __resetConnectedServiceQuotaSnapshotStore();
         __resetProviderAccountUsageSnapshotCache();
     });
+    it('asks for an account\'s figures once when its limit resets, and when a continued session clears it', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        const previous = storage.getState();
+        const nowMs = Date.now();
+        const issueFor = (profileId: string, resetAtMs: number): SessionRuntimeIssueV1 => ({
+            v: 1, scope: 'primary_session', status: 'failed', code: 'usage_limit', source: 'usage_limit',
+            provider: 'claude', occurredAt: nowMs,
+            usageLimit: { v: 1, resetAtMs, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait',
+                quotaSnapshotRef: { serviceId: 'claude-subscription', profileId, fetchedAtMs: nowMs } },
+        });
+        const metadata = { flavor: 'claude', path: '/repo', host: 'test' };
+        const resetting = createSessionFixture({ id: 'resetting', metadata, lastRuntimeIssue: issueFor('Claude1', nowMs + 60_000) });
+        const resuming = createSessionFixture({ id: 'resuming', metadata, lastRuntimeIssue: issueFor('Claude2', nowMs + 3_600_000) });
+        storage.setState({ isDataReady: true, sessions: { resetting, resuming } });
+        const context = { credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
+            resolveAccountMode: async () => 'plain' as const };
+        const refreshedProfiles = () => api.quotaPlain.mock.calls.map((call) => (call[1] as { profileId: string }).profileId);
+        try {
+            const first = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            const second = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual([]);
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(refreshedProfiles()).toEqual(['Claude1']);
+                await act(async () => storage.setState((state) => ({ sessions: {
+                    ...state.sessions, resuming: { ...resuming, lastRuntimeIssue: null },
+                } })));
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual(['Claude1', 'Claude2']);
+            } finally { await first.unmount(); await second.unmount(); }
+        } finally { storage.setState(previous); vi.useRealTimers(); }
+    });
+
     it('automatic requests omit inactive configured providers and wait for an exhausted account reset', async () => {
         vi.useFakeTimers();
         try {
