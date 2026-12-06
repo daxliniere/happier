@@ -24,6 +24,7 @@ import { useProviderUsageGauges } from './useProviderUsageGauges';
 const STRIP_ICON_SIZE = 12;
 const PROVIDER_TOUCH_TARGET_SIZE = 48;
 const PROVIDER_GAP = 4;
+const PANEL_ACCESSIBILITY_ACTIONS = [{ name: 'escape' }] as const;
 
 /**
  * Remaining usage for every configured provider (one with a connected profile or a recorded native
@@ -116,8 +117,17 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                 testID="sessions-provider-usage-popover"
                 content={open ? (
                     // The panel has no controls and can fill a phone screen, so a tap on it closes it.
-                    // `accessible={false}` keeps its figures individually readable by screen readers.
-                    <Pressable testID="sessions-provider-usage-sections" accessible={false} onPress={() => setOpen(false)}>
+                    // `accessible={false}` keeps its figures individually readable by screen readers, who
+                    // dismiss it with the platform's standard escape gesture.
+                    <Pressable
+                        testID="sessions-provider-usage-sections"
+                        accessible={false}
+                        accessibilityActions={PANEL_ACCESSIBILITY_ACTIONS}
+                        onAccessibilityAction={(event) => {
+                            if (event.nativeEvent.actionName === 'escape') setOpen(false);
+                        }}
+                        onPress={() => setOpen(false)}
+                    >
                         {entries.map(({ key, agentId, label, gauge }) => {
                             return (
                                 <View key={key} testID={`sessions-provider-usage-section:${key}`} style={styles.section}>
