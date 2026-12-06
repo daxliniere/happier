@@ -691,7 +691,7 @@ vi.mock('react-native-unistyles', () => {
             switch: { track: { inactive: '#dddddd', active: '#34C759' }, thumb: { active: '#FFFFFF', inactive: '#767577' } },
             radio: { active: '#007AFF', inactive: '#C0C0C0', dot: '#007AFF' },
             button: {
-                primary: { background: '#000000', tint: '#FFFFFF', disabled: '#C0C0C0' },
+                primary: { background: '#000000', tint: '#FFFFFF', disabled: '#C0C0C0', gradient: undefined },
                 secondary: { background: 'transparent', tint: '#666666', surface: '#ffffff' },
             },
             input: { background: '#F5F5F5', text: '#000000', placeholder: '#999999' },
