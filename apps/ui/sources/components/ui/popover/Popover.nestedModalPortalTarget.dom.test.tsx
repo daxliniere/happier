@@ -126,7 +126,13 @@ describe('Popover nested modal portal target', () => {
 
     async function withOpenPopover(
         props: Readonly<{ closeOnOutsideScroll?: boolean }>,
-        run: (ctx: Readonly<{ content: Element; outside: HTMLElement; close: ReturnType<typeof vi.fn> }>) => Promise<void>,
+        run: (ctx: Readonly<{
+            content: Element;
+            outside: HTMLElement;
+            close: ReturnType<typeof vi.fn>;
+            /** Parent re-render that hands the popover a new close callback, as inline arrows do. */
+            rerender: () => Promise<void>;
+        }>) => Promise<void>,
     ) {
         const { Popover } = await import('./Popover');
         const anchor = document.createElement('button');
@@ -136,14 +142,16 @@ describe('Popover nested modal portal target', () => {
         const close = vi.fn();
         const root = createRoot(container);
         try {
-            await act(async () => {
-                root.render(<Popover open anchorRef={{ current: anchor }} {...props} onRequestClose={close}>
+            const anchorRef = { current: anchor };
+            const render = () => act(async () => {
+                root.render(<Popover open anchorRef={anchorRef} {...props} onRequestClose={() => close()}>
                     {() => <div data-testid="scrollable-content" />}
                 </Popover>);
             });
+            await render();
             const content = document.querySelector('[data-testid="scrollable-content"]');
             expect(content).not.toBeNull();
-            await run({ content: content!, outside, close });
+            await run({ content: content!, outside, close, rerender: render });
         } finally {
             await act(async () => { root.unmount(); });
             anchor.remove();
@@ -152,9 +160,17 @@ describe('Popover nested modal portal target', () => {
         }
     }
 
-    function dispatchTouch(target: Element, type: 'touchstart' | 'touchmove', clientY: number) {
+    function dispatchTouch(
+        target: Element,
+        type: 'touchstart' | 'touchmove',
+        clientY: number,
+        { identifier = 0, held = [] }: Readonly<{ identifier?: number; held?: readonly object[] }> = {},
+    ) {
+        const touch = { identifier, clientX: 0, clientY };
         const event = new Event(type, { bubbles: true });
-        Object.defineProperty(event, 'touches', { value: [{ clientX: 0, clientY }] });
+        // `held` are fingers already down; browsers list them ahead of newer ones.
+        Object.defineProperty(event, 'touches', { value: [...held, touch] });
+        Object.defineProperty(event, 'changedTouches', { value: [touch] });
         target.dispatchEvent(event);
     }
 
@@ -189,6 +205,29 @@ describe('Popover nested modal portal target', () => {
             });
             expect(close).not.toHaveBeenCalled();
             await act(async () => { dispatchTouch(outside, 'touchmove', 40); });
+            expect(close).toHaveBeenCalledOnce();
+        });
+    });
+
+    it('keeps following a swipe when the popover re-renders mid-gesture', async () => {
+        await withOpenPopover({}, async ({ outside, close, rerender }) => {
+            await act(async () => { dispatchTouch(outside, 'touchstart', 0); });
+            await rerender();
+            await act(async () => { dispatchTouch(outside, 'touchmove', 40); });
+            expect(close).toHaveBeenCalledOnce();
+        });
+    });
+
+    it('measures the finger that started the swipe, not one already held down', async () => {
+        await withOpenPopover({}, async ({ outside, close }) => {
+            // The long-press finger drifts while a second finger rests still outside.
+            const held = [{ identifier: 1, clientX: 0, clientY: 300 }];
+            await act(async () => {
+                dispatchTouch(outside, 'touchstart', 0, { identifier: 2, held });
+                dispatchTouch(outside, 'touchmove', 0, { identifier: 2, held });
+            });
+            expect(close).not.toHaveBeenCalled();
+            await act(async () => { dispatchTouch(outside, 'touchmove', 40, { identifier: 2, held }); });
             expect(close).toHaveBeenCalledOnce();
         });
     });
