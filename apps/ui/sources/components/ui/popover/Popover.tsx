@@ -181,7 +181,10 @@ type PopoverCommonProps = Readonly<{
      * close handlers run before the anchor's press handler.
      */
     closeOnAnchorPress?: boolean;
-    /** Web only. Dismiss on scrolling outside the popover. Defaults to true. */
+    /**
+     * Web only. Dismiss when the user wheel- or swipe-scrolls outside the popover. Defaults to true.
+     * Scrolling done by the app itself (transcript follow, list updates) never dismisses.
+     */
     closeOnOutsideScroll?: boolean;
     /**
      * When closing on an outside pointer-down on web, whether to consume the event by stopping
@@ -209,6 +212,9 @@ type PopoverWithoutBackdrop = PopoverCommonProps & Readonly<{
     backdrop: false | (PopoverBackdropOptions & Readonly<{ enabled: false }>);
     onRequestClose?: () => void;
 }>;
+
+/** Finger travel that separates a swipe from the jitter of a tap. */
+const OUTSIDE_SWIPE_DISMISS_DISTANCE_PX = 10;
 
 function PopoverRouteDismissal({ onRequestClose }: Readonly<{ onRequestClose: () => void }>) {
     const pathname = usePathname();
@@ -1351,6 +1357,13 @@ export function Popover(props: PopoverWithBackdrop | PopoverWithoutBackdrop) {
         !overlayPresence.exiting
         && (!(shouldPortalWeb || shouldPortalNative) || portalOpacity !== 0);
 
+    // Held outside the effect below, which restarts mid-swipe whenever a parent re-render hands
+    // down a new `onRequestClose`.
+    const outsideSwipeRef = React.useRef<Readonly<{ id: number; x: number; y: number }> | null>(null);
+    React.useEffect(() => {
+        if (!open) outsideSwipeRef.current = null;
+    }, [open]);
+
     useEscapeLayer({
         enabled: Platform.OS === 'web' && open && typeof onRequestClose === 'function',
         priority: ESCAPE_LAYER_PRIORITIES.popover,
@@ -1369,12 +1382,39 @@ export function Popover(props: PopoverWithBackdrop | PopoverWithoutBackdrop) {
         if (typeof document === 'undefined') return;
 
         const shouldAttachPointerDownCapture = !(backdropEnabled && backdropBlocksOutsidePointerEvents);
-        const handleOutsideScroll = (event: Event) => {
-            const target = event.target;
+        // `scroll` also fires for app-driven scrolling, so dismissal listens for the user's own input.
+        const isOutsideContent = (target: EventTarget | null) => {
             const contentEl = getContentDomElement();
-            if (!contentEl || !(target instanceof Node) || contentEl.contains(target)) return;
+            return Boolean(contentEl && target instanceof Node && !contentEl.contains(target));
+        };
+        const handleOutsideWheel = (event: Event) => {
+            // Ctrl+wheel (and trackpad pinch) zooms rather than scrolls.
+            if ((event as WheelEvent).ctrlKey || !isOutsideContent(event.target)) return;
             onRequestClose();
         };
+        // Only a swipe that starts while the popover is open counts: the finger that long-pressed it
+        // open is still down and may wobble. The swipe is followed by its own touch identifier, as
+        // that earlier finger can still be listed ahead of it.
+        const handleTouchStart = (event: Event) => {
+            const touch = (event as TouchEvent).changedTouches[0];
+            outsideSwipeRef.current = touch && isOutsideContent(event.target)
+                ? { id: touch.identifier, x: touch.clientX, y: touch.clientY }
+                : null;
+        };
+        const handleTouchMove = (event: Event) => {
+            const start = outsideSwipeRef.current;
+            if (!start) return;
+            const touch = Array.from((event as TouchEvent).touches).find((entry) => entry.identifier === start.id);
+            if (!touch) return;
+            if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) < OUTSIDE_SWIPE_DISMISS_DISTANCE_PX) return;
+            outsideSwipeRef.current = null;
+            onRequestClose();
+        };
+        const scrollIntentListeners = props.closeOnOutsideScroll === false ? [] : [
+            ['wheel', handleOutsideWheel],
+            ['touchstart', handleTouchStart],
+            ['touchmove', handleTouchMove],
+        ] as const;
         const handlePointerDownCapture = (event: Event) => {
             const target = event.target as Node | null;
             if (!target) return;
@@ -1408,14 +1448,16 @@ export function Popover(props: PopoverWithBackdrop | PopoverWithoutBackdrop) {
         if (shouldAttachPointerDownCapture) {
             document.addEventListener('pointerdown', handlePointerDownCapture, true);
         }
-        if (props.closeOnOutsideScroll !== false) {
-            document.addEventListener('scroll', handleOutsideScroll, true);
+        for (const [type, listener] of scrollIntentListeners) {
+            document.addEventListener(type, listener, { capture: true, passive: true });
         }
         return () => {
             if (shouldAttachPointerDownCapture) {
                 document.removeEventListener('pointerdown', handlePointerDownCapture, true);
             }
-            document.removeEventListener('scroll', handleOutsideScroll, true);
+            for (const [type, listener] of scrollIntentListeners) {
+                document.removeEventListener(type, listener, true);
+            }
         };
     }, [
         anchorRef,
