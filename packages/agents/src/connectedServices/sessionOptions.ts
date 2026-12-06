@@ -62,7 +62,7 @@ export type ConnectedServicesAccountGroupReadiness =
 export type ConnectedServicesAccountGroupOption = Readonly<{
     groupId: string;
     label: string;
-    activeProfileId: string;
+    activeProfileId: string | null;
     memberProfileIds?: ReadonlyArray<string>;
     generation?: number;
     enabledMemberCount: number;
@@ -298,8 +298,10 @@ export function buildConnectedServiceAccountGroupOptionsByServiceId(params: Read
             if (!rawGroup || typeof rawGroup !== 'object' || Array.isArray(rawGroup)) continue;
             const group = rawGroup as Record<string, unknown>;
             const groupId = readString(group.groupId);
-            const activeProfileId = readString(group.activeProfileId);
-            if (!groupId || !activeProfileId) continue;
+            if (!groupId) continue;
+            // A null active member (e.g. it was disabled or expired) must not hide the pool:
+            // its other connected members still serve it via resolveConnectedServiceAccountGroupViableProfileId.
+            const activeProfileId = readString(group.activeProfileId) || null;
             const enabledMemberCount = readGroupEnabledMemberCount(group);
             const memberProfileIds = readGroupMemberProfileIds(group);
             const generation = typeof group.generation === 'number' && Number.isInteger(group.generation) && group.generation >= 0
@@ -334,7 +336,7 @@ export function resolveConnectedServiceAccountGroupViableProfileId(params: Reado
 
     const memberProfileIds = (params.group.memberProfileIds ?? []).map((profileId) => profileId.trim()).filter(Boolean);
     const memberProfileIdSet = memberProfileIds.length > 0 ? new Set(memberProfileIds) : null;
-    const activeProfileId = params.group.activeProfileId.trim();
+    const activeProfileId = params.group.activeProfileId?.trim() ?? '';
     if (
         activeProfileId
         && connectedProfileIdSet.has(activeProfileId)

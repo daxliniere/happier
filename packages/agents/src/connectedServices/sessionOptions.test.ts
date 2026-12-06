@@ -111,6 +111,37 @@ describe('connected-service session options', () => {
         ]);
     });
 
+    it('keeps a pool whose active member is no longer enabled and resolves another connected member', () => {
+        const groups = buildConnectedServiceAccountGroupOptionsByServiceId({
+            accountGroupsFeatureEnabled: true,
+            accountProfileConnectedServicesV2: [
+                {
+                    serviceId: 'openai-codex',
+                    groups: [
+                        {
+                            groupId: 'pool',
+                            displayName: 'Pool of Claude',
+                            activeProfileId: null,
+                            memberProfileIds: ['profile_b'],
+                            generation: 3,
+                            state: { status: 'ready' },
+                        },
+                    ],
+                },
+            ],
+            supportedConnectedServiceIds: ['openai-codex'],
+        });
+
+        expect(groups['openai-codex']).toEqual([
+            expect.objectContaining({
+                groupId: 'pool',
+                label: 'Pool of Claude',
+                enabledMemberCount: 1,
+                status: 'ready',
+            }),
+        ]);
+    });
+
     it('projects account groups and resolves a viable connected member', () => {
         const groups = buildConnectedServiceAccountGroupOptionsByServiceId({
             accountGroupsFeatureEnabled: true,
