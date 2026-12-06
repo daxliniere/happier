@@ -87,6 +87,18 @@ describe('ProviderUsageStrip', () => {
         expect(refresh).toHaveBeenCalledOnce();
     });
 
+    it('closes from the screen-reader dismiss gesture', async () => {
+        const screen = await renderScreen(<ProviderUsageStripContent
+            entries={[{ key: 'codex', agentId: 'codex', label: 'Codex', gauge: gauge('openai-codex', 'weekly', 10) }]}
+            onRefresh={vi.fn()}
+        />);
+        act(() => screen.findHostByTestId('sessions-provider-usage-strip')!.props.onPress());
+        const panel = screen.findHostByTestId('sessions-provider-usage-sections')!;
+        expect(panel.props.accessibilityActions).toEqual([{ name: 'escape' }]);
+        act(() => panel.props.onAccessibilityAction({ nativeEvent: { actionName: 'escape' } }));
+        expect(screen.findByTestId('agent-input-provider-usage-meter:weekly')).toBeNull();
+    });
+
     it('opens the shared details from a configured provider with no figures', async () => {
         const screen = await renderScreen(<ProviderUsageStripContent
             entries={[
