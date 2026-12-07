@@ -241,4 +241,24 @@ describe('web content-growth live-tail pin suppression', () => {
         expect(tailWrites).toBe(0);
         await unmount();
     });
+
+    it('does not re-pin the live tail while the reader rests the pointer on an answer block', async () => {
+        setPlatformOS('web');
+        const nowMs = 100_000;
+        vi.spyOn(Date, 'now').mockReturnValue(nowMs);
+        const userScrollIntent = createTranscriptUserScrollIntentOwner();
+        // Following at the tail, no scroll input at all: only the pointer hold differs from the
+        // "still re-pins once the reader has genuinely stopped" case above.
+        userScrollIntent.observeDistanceFromLiveTail({
+            atMs: nowMs - 5_000,
+            distanceFromLiveTailPx: 40,
+            pinThresholdPx: 72,
+        });
+        userScrollIntent.setFollowHeld(true);
+
+        const { tailWrites, unmount } = await runContentGrowth(userScrollIntent);
+
+        expect(tailWrites).toBe(0);
+        await unmount();
+    });
 });

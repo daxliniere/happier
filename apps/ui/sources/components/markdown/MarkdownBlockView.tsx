@@ -16,6 +16,7 @@ import { CopiedPill } from '@/components/ui/copy/CopiedPill';
 import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyFeedback';
 import type { MarkdownRenderingProfile } from './rendering/MarkdownRenderingProfile';
 import { MarkdownTableBlock } from './table/MarkdownTableBlock';
+import { TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS } from '@/components/sessions/transcript/scroll/transcriptFollowHold';
 
 // Option type for callback
 export type Option = {
@@ -238,7 +239,10 @@ function RenderOptionsBlock(props: {
     if (optionsHidden && props.onOptionPress) return null;
     const optionTextStyle = [style.optionText, props.textStyle];
     return (
-        <View style={[style.optionsContainer, props.first && style.first, props.last && style.last]}>
+        <View
+            style={[style.optionsContainer, props.first && style.first, props.last && style.last]}
+            {...(props.onOptionPress ? TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS : undefined)}
+        >
             {props.items.map((item, index) => {
                 if (props.onOptionPress) {
                     return (

@@ -166,6 +166,37 @@ describe('parked away from the live tail (state, not an event)', () => {
     });
 });
 
+describe('pointer follow hold (reader pointing at an answer block)', () => {
+    it('is not scroll input: growth below a held reader neither parks them nor reads as live', () => {
+        // While the hold pauses follow, content keeps growing below the reader and the measured
+        // distance climbs. If the hold counted as input, that growth would PARK the reader and
+        // follow would never resume when the pointer leaves.
+        const owner = createTranscriptUserScrollIntentOwner();
+        owner.setFollowHeld(true);
+
+        expect(owner.isFollowHeld()).toBe(true);
+        expect(owner.isLive(1_000)).toBe(false);
+        owner.observeDistanceFromLiveTail({
+            atMs: 1_000,
+            distanceFromLiveTailPx: 900,
+            pinThresholdPx: 72,
+        });
+        expect(owner.isParkedAwayFromLiveTail()).toBe(false);
+
+        owner.setFollowHeld(false);
+        expect(owner.isFollowHeld()).toBe(false);
+    });
+
+    it('is dropped with every other fact on session change / teardown', () => {
+        const owner = createTranscriptUserScrollIntentOwner();
+        owner.setFollowHeld(true);
+
+        owner.clear();
+
+        expect(owner.isFollowHeld()).toBe(false);
+    });
+});
+
 describe('resolveWebGenuineScrollMovement under concurrent layout churn', () => {
     const baseFrame = {
         clientHeight: 600,

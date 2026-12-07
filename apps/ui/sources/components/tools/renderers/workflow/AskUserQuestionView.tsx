@@ -23,6 +23,7 @@ import {
 import { isClaudeUnifiedTerminalDialogChoiceAgentStateRequest } from '@happier-dev/agents';
 import { getStructuredQuestionAnswersV1Supported } from '@/sync/domains/state/agentStateCapabilities';
 import { Icon } from '@/components/ui/icons/Icon';
+import { TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS } from '@/components/sessions/transcript/scroll/transcriptFollowHold';
 import {
     buildAskUserQuestionAnswerPayload,
     tryBuildAskUserQuestionAnswerPayload,
@@ -364,7 +365,7 @@ export const AskUserQuestionView = React.memo<ToolViewProps>(({ tool, sessionId,
         const question = questions[0];
         return (
             <ToolSectionView>
-                <View testID="ask-user-question" style={styles.container}>
+                <View testID="ask-user-question" style={styles.container} {...TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS}>
                     <View style={styles.questionSection}>
                         <View style={styles.headerChip}>
                             <Text style={styles.headerText}>{question?.header}</Text>
@@ -640,7 +641,7 @@ export const AskUserQuestionView = React.memo<ToolViewProps>(({ tool, sessionId,
 
     return (
         <ToolSectionView>
-            <View testID="ask-user-question" style={styles.container}>
+            <View testID="ask-user-question" style={styles.container} {...TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS}>
                 {!canApprovePermissions && isRunning ? (
                     <Text style={{ color: theme.colors.text.secondary }}>
                         {disabledMessage}

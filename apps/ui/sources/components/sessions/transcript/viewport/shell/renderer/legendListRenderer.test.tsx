@@ -7,6 +7,7 @@ import { renderScreen } from '@/dev/testkit';
 import { createWebDomScrollObservation } from '@/components/sessions/transcript/viewport/driver/webDomObservation';
 import type { WebScrollMovementFact } from '@/components/sessions/transcript/scroll/resolveWebGenuineScrollMovement';
 import { resolveRendererAtEndViewportChange } from '@/components/sessions/transcript/scroll/rendererAtEndViewportChange';
+import { TRANSCRIPT_FOLLOW_HOLD_SELECTOR } from '@/components/sessions/transcript/scroll/transcriptFollowHold';
 import {
     resolveMainTranscriptListShellFrame,
     resolveReadOnlyTranscriptListShellFrame,
@@ -1991,6 +1992,72 @@ describe('Legend transcript renderer adapter', () => {
         }
         capturedLegendListProps.onItemSizeChanged({ index: 0, previous: 240, size: 358 });
         expect(scenario.root.scrollHeight - scenario.root.clientHeight - scenario.root.scrollTop).toBe(0);
+    });
+
+    describe('pointer resting on an answer block', () => {
+        const fakeElement = (insideAnswerBlock: boolean) => ({
+            closest: (selector: string) => (
+                insideAnswerBlock && selector === TRANSCRIPT_FOLLOW_HOLD_SELECTOR ? {} : null
+            ),
+        });
+
+        it('pauses tail maintenance without dropping follow intent, then catches up on leave', async () => {
+            const scenario = await mountWebInertiaScenario();
+            expect(capturedLegendListProps.maintainScrollAtEnd).toMatchObject({ animated: false });
+
+            const option = fakeElement(true);
+            capturedLegendListProps.onPointerOver({ nativeEvent: { pointerType: 'mouse', target: option } });
+
+            // Legend ORs its predicate with the physical threshold, so only omitting maintenance
+            // stops it moving the option the reader is about to click.
+            expect(capturedLegendListProps.maintainScrollAtEnd).toBe(false);
+            expect(getShellRef(scenario.listRef).hasLiveWebHold?.({ kind: 'end' })).toBe(true);
+
+            // The agent keeps streaming below the reader while they decide.
+            scenario.root.scrollHeight = 10_800;
+            assignedLegendRef.scrollToEnd.mockClear();
+
+            capturedLegendListProps.onPointerOut({
+                nativeEvent: { pointerType: 'mouse', relatedTarget: fakeElement(false), target: option },
+            });
+
+            expect(capturedLegendListProps.maintainScrollAtEnd).toMatchObject({ animated: false });
+            expect(assignedLegendRef.scrollToEnd).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps the pause while the pointer moves between parts of the same block', async () => {
+            await mountWebInertiaScenario();
+            const option = fakeElement(true);
+            capturedLegendListProps.onPointerOver({ nativeEvent: { pointerType: 'mouse', target: option } });
+
+            capturedLegendListProps.onPointerOut({
+                nativeEvent: { pointerType: 'mouse', relatedTarget: fakeElement(true), target: option },
+            });
+
+            expect(capturedLegendListProps.maintainScrollAtEnd).toBe(false);
+        });
+
+        it('ignores touch, which has no hover to end the pause', async () => {
+            await mountWebInertiaScenario();
+
+            capturedLegendListProps.onPointerOver({ nativeEvent: { pointerType: 'touch', target: fakeElement(true) } });
+
+            expect(capturedLegendListProps.maintainScrollAtEnd).toMatchObject({ animated: false });
+        });
+
+        it('lets an explicit return to the tail end the pause', async () => {
+            const scenario = await mountWebInertiaScenario();
+            capturedLegendListProps.onPointerOver({ nativeEvent: { pointerType: 'mouse', target: fakeElement(true) } });
+            expect(capturedLegendListProps.maintainScrollAtEnd).toBe(false);
+
+            // Choosing an option sends a message, which returns the reader to the tail. The reply
+            // must then stream in followed even though the pointer has not moved yet.
+            act(() => {
+                getShellRef(scenario.listRef).scrollToEnd?.({ animated: false });
+            });
+
+            expect(capturedLegendListProps.maintainScrollAtEnd).toMatchObject({ animated: false });
+        });
     });
 
     it('keeps held-end ownership when Legend directly reports start reached', async () => {
