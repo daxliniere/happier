@@ -961,8 +961,14 @@ export function useTranscriptBottomFollowHost(deps: TranscriptBottomFollowHostDe
     ): boolean => {
         // THE single choke point for every automatic bottom-follow write — scheduled and
         // immediate, web and native. `blank-recovery` is exempt: it is a fault response to a
-        // viewport showing nothing, not a follow decision.
-        if (effect.writer !== 'blank-recovery' && isReaderParkedAwayFromLiveTail()) return false;
+        // viewport showing nothing, not a follow decision. A pointer resting on an answer block
+        // withholds follow the same way, until it leaves (the renderer then catches up).
+        if (
+            effect.writer !== 'blank-recovery'
+            && (isReaderParkedAwayFromLiveTail() || userScrollIntent.isFollowHeld())
+        ) {
+            return false;
+        }
         switch (effect.command) {
             case 'web-bottom-follow-adjustment':
                 return applyWebBottomFollowAdjustment(
@@ -1023,6 +1029,7 @@ export function useTranscriptBottomFollowHost(deps: TranscriptBottomFollowHostDe
         pinToBottomRespectingNativeMountSettle,
         resolveViewportCommand,
         sessionId,
+        userScrollIntent,
         usesNativeFlashListBottomMaintenance,
     ]);
 

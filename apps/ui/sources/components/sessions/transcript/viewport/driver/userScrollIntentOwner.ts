@@ -119,6 +119,15 @@ export type TranscriptUserScrollIntentOwner = Readonly<{
      * landing); a deliberate return calls `releaseLiveTailParking` in addition.
      */
     revokeInputEvidence(): void;
+    /**
+     * STATE: the reader's mouse rests on an answer block they are about to click
+     * (`scroll/transcriptFollowHold`). While held, automatic live-tail follow writes are withheld
+     * so the target cannot slide under the cursor. NOT scroll input: it never makes `isLive` true
+     * and never parks the reader, so follow resumes where it left off when the hold ends.
+     * Explicit commands are unaffected.
+     */
+    isFollowHeld(): boolean;
+    setFollowHeld(held: boolean): void;
     /** Full revoke, including any open gesture phase: session change / teardown. */
     clear(): void;
 }>;
@@ -152,6 +161,7 @@ export function createTranscriptUserScrollIntentOwner(): TranscriptUserScrollInt
     let dragActive = false;
     let momentumActive = false;
     let parkedDistanceFromLiveTailPx: number | null = null;
+    let followHeld = false;
 
     const timestampRef: TranscriptUserScrollIntentTimestampReader = {
         get current(): number {
@@ -214,6 +224,12 @@ export function createTranscriptUserScrollIntentOwner(): TranscriptUserScrollInt
             // release that closes it are the reader acting on the scroller.
             recordInput({ atMs: input.atMs });
         },
+        isFollowHeld() {
+            return followHeld;
+        },
+        setFollowHeld(held) {
+            followHeld = held;
+        },
         revokeInputEvidence() {
             lastRawInputAtMs = Number.NEGATIVE_INFINITY;
             lastRawInputDirection = null;
@@ -224,6 +240,7 @@ export function createTranscriptUserScrollIntentOwner(): TranscriptUserScrollInt
             dragActive = false;
             momentumActive = false;
             parkedDistanceFromLiveTailPx = null;
+            followHeld = false;
         },
     };
 }

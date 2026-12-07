@@ -40,6 +40,7 @@ import {
 } from './legend/heldIntent';
 import { useCommittedTranscriptRef } from '@/components/sessions/transcript/viewport/lifecycle/host/useCommittedTranscriptRef';
 import type { WebScrollMovementFact } from '@/components/sessions/transcript/scroll/resolveWebGenuineScrollMovement';
+import { resolveTranscriptFollowHoldCrossing } from '@/components/sessions/transcript/scroll/transcriptFollowHold';
 import { useReducedMotionPreference } from '@/hooks/ui/useReducedMotionPreference';
 
 import type {
@@ -541,6 +542,17 @@ function LegendListTranscriptRendererInner<TItem>(
             renderPositioningPhase();
         }
     }, [finishEntryPlacement, startEntryPlacement]);
+    // Pointer follow hold (`scroll/transcriptFollowHold`): the reader's mouse rests on an answer
+    // block. The `maintainScrollAtEnd` gate reads the shared owner, so each edge re-renders.
+    // Returns whether the hold changed.
+    const setFollowHeld = React.useCallback((held: boolean): boolean => {
+        if (userScrollIntent.isFollowHeld() === held) return false;
+        userScrollIntent.setFollowHeld(held);
+        renderPositioningPhase();
+        return true;
+    }, [userScrollIntent]);
+    // The owner outlives this renderer; an unmount under the pointer has no `pointerout`.
+    React.useEffect(() => () => userScrollIntent.setFollowHeld(false), [userScrollIntent]);
     const data = React.useMemo(() => toLegendData(props.data, props.frame.dataOrder), [props.data, props.frame.dataOrder]);
     const dataLength = data.length;
     const projectChronologicalIndex = shouldProjectChronologicalIndex(props);
@@ -1985,6 +1997,10 @@ function LegendListTranscriptRendererInner<TItem>(
         lastHeldIntentCorrectionRef.current = null;
         pendingWebTailMaterializationKeyRef.current = null;
         cancelScheduledHeldIntentSettle();
+        // An explicit return to the tail (choosing an option sends a message) ends a pointer
+        // follow hold: the reply must stream in followed although the pointer has not moved.
+        // Automatic pins cannot reach here while held; the host withholds them.
+        setFollowHeld(false);
         // This is the ONLY tail write that can arrive animated. Steady end-maintenance is
         // Legend-owned and pinned to `animated: false`, and every corrective pin-bottom
         // reaches this owner unanimated (the drivers pass `command.animated ?? false`; only
@@ -1996,7 +2012,7 @@ function LegendListTranscriptRendererInner<TItem>(
                 ? { ...params, animated: false }
                 : params,
         ));
-    }, [cancelScheduledHeldIntentSettle, invalidateUserInertiaContinuation, setHeldScrollIntent]);
+    }, [cancelScheduledHeldIntentSettle, invalidateUserInertiaContinuation, setFollowHeld, setHeldScrollIntent]);
 
     // Native quiet at-end observations use the same hold-plus-settle transaction as explicit
     // commands. A flag-only acquisition leaves Legend maintenance without a bounded geometry
@@ -2818,9 +2834,28 @@ function LegendListTranscriptRendererInner<TItem>(
         if (isWebScrollbarBandPress(event)) beginWebScrollbarDrag();
         props.platformInteractionProps?.onPointerDown?.(event);
     }, [beginWebScrollbarDrag, isWebScrollbarBandPress, props.platformInteractionProps, recordUserInteraction]);
+    const applyFollowHoldCrossing = React.useCallback((kind: 'over' | 'out', event: unknown) => {
+        const held = resolveTranscriptFollowHoldCrossing(kind, event);
+        if (held === null || !setFollowHeld(held) || held) return;
+        // Leaving the block: catch up with what streamed in while paused, exactly the write
+        // Legend's maintenance would have made, unless the reader is no longer following.
+        if (heldScrollIntentRef.current?.kind !== 'end' || explicitJumpTakeoverOperationRef.current !== null) return;
+        const metrics = readWebScrollMetrics();
+        if (!metrics || metrics.scrollHeight - metrics.clientHeight - metrics.scrollTop <= 1) return;
+        pendingViewportCauseRef.current = 'command';
+        settleLegendScroll(legendListRef.current?.scrollToEnd({ animated: false }));
+    }, [readWebScrollMetrics, setFollowHeld]);
+    const handleLegendPointerOver = React.useCallback((event: unknown) => {
+        applyFollowHoldCrossing('over', event);
+    }, [applyFollowHoldCrossing]);
+    const handleLegendPointerOut = React.useCallback((event: unknown) => {
+        applyFollowHoldCrossing('out', event);
+    }, [applyFollowHoldCrossing]);
     const legendPlatformInteractionProps = {
         ...props.platformInteractionProps,
         onMouseDown: isWebFrame ? handleLegendMouseDown : props.platformInteractionProps?.onMouseDown,
+        onPointerOut: isWebFrame ? handleLegendPointerOut : undefined,
+        onPointerOver: isWebFrame ? handleLegendPointerOver : undefined,
         onPointerDown: isWebFrame ? handleLegendPointerDown : props.platformInteractionProps?.onPointerDown,
         onTouchMove: isWebFrame ? handleLegendTouchMove : props.platformInteractionProps?.onTouchMove,
         onTouchStart: handleLegendTouchStart,
@@ -2887,8 +2922,11 @@ function LegendListTranscriptRendererInner<TItem>(
         // keeps follow library-owned on BOTH platforms after a late measurement pushes the
         // viewport past the threshold; without it native fell back to the app's residual
         // corrector, which repositions a frame later (the visible send jiggle).
+        // A pointer resting on an answer block withholds maintenance the same way, without
+        // releasing held-end, so follow resumes when it leaves.
         maintainScrollAtEnd: explicitJumpTakeoverOperationRef.current === null
             && heldScrollIntentRef.current?.kind === 'end'
+            && !userScrollIntent.isFollowHeld()
             ? maintainScrollAtEndOption
             : false,
         maintainScrollAtEndThreshold: props.frame.rendererOptions.continuousFollow.endThresholdRatio,
