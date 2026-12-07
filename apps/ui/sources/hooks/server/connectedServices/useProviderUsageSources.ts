@@ -91,7 +91,14 @@ function useEarliestLimitLift(issues: readonly (SessionRuntimeIssueV1 | null)[])
     }, null);
     React.useEffect(() => {
         if (nextResetAtMs === null) return;
-        const timer = setTimeout(() => setLiftedAt(nextResetAtMs), Math.max(0, nextResetAtMs - nowServerMs()) + 1);
+        let timer: ReturnType<typeof setTimeout>;
+        // Server time can be recalibrated backwards; publish only once the reset has really passed.
+        const arm = () => {
+            const remainingMs = nextResetAtMs - nowServerMs();
+            if (remainingMs < 0) setLiftedAt(nextResetAtMs);
+            else timer = setTimeout(arm, remainingMs + 1);
+        };
+        arm();
         return () => clearTimeout(timer);
     }, [nextResetAtMs]);
     return liftedAt;
