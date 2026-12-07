@@ -1,5 +1,4 @@
 import * as React from 'react';
-import { useShallow } from 'zustand/react/shallow';
 
 import { resolveAgentIdFromSessionMetadata } from '@happier-dev/agents';
 import {
@@ -137,22 +136,35 @@ type UsageLimitWatch = Readonly<{ target: ProviderUsageRefreshTarget; resetAtMs:
 /** Each Session's current usage-limit report, keyed by the report so a new limit is a new entry. */
 export function collectUsageLimitWatches(
     sessions: Readonly<Record<string, Pick<Session, 'metadata' | 'lastRuntimeIssue'>>>,
+    connectedServices: AccountProfile['connectedServicesV2'],
 ): ReadonlyMap<string, UsageLimitWatch> {
     const watches = new Map<string, UsageLimitWatch>();
     for (const [sessionId, session] of Object.entries(sessions)) {
-        const limit = session.lastRuntimeIssue?.usageLimit;
-        if (!limit) continue;
+        const issue = session.lastRuntimeIssue;
+        const limit = issue?.usageLimit;
+        if (!issue || !limit) continue;
         const serviceId = limit.quotaSnapshotRef?.serviceId ?? limit.connectedService?.serviceId;
         const profileId = limit.quotaSnapshotRef?.profileId ?? limit.connectedService?.profileId;
-        watches.set(`${sessionId}:${session.lastRuntimeIssue!.occurredAt}`, {
+        // A provider failure may name no account; the Session's own binding then says which it was.
+        const agentId = resolveAgentIdFromSessionMetadata(session.metadata);
+        const bound = serviceId && profileId ? null : agentId ? resolveConnectedServiceQuotaProfileRefForSession({
+            metadata: session.metadata, agentId, accountProfileConnectedServicesV2: connectedServices, runtimeIssue: issue,
+        }) : null;
+        watches.set(`${sessionId}:${issue.occurredAt}`, {
             target: {
-                connectedProfileRef: serviceId && profileId ? { serviceId, profileId } : null,
+                connectedProfileRef: serviceId && profileId
+                    ? { serviceId, profileId }
+                    : bound ? { serviceId: bound.serviceId, profileId: bound.profileId } : null,
                 recordIds: readProviderAccountUsageRecordIdsFromMetadata(session.metadata),
             },
             resetAtMs: typeof limit.resetAtMs === 'number' ? limit.resetAtMs : null,
         });
     }
     return watches;
+}
+
+function serializeUsageLimitWatches(watches: ReadonlyMap<string, UsageLimitWatch>): string {
+    return JSON.stringify([...watches].sort(([left], [right]) => left.localeCompare(right)));
 }
 
 // Shared by every mounted usage surface, so one lifted limit asks for figures once.
@@ -164,35 +176,60 @@ const refreshedLimitKeys = new Set<string>();
  * limit, and the periodic refresh skips an exhausted account until well after its reset.
  */
 export function useRefreshWhenUsageLimitsLift(context: ProviderUsageRefreshContext | null): void {
-    const watches = getStorage()(useShallow((state) => collectUsageLimitWatchSignature(state.sessions)));
+    const connectedServices = useProfile()?.connectedServicesV2 ?? EMPTY_CONNECTED_SERVICES;
+    // The targets are part of the projection: a record id published after the report replaces
+    // the target the reset will refresh, without counting as a cleared report.
+    const serialized = getStorage()((state) => serializeUsageLimitWatches(
+        collectUsageLimitWatches(state.sessions, connectedServices),
+    ));
     const watchesRef = React.useRef<ReadonlyMap<string, UsageLimitWatch>>(new Map());
+    // Lifts seen while nobody is signed in or quotas are off; sent once a context exists.
+    const pendingRef = React.useRef(new Map<string, UsageLimitWatch>());
     const contextRef = React.useRef(context);
     contextRef.current = context;
+    const lift = React.useCallback((key: string, watch: UsageLimitWatch) => {
+        if (refreshedLimitKeys.has(key)) return;
+        const liveContext = contextRef.current;
+        if (!liveContext) {
+            pendingRef.current.set(key, watch);
+            return;
+        }
+        pendingRef.current.delete(key);
+        refreshedLimitKeys.add(key);
+        runProviderUsageRefresh({ ...liveContext, configuredTargets: [] }, watch.target);
+    }, []);
     React.useEffect(() => {
-        const current = collectUsageLimitWatches(getStorage().getState().sessions);
-        const lift = (key: string, watch: UsageLimitWatch) => {
-            const liveContext = contextRef.current;
-            if (!liveContext || refreshedLimitKeys.has(key)) return;
-            refreshedLimitKeys.add(key);
-            runProviderUsageRefresh({ ...liveContext, configuredTargets: [] }, watch.target);
-        };
+        if (!context) return;
+        for (const [key, watch] of [...pendingRef.current]) lift(key, watch);
+    }, [context, lift]);
+    React.useEffect(() => {
+        const current = new Map<string, UsageLimitWatch>(JSON.parse(serialized) as [string, UsageLimitWatch][]);
+        const previousKeys = new Set(watchesRef.current.keys());
         for (const [key, watch] of watchesRef.current) {
             if (!current.has(key)) lift(key, watch);
         }
         watchesRef.current = current;
-        const nowMs = nowServerMs();
         const timers: ReturnType<typeof setTimeout>[] = [];
+        const arm = (key: string, watch: UsageLimitWatch, resetAtMs: number) => {
+            // Server time can be recalibrated backwards; wait until the reset has really passed.
+            const remainingMs = resetAtMs - nowServerMs();
+            if (remainingMs < 0) {
+                lift(key, watch);
+                return;
+            }
+            timers.push(setTimeout(() => arm(key, watch, resetAtMs), remainingMs + 1));
+        };
+        const nowMs = nowServerMs();
         for (const [key, watch] of current) {
+            // A report whose reset had already passed when first seen is an old one, not a lift.
             if (watch.resetAtMs === null || refreshedLimitKeys.has(key)) continue;
-            timers.push(setTimeout(() => lift(key, watch), Math.max(0, watch.resetAtMs - nowMs) + 1));
+            if (watch.resetAtMs > nowMs || previousKeys.has(key)) arm(key, watch, watch.resetAtMs);
         }
         return () => timers.forEach(clearTimeout);
-    }, [watches]);
+    }, [serialized, lift]);
 }
 
-function collectUsageLimitWatchSignature(sessions: Readonly<Record<string, Pick<Session, 'metadata' | 'lastRuntimeIssue'>>>): string[] {
-    return [...collectUsageLimitWatches(sessions).keys()].sort();
-}
+const EMPTY_CONNECTED_SERVICES: AccountProfile['connectedServicesV2'] = [];
 
 /** The signed-in scope and configured usage sources, or null when quotas are off or nobody is signed in. */
 export function useProviderUsageRefreshContext(): ProviderUsageRefreshContext | null {

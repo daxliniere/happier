@@ -60,6 +60,34 @@ describe('provider ring refresh', () => {
         } finally { storage.setState(previous); vi.useRealTimers(); }
     });
 
+    it('keeps a limit that lifts while signed out, and refreshes it once a session context exists', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        const previous = storage.getState();
+        const nowMs = Date.now();
+        storage.setState({ isDataReady: true, sessions: { limited: createSessionFixture({
+            id: 'limited', metadata: { flavor: 'claude', path: '/repo', host: 'test' }, lastRuntimeIssue: {
+                v: 1, scope: 'primary_session', status: 'failed', code: 'usage_limit', source: 'usage_limit',
+                provider: 'claude', occurredAt: nowMs,
+                usageLimit: { v: 1, resetAtMs: nowMs + 60_000, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait',
+                    quotaSnapshotRef: { serviceId: 'claude-subscription', profileId: 'Signed-out', fetchedAtMs: nowMs } },
+            },
+        }) } });
+        const context = { credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
+            resolveAccountMode: async () => 'plain' as const };
+        let current: typeof context | null = null;
+        try {
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(current));
+            try {
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(api.quotaPlain).not.toHaveBeenCalled();
+                current = context;
+                await hook.rerender();
+                await flushHookEffects();
+                expect(api.quotaPlain.mock.calls.map((call) => (call[1] as { profileId: string }).profileId)).toEqual(['Signed-out']);
+            } finally { await hook.unmount(); }
+        } finally { storage.setState(previous); vi.useRealTimers(); }
+    });
+
     it('automatic requests omit inactive configured providers and wait for an exhausted account reset', async () => {
         vi.useFakeTimers();
         try {

@@ -84,19 +84,20 @@ describe('provider usage configuration visibility', () => {
             id: 'limited', metadata: { flavor: 'claude', path: '/repo', host: 'test' }, lastRuntimeIssue: issue,
         }) } });
         try {
-            const hook = await renderHook(() => ({
-                header: useProviderUsageGauges({ agentIds: ['claude'], accountProfileConnectedServicesV2: services('connected', 'anthropic'),
-                    windowMode: 'most_constrained', fetchEnabled: false }),
-                composer: useProviderUsageGauge({ providerId: 'claude', modelId: null,
-                    profileRef: { serviceId: 'anthropic', profileId: 'work', provenance: 'connected_binding_profile' } }),
-            }));
+            // Separate readers with stable inputs, so neither one's timer can re-render the other.
+            const agentIds = ['claude'] as const;
+            const connectedServices = services('connected', 'anthropic');
+            const profileRef = { serviceId: 'anthropic', profileId: 'work', provenance: 'connected_binding_profile' } as const;
+            const header = await renderHook(() => useProviderUsageGauges({ agentIds, accountProfileConnectedServicesV2: connectedServices,
+                windowMode: 'most_constrained', fetchEnabled: false }));
+            const composer = await renderHook(() => useProviderUsageGauge({ providerId: 'claude', modelId: null, profileRef }));
             try {
-                expect(hook.getCurrent().header.gauges.get('claude')?.remainingPct).toBe(0);
-                expect(hook.getCurrent().composer.gauge?.remainingPct).toBe(0);
+                expect(header.getCurrent().gauges.get('claude')?.remainingPct).toBe(0);
+                expect(composer.getCurrent().gauge?.remainingPct).toBe(0);
                 await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
-                expect(hook.getCurrent().header.gauges.get('claude')?.remainingPct).not.toBe(0);
-                expect(hook.getCurrent().composer.gauge?.remainingPct).not.toBe(0);
-            } finally { await hook.unmount(); }
+                expect(header.getCurrent().gauges.get('claude')?.remainingPct).not.toBe(0);
+                expect(composer.getCurrent().gauge?.remainingPct).not.toBe(0);
+            } finally { await header.unmount(); await composer.unmount(); }
         } finally { storage.setState(previous); vi.useRealTimers(); }
     });
 
