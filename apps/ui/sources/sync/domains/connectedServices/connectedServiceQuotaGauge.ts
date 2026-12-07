@@ -555,13 +555,12 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
             selectedMeters.push({ meter, remainingPct: row.remainingPct });
         }
     }
-    // Window preferences cannot hide confirmed exhaustion. A runtime failure may name only the
-    // account limit, without the selected session/weekly aliases. Show that known zero until a
-    // fuller observation arrives, without inventing readings for the missing windows.
-    if (selectedMeters.length === 0 && params.snapshot.evidence?.kind === 'runtime_usage_limit') {
-        const exhaustedMeter = rankableMeters.find((meter) => deriveQuotaMeterValues(meter).remainingPct === 0);
-        if (exhaustedMeter) selectedMeters.push({ meter: exhaustedMeter, remainingPct: 0 });
-    }
+    // Window preferences cannot hide confirmed exhaustion: a used-up limit blocks the account
+    // whichever windows the user chose to draw (an OpenCode monthly limit matches no window
+    // choice), so it is drawn and leads. A runtime failure may name only that limit.
+    const exhaustedMeters = rankableMeters.filter((meter) => deriveQuotaMeterValues(meter).remainingPct === 0
+        && !selectedMeters.some((selected) => selected.meter.meterId === meter.meterId));
+    selectedMeters.unshift(...exhaustedMeters.map((meter) => ({ meter, remainingPct: 0 })));
     const effectiveMeter = selectedMeters[0]?.meter;
     const effectiveRemainingPct = selectedMeters[0]?.remainingPct;
     if (!effectiveMeter || effectiveRemainingPct === undefined) return null;

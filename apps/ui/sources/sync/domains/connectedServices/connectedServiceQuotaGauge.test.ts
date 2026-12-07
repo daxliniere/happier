@@ -101,7 +101,8 @@ describe('computeConnectedServiceQuotaGaugeViewModel', () => {
             ...input, windowModes: ['weekly'], numberWindowMode: 'session',
         });
         expect(weeklyOnly?.ringValueLabel).toBe('0');
-        expect(weeklyOnly?.usageRings.map(ring => ring.meterId)).toEqual(['secondary']);
+        // The used-up 5-hour window is drawn even though only weekly was chosen.
+        expect(weeklyOnly?.usageRings.map(ring => ring.meterId)).toEqual(['secondary', 'primary']);
     });
 
     it('keeps the default center number on a drawn ring and colors it by the chosen window', () => {
@@ -113,18 +114,35 @@ describe('computeConnectedServiceQuotaGaugeViewModel', () => {
             windowMode: 'most_constrained' as const,
             nowMs: 2_000, formatter,
         };
-        // An exhausted window the user did not draw must not take over the default center.
-        expect(computeConnectedServiceQuotaGaugeViewModel({
+        // A used-up window is drawn even when the user chose other windows, so the default center shows it.
+        const hiddenExhaustion = computeConnectedServiceQuotaGaugeViewModel({
             ...input, windowModes: ['weekly'], numberWindowMode: 'most_constrained',
-        })?.ringValueLabel).toBe('70');
+        });
+        expect(hiddenExhaustion?.ringValueLabel).toBe('0');
+        expect(hiddenExhaustion?.usageRings.map(ring => ring.meterId)).toEqual(['secondary', 'primary']);
         const exhaustedCenter = computeConnectedServiceQuotaGaugeViewModel({
             ...input, windowModes: ['weekly', 'session'], numberWindowMode: 'session',
         });
         const exhaustedAlone = computeConnectedServiceQuotaGaugeViewModel({ ...input, windowModes: ['session'] });
-        const healthyAlone = computeConnectedServiceQuotaGaugeViewModel({ ...input, windowModes: ['weekly'] });
+        const healthyAlone = computeConnectedServiceQuotaGaugeViewModel({ ...input, windowModes: ['weekly'], numberWindowMode: 'weekly' });
         expect(exhaustedAlone?.tone).not.toBe(healthyAlone?.tone);
         expect(exhaustedCenter?.ringValueLabel).toBe('0');
         expect(exhaustedCenter?.tone).toBe(exhaustedAlone?.tone);
+    });
+
+    it('shows a used-up monthly limit that no window choice names', () => {
+        // OpenCode Go reports 5-hour, weekly and monthly windows without durations.
+        const window = (meterId: string, label: string, usedPct: number) => meter({
+            meterId, label, unit: 'unknown', used: usedPct, limit: 100, remainingPct: 100 - usedPct, utilizationPct: usedPct,
+        });
+        const vm = computeConnectedServiceQuotaGaugeViewModel({
+            snapshot: snapshot([window('session', '5-hour', 0), window('weekly', 'Weekly', 0), window('monthly', 'Monthly', 100)]),
+            windowMode: 'most_constrained', windowModes: ['session', 'weekly'], numberWindowMode: 'most_constrained',
+            nowMs: 2_000, formatter,
+        });
+        expect(vm?.ringValueLabel).toBe('0');
+        expect(vm?.remainingPct).toBe(0);
+        expect(vm?.usageRings.map(ring => ring.meterId)).toContain('monthly');
     });
 
     it('centers an explicitly chosen window on its drawn favorite ring from another unit group', () => {
