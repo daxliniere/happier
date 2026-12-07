@@ -85,6 +85,8 @@ const ActionOperationActivityButtonChrome = React.memo(function ActionOperationA
                 accessibilityLabel={accessibilityLabel}
                 webTooltip={accessibilityLabel}
                 focusRingRadius={(props.buttonSize ?? 44) / 2}
+                // A smaller button keeps a 44pt touch target, as the other header buttons do with hitSlop.
+                hitSlop={Math.max(0, (44 - (props.buttonSize ?? 44)) / 2)}
                 accessibilityState={{ expanded: open }}
                 onPress={(event) => {
                     if (!open) props.onOpen();

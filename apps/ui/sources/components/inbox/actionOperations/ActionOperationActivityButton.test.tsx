@@ -72,6 +72,27 @@ function operation(overrides: Partial<ActionOperationSnapshotV1> = {}): ActionOp
 }
 
 describe('ActionOperationActivityButtonView', () => {
+    it('keeps a 44pt touch target when drawn at the 32pt header button size', async () => {
+        const { ActionOperationActivityButtonView } = await import('./ActionOperationActivityButton');
+        const screen = await renderScreen(
+            <ActionOperationActivityButtonView
+                operations={[operation()]}
+                hasAttention={true}
+                buttonSize={32}
+                observationForOperation={() => 'available'}
+                contextForOperation={() => null}
+                onOpenOperation={() => {}}
+                onMarkVisibleTerminalSeen={() => {}}
+            />,
+        );
+        const flatten = (style: unknown) => Object.assign({}, ...[
+            typeof style === 'function' ? style({ pressed: false }) : style,
+        ].flat(Infinity)) as { width?: number; height?: number };
+        const button = screen.findByTestId('action-operation-activity-button')!;
+        expect(flatten(button.props.style)).toMatchObject({ width: 32, height: 32 });
+        expect(button.props.hitSlop).toBe(6);
+    });
+
     it('stays absent when there is no active or unseen operation', async () => {
         const { ActionOperationActivityButtonView } = await import('./ActionOperationActivityButton');
         const screen = await renderScreen(
