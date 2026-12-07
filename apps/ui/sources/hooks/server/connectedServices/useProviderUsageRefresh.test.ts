@@ -130,6 +130,22 @@ describe('provider ring refresh', () => {
             } finally { await hook.unmount(); }
         });
 
+        it('keeps waiting when a session reports the same limit again', async () => {
+            const nowMs = Date.now();
+            const limited = createSessionFixture({ id: 'limited', metadata,
+                lastRuntimeIssue: limitIssue(nowMs, { resetAtMs: nowMs + 3_600_000, ...accountRef('Again', nowMs) }) });
+            storage.setState({ isDataReady: true, sessions: { limited } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => storage.setState({ sessions: { limited: { ...limited,
+                    lastRuntimeIssue: limitIssue(nowMs + 1_000, { resetAtMs: nowMs + 3_600_000, ...accountRef('Again', nowMs) }) } } }));
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual([]);
+                await act(async () => { await vi.advanceTimersByTimeAsync(3_600_001); });
+                expect(refreshedProfiles()).toEqual(['Again']);
+            } finally { await hook.unmount(); }
+        });
+
         it('waits to refresh a lifted limit until its account is known', async () => {
             const nowMs = Date.now();
             const unknown = createSessionFixture({ id: 'unknown', metadata,

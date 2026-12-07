@@ -140,7 +140,7 @@ function readUsageLimitResetAtMs(issue: SessionRuntimeIssueV1): number | null {
 // Browsers fire a longer timeout at once; a longer wait re-arms from the cap.
 const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
-type UsageLimitWatch = Readonly<{ target: ProviderUsageRefreshTarget; resetAtMs: number | null }>;
+type UsageLimitWatch = Readonly<{ sessionId: string; target: ProviderUsageRefreshTarget; resetAtMs: number | null }>;
 
 /** Each Session's current usage-limit report, keyed by the report so a new limit is a new entry. */
 export function collectUsageLimitWatches(
@@ -160,6 +160,7 @@ export function collectUsageLimitWatches(
             metadata: session.metadata, agentId, accountProfileConnectedServicesV2: connectedServices, runtimeIssue: issue,
         }) : null;
         watches.set(`${sessionId}:${issue.occurredAt}`, {
+            sessionId,
             target: {
                 connectedProfileRef: serviceId && profileId
                     ? { serviceId, profileId }
@@ -216,10 +217,14 @@ export function useRefreshWhenUsageLimitsLift(context: ProviderUsageRefreshConte
     React.useEffect(() => {
         const current = new Map<string, UsageLimitWatch>(JSON.parse(serialized) as [string, UsageLimitWatch][]);
         const nowMs = nowServerMs();
+        // A Session still waiting on a newer limit report has not continued; that report has its own reset.
+        const stillLimitedSessionIds = new Set([...current.values()].flatMap((watch) => (
+            watch.resetAtMs === null || watch.resetAtMs > nowMs ? [watch.sessionId] : []
+        )));
         for (const [key, watch] of watchesRef.current) {
             if (current.has(key)) continue;
             liveKeysRef.current.delete(key);
-            lift(key, watch);
+            if (!stillLimitedSessionIds.has(watch.sessionId)) lift(key, watch);
         }
         for (const [key, watch] of current) {
             if (!watchesRef.current.has(key) && watch.resetAtMs !== null && watch.resetAtMs > nowMs) liveKeysRef.current.add(key);
