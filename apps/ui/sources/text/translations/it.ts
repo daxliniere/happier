@@ -9437,6 +9437,8 @@ settingsSession: {
             jumpToBottomButtonLabel: "Vai in fondo",
             jumpToTopButtonLabel: "Vai all'inizio",
             jumpToTopButtonLoadingLabel: "Caricamento cronologia…",
+            jumpToMessageButtonLabel: "Vai al messaggio",
+            jumpToMessageButtonTooltip: "Vai al messaggio utente successivo.",
             jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} ${count === 1 ? "nuova attività" : "nuove attività"}, vai in fondo`,
             jumpToBottomSubtitle:
               "Mostra un pulsante quando scorri su e arriva nuova attività.",

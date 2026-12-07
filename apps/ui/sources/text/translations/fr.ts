@@ -8610,6 +8610,8 @@ settingsSession: {
             jumpToBottomButtonLabel: 'Aller en bas',
             jumpToTopButtonLabel: 'Aller en haut',
             jumpToTopButtonLoadingLabel: 'Chargement de l\'historique…',
+            jumpToMessageButtonLabel: "Aller au message",
+            jumpToMessageButtonTooltip: "Aller au prochain message de l'utilisateur.",
             jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} ${count === 1 ? 'nouvel élément' : 'nouveaux éléments'} d’activité, aller en bas`,
             jumpToBottomSubtitle: 'Affiche un bouton quand tu remontes et que de la nouvelle activité arrive.',
               advancedScrollTitle: 'Défilement avancé…',

@@ -9352,6 +9352,8 @@ settingsSession: {
           jumpToBottomButtonLabel: "最下部へ移動",
           jumpToTopButtonLabel: "最上部へ移動",
           jumpToTopButtonLoadingLabel: "履歴を読み込み中…",
+          jumpToMessageButtonLabel: "メッセージへ移動",
+          jumpToMessageButtonTooltip: "次のユーザーメッセージへ移動します。",
           jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count}件の新しいアクティビティ、最下部へ移動`,
             jumpToBottomSubtitle:
               "上にスクロールしている間に新しいアクティビティが来たら表示します。",

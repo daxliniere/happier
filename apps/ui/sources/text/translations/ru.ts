@@ -9083,6 +9083,8 @@ settingsSession: {
           jumpToBottomButtonLabel: "К низу",
           jumpToTopButtonLabel: "К верху",
           jumpToTopButtonLoadingLabel: "Загрузка истории…",
+          jumpToMessageButtonLabel: "Перейти к сообщению",
+          jumpToMessageButtonTooltip: "Перейти к следующему сообщению пользователя.",
           jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `Новая активность: ${count}. К низу`,
           jumpToBottomSubtitle:
             "Показывать кнопку, когда вы прокрутили вверх и пришла новая активность.",

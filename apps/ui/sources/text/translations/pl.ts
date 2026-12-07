@@ -9099,6 +9099,8 @@ settingsSession: {
           jumpToBottomButtonLabel: "Skocz na dół",
           jumpToTopButtonLabel: "Skocz na górę",
           jumpToTopButtonLoadingLabel: "Wczytywanie historii…",
+          jumpToMessageButtonLabel: "Przejdź do wiadomości",
+          jumpToMessageButtonTooltip: "Przejdź do następnej wiadomości użytkownika.",
           jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} ${count === 1 ? "nowy element aktywności" : "nowe elementy aktywności"}, skocz na dół`,
           jumpToBottomSubtitle:
             "Pokaż przycisk, gdy przewiniesz w górę i pojawi się nowa aktywność.",

@@ -7778,6 +7778,8 @@ settingsSession: {
             jumpToBottomButtonLabel: '跳到底部',
             jumpToTopButtonLabel: '跳到頂部',
             jumpToTopButtonLoadingLabel: '正在載入歷史記錄…',
+            jumpToMessageButtonLabel: "跳至訊息",
+            jumpToMessageButtonTooltip: "跳至下一則使用者訊息。",
             jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} 則新活動，跳到底部`,
             jumpToBottomSubtitle: '當你向上捲動且有新活動時顯示按鈕。',
               advancedScrollTitle: '進階捲動…',

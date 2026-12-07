@@ -9217,6 +9217,8 @@ settingsSession: {
           jumpToBottomButtonLabel: "Pular para o final",
           jumpToTopButtonLabel: "Pular para o início",
           jumpToTopButtonLoadingLabel: "Carregando histórico…",
+          jumpToMessageButtonLabel: "Ir para a mensagem",
+          jumpToMessageButtonTooltip: "Ir para a próxima mensagem do usuário.",
           jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} ${count === 1 ? "novo item de atividade" : "novos itens de atividade"}, pular para o final`,
           jumpToBottomSubtitle:
             "Mostrar um botão quando você rolar para cima e novas atividades chegarem.",

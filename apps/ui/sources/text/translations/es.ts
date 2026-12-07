@@ -9104,6 +9104,8 @@ settingsSession: {
           jumpToBottomButtonLabel: "Ir al final",
           jumpToTopButtonLabel: "Ir al principio",
           jumpToTopButtonLoadingLabel: "Cargando historial…",
+          jumpToMessageButtonLabel: "Ir al mensaje",
+          jumpToMessageButtonTooltip: "Ir al siguiente mensaje del usuario.",
           jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} ${count === 1 ? "elemento nuevo de actividad" : "elementos nuevos de actividad"}, ir al final`,
             jumpToBottomSubtitle:
               "Mostrar un botón cuando subes y llega actividad nueva.",

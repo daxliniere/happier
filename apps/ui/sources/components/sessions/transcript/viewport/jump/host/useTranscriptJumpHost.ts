@@ -12,6 +12,7 @@ import type { Message } from '@/sync/domains/messages/messageTypes';
 import { buildSessionMessageRouteId } from '@/sync/domains/messages/messageRouteIds';
 import { resolveJumpToBottomAffordanceState } from '@/components/sessions/transcript/scroll/jumpToBottomAffordanceState';
 import { resolveJumpToTopAffordanceState } from '@/components/sessions/transcript/scroll/jumpToTopAffordanceState';
+import { resolveNextUserMessageSourceIndex } from '@/components/sessions/transcript/scroll/nextUserMessageTarget';
 import { resolveNextJumpToBottomDistanceVisibilityState } from '@/components/sessions/transcript/scroll/jumpToBottomVisibilityDistanceState';
 import { settingsDefaults } from '@/sync/domains/settings/settings';
 import {
@@ -336,7 +337,12 @@ export type TranscriptJumpHost = Readonly<{
     jumpToTopAffordance: ReturnType<typeof resolveJumpToTopAffordanceState>;
     jumpToTopLoading: boolean;
     /** Loads every older page (shared with Jump to top; calling again while loading cancels). */
-    loadEntireTranscript(land?: () => Promise<unknown>): Promise<boolean>;
+    loadEntireTranscript(
+        land?: () => Promise<unknown>,
+        options?: Readonly<{ stopWhen?: () => boolean }>,
+    ): Promise<boolean>;
+    /** Lands on the nearest user message above the viewport, paging older history in if needed. */
+    jumpToNextUserMessage(): Promise<void>;
     jumpToTranscriptTarget(
         target: TranscriptJumpTarget,
         options?: Readonly<{ align?: TranscriptViewportJumpAlignment; preferTargetWindow?: boolean }>,
@@ -1360,6 +1366,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
     // Resolves true once the whole history is loaded and committed, after `land` (if any) ran.
     const loadEntireTranscript = React.useCallback(async (
         land?: () => Promise<unknown>,
+        options?: Readonly<{ stopWhen?: () => boolean }>,
     ): Promise<boolean> => {
         const active = jumpToTopOperationRef.current;
         if (active) {
@@ -1375,6 +1382,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
             // first row, not just the oldest row loaded so far.
             for (;;) {
                 if (isCancelled()) return false;
+                if (options?.stopWhen?.()) break;
                 const result = await loadOlder({ showLoadingIndicator: false });
                 if (isCancelled()) return false;
                 if (!result || result.status === 'not_ready') return false;
@@ -1421,6 +1429,31 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         loadEntireTranscript,
         resolveTargetWindowItemSeq,
     ]);
+
+    const resolveNextUserMessageSeqAbove = React.useCallback((): number | null => {
+        const range = readRendererVisibleSourceIndexRange(listRef.current);
+        if (!range) return null;
+        const sourceIndex = resolveNextUserMessageSourceIndex({
+            anchors: transcriptNavigationRuntimeAnchorsRef.current,
+            firstVisibleSourceIndex: Math.trunc(Math.min(range.startIndex, range.endIndex)),
+        });
+        if (sourceIndex === null) return null;
+        const item = itemsRef.current[sourceIndex];
+        if (item === undefined) return null;
+        return resolveTargetWindowItemSeq(item) ?? null;
+    }, [itemsRef, listRef, resolveTargetWindowItemSeq, transcriptNavigationRuntimeAnchorsRef]);
+
+    // Same loader as Jump to top, but it stops as soon as a user message sits above the viewport.
+    const jumpToNextUserMessage = React.useCallback(async (): Promise<void> => {
+        await loadEntireTranscript(async () => {
+            const seq = resolveNextUserMessageSeqAbove();
+            if (seq === null) return;
+            await jumpToTranscriptTarget(
+                { kind: 'seq', seq },
+                { align: { kind: 'top-with-item-offset', itemOffsetPx: 0 } },
+            );
+        }, { stopWhen: () => resolveNextUserMessageSeqAbove() !== null });
+    }, [jumpToTranscriptTarget, loadEntireTranscript, resolveNextUserMessageSeqAbove]);
 
     const isTranscriptNavigationTargetInRenderedWindow = React.useCallback((target: TranscriptJumpTarget): boolean => {
         return resolveTranscriptNavigationTargetInRenderedWindow({
@@ -1590,6 +1623,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         jumpToTop,
         jumpToTopAffordance,
         jumpToTopLoading,
+        jumpToNextUserMessage,
         jumpToTranscriptTarget,
         loadEntireTranscript,
         observeWebGenuineScrollMovement,
@@ -1609,6 +1643,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         jumpToTop,
         jumpToTopAffordance,
         jumpToTopLoading,
+        jumpToNextUserMessage,
         jumpToTranscriptTarget,
         loadEntireTranscript,
         observeWebGenuineScrollMovement,

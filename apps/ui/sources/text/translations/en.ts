@@ -8655,6 +8655,8 @@ settingsSession: {
             jumpToBottomButtonLabel: 'Jump to bottom',
             jumpToTopButtonLabel: 'Jump to top',
             jumpToTopButtonLoadingLabel: 'Loading history…',
+            jumpToMessageButtonLabel: "Jump to message",
+            jumpToMessageButtonTooltip: "Jump to next user message.",
             jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} new activity ${count === 1 ? 'item' : 'items'}, jump to bottom`,
             jumpToBottomSubtitle: 'Show a button when you scroll up and new activity arrives.',
               advancedScrollTitle: 'Advanced scroll…',
