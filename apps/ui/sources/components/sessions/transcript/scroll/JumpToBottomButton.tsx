@@ -48,7 +48,7 @@ export const JumpToBottomButton = React.memo(function JumpToBottomButton(props: 
             {props.busy ? (
                 <ActivityIndicator size="small" color={theme.colors.text.primary} />
             ) : (
-                <Icon name={isBottom ? 'caret-down' : 'caret-up'} size={16} color={theme.colors.text.primary} />
+                <Icon name={isBottom ? 'caret-down' : isTop ? 'caret-double-up' : 'caret-up'} size={16} color={theme.colors.text.primary} />
             )}
         </>
     );
