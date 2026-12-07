@@ -2838,6 +2838,8 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     { name: 'auto switch is off', activeRemainingPct: 0, autoSwitch: false, running: false, switches: 0 },
     // The running-session path owns this case and names the session.
     { name: 'a session is running on it', activeRemainingPct: 0, autoSwitch: true, running: true, switches: 0 },
+    // A session that starts while the sweep checks the pool would otherwise be moved under a no-op restart.
+    { name: 'a session starts while it is checked', activeRemainingPct: 0, autoSwitch: true, running: 'late' as const, switches: 0 },
   ])('moves a pool nobody is running on when $name ($switches)', async ({ activeRemainingPct, autoSwitch, running, switches }) => {
     const now = 1_000_000;
     const serviceId = 'openai-codex';
@@ -2861,9 +2863,15 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         { profileId: 'active', status: 'connected' }, { profileId: 'backup', status: 'connected' },
       ] }),
       listConnectedServiceAuthGroups: async () => [group],
-      getConnectedServiceAuthGroup: async () => group,
+      getConnectedServiceAuthGroup: async () => {
+        if (running === 'late') registerSession();
+        return group;
+      },
     } as unknown as QuotaApi;
     const switchBeforeTurn = vi.fn(async (_input: unknown) => ({ status: 'switched', activeProfileId: 'backup', generation: 2 }));
+    const registerSession = () => coordinator.registerSpawnTarget({ pid: 123, sessionId: 'sess_1', connectedServicesBindingsRaw: {
+      v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'team', profileId: 'active' } },
+    } });
     const coordinator = new ConnectedServiceQuotasCoordinator({
       api, credentials, now: () => now, randomBytes,
       accountUsageStore: createProviderAccountUsageStore(),
@@ -2874,11 +2882,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       }) }],
       authGroupSwitchCoordinator: { switchBeforeTurn },
     });
-    if (running) {
-      coordinator.registerSpawnTarget({ pid: 123, sessionId: 'sess_1', connectedServicesBindingsRaw: {
-        v: 1, bindingsByServiceId: { [serviceId]: { source: 'connected', selection: 'group', groupId: 'team', profileId: 'active' } },
-      } });
-    }
+    if (running === true) registerSession();
 
     await coordinator.tickOnce();
 

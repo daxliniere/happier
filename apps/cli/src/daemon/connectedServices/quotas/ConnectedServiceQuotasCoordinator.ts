@@ -2859,14 +2859,14 @@ export class ConnectedServiceQuotasCoordinator {
       if (targetEligibility.status === 'no_eligible_target') {
         this.recordNoEligibleSoftSwitchTarget(targetEligibility);
         if (targetEligibility.retryAfterMs !== null) {
-          this.groupSwitchCheckAtByKey.set(key, input.now + targetEligibility.retryAfterMs);
+          this.groupSwitchCheckAtByKey.set(key, this.now() + targetEligibility.retryAfterMs);
         }
         continue;
       }
       if (targetEligibility.status === 'no_meaningfully_better_target') {
         this.recordNoMeaningfullyBetterSoftSwitchTarget(targetEligibility);
         if (targetEligibility.retryAfterMs !== null) {
-          this.groupSwitchCheckAtByKey.set(key, input.now + targetEligibility.retryAfterMs);
+          this.groupSwitchCheckAtByKey.set(key, this.now() + targetEligibility.retryAfterMs);
         }
         continue;
       }
@@ -2944,11 +2944,12 @@ export class ConnectedServiceQuotasCoordinator {
     const coordinator = this.authGroupSwitchCoordinator;
     if (!coordinator || !this.api.listConnectedServiceAuthGroups || input.spentProfileIdsByServiceId.size === 0) return;
     if (this.checkQuotaWorkGate('soft_switch').status !== 'open') return;
-    const runningGroupKeys = new Set(this.runtimeRegistry.listQuotaTargets().flatMap((target) => (
+    const readRunningGroupKeys = () => new Set(this.runtimeRegistry.listQuotaTargets().flatMap((target) => (
       extractActiveBindings(target).flatMap((entry) => (
         entry.groupId ? [this.makeGroupSwitchCheckKey({ serviceId: entry.serviceId, groupId: entry.groupId.trim() })] : []
       ))
     )));
+    const runningGroupKeys = readRunningGroupKeys();
     for (const [serviceId, spentProfileIds] of input.spentProfileIdsByServiceId) {
       const groups = await this.api.listConnectedServiceAuthGroups({ serviceId }).catch(() => {
         this.recordDiagnostic?.({ event: 'quota_work_suppressed', phase: 'soft_switch',
@@ -2974,10 +2975,12 @@ export class ConnectedServiceQuotasCoordinator {
         const eligibility = await this.resolveGroupSwitchTargetEligibility({ serviceId, groupId });
         if (eligibility.status === 'no_eligible_target') {
           this.recordNoEligibleSoftSwitchTarget(eligibility);
-          if (eligibility.retryAfterMs !== null) this.groupSwitchCheckAtByKey.set(key, input.now + eligibility.retryAfterMs);
+          if (eligibility.retryAfterMs !== null) this.groupSwitchCheckAtByKey.set(key, this.now() + eligibility.retryAfterMs);
           continue;
         }
         if (eligibility.status !== 'eligible' || (eligibility.sourceRemainingPercent ?? 100) > 0) continue;
+        // A session that started while the pool was checked now owns its switch, with its own restart rules.
+        if (readRunningGroupKeys().has(key)) continue;
         this.recordDiagnostic?.({ event: 'quota_work_requested', phase: 'soft_switch',
           reason: 'idle_group_switch_requested', serviceId, groupId, activeProfileId: observedProfileId });
         await coordinator.switchBeforeTurn({ serviceId, groupId, reason: 'soft_threshold', observedProfileId }).catch(() => {
