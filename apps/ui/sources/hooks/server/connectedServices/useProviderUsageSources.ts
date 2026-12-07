@@ -78,6 +78,9 @@ export function useProviderUsageSources(params: Readonly<{
     }), [targets, quotaViews.snapshotsByKey, nativeViews, runtimeIssues, recordIds, limitLiftedAt]);
 }
 
+// Browsers fire a longer timeout at once; a longer wait re-arms from the cap.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
+
 /**
  * A reported limit stops counting at its reset time, which no store update announces. Re-render
  * once at the earliest pending reset so every reader drops it then, not at its next unrelated change.
@@ -96,7 +99,7 @@ function useEarliestLimitLift(issues: readonly (SessionRuntimeIssueV1 | null)[])
         const arm = () => {
             const remainingMs = nextResetAtMs - nowServerMs();
             if (remainingMs < 0) setLiftedAt(nextResetAtMs);
-            else timer = setTimeout(arm, remainingMs + 1);
+            else timer = setTimeout(arm, Math.min(remainingMs + 1, MAX_TIMER_DELAY_MS));
         };
         arm();
         return () => clearTimeout(timer);
