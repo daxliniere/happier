@@ -12,6 +12,7 @@ import { t } from '@/text';
 import { Text, TextInput } from '@/components/ui/text/Text';
 import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
 import { Icon } from '@/components/ui/icons/Icon';
+import { TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS } from '@/components/sessions/transcript/scroll/transcriptFollowHold';
 import { storage, useSession } from '@/sync/domains/state/storage';
 import { normalizeToolNameForView } from '@/components/tools/normalization/policy/normalizeToolNameForView';
 
@@ -338,7 +339,7 @@ export const ExitPlanToolView = React.memo<ToolViewProps>(({ tool, sessionId, in
                 ) : canInteract ? (
                     <>
                         {isRequestingChanges ? (
-                            <View style={styles.feedbackContainer}>
+                            <View style={styles.feedbackContainer} {...TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS}>
                                 <TextInput
                                     testID="exit-plan-request-changes-input"
                                     style={styles.feedbackInput}
@@ -385,7 +386,7 @@ export const ExitPlanToolView = React.memo<ToolViewProps>(({ tool, sessionId, in
                                 </View>
                             </View>
                         ) : (
-                            <View style={styles.actionsContainer}>
+                            <View style={styles.actionsContainer} {...TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS}>
                                 <TouchableOpacity
                                     testID="exit-plan-reject"
                                     style={[
