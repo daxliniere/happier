@@ -8622,6 +8622,8 @@ settingsSession: {
             jumpToBottomButtonLabel: 'Zum Ende springen',
             jumpToTopButtonLabel: 'Zum Anfang springen',
             jumpToTopButtonLoadingLabel: 'Verlauf wird geladen…',
+            jumpToMessageButtonLabel: "Zur Nachricht springen",
+            jumpToMessageButtonTooltip: "Zur nächsten Benutzernachricht springen.",
             jumpToBottomButtonNewActivityLabel: ({ count }: { count: number }) => `${count} neue Aktivität ${count === 1 ? 'Eintrag' : 'Einträge'}, zum Ende springen`,
             jumpToBottomSubtitle: 'Einen Button zeigen, wenn du nach oben scrollst und neue Aktivität eintrifft.',
               advancedScrollTitle: 'Erweitertes Scrollen…',

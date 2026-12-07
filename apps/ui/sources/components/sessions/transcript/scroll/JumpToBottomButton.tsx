@@ -6,26 +6,52 @@ import { GlassPanel } from '@/components/ui/glass/GlassPanel';
 import { Text } from '@/components/ui/text/Text';
 import { t } from '@/text';
 import { Icon } from '@/components/ui/icons/Icon';
+import { PressableSurface } from '@/components/ui/interaction/PressableSurface';
 
-// Serves both ends of the transcript: `direction="top"` is the "Jump to top" pill, whose `busy`
-// state shows while older history is paged in. Pressing it while busy cancels the load.
+// Serves three pills: `direction="top"` is "Jump to top" (its `busy` state shows while older
+// history is paged in; pressing it while busy cancels the load); `direction="message"` is "Jump to
+// message" (up caret, hover `tooltip`, same busy behaviour); `direction="bottom"` is the live-tail pill.
 export const JumpToBottomButton = React.memo(function JumpToBottomButton(props: {
     count: number;
     onPress: () => void;
     busy?: boolean;
-    direction?: 'top' | 'bottom';
+    direction?: 'top' | 'bottom' | 'message';
     presentation?: 'standard' | 'activity';
+    tooltip?: string;
     testID?: string;
 }) {
     const { theme, rt } = useUnistyles();
     const isTop = props.direction === 'top';
+    const isMessage = props.direction === 'message';
+    const isBottom = !isTop && !isMessage;
     const label = isTop
         ? t(props.busy ? 'settingsSession.transcript.jumpToTopButtonLoadingLabel' : 'settingsSession.transcript.jumpToTopButtonLabel')
-        : t('settingsSession.transcript.jumpToBottomButtonLabel');
-    const accessibilityLabel = !isTop && props.count > 0
+        : isMessage
+            ? t('settingsSession.transcript.jumpToMessageButtonLabel')
+            : t('settingsSession.transcript.jumpToBottomButtonLabel');
+    const accessibilityLabel = isBottom && props.count > 0
         ? t('settingsSession.transcript.jumpToBottomButtonNewActivityLabel', { count: props.count })
         : label;
     const compact = props.presentation === 'activity' || rt.breakpoint === 'xs' || rt.breakpoint === 'sm' || rt.breakpoint === 'md';
+    const body = (
+        <>
+            {isBottom && props.count > 0 ? (
+                <View style={styles.badge}>
+                    <Text style={styles.badgeText}>{String(props.count)}</Text>
+                </View>
+            ) : null}
+            {!compact ? (
+                <Text style={styles.label} numberOfLines={1}>
+                    {label}
+                </Text>
+            ) : null}
+            {props.busy ? (
+                <ActivityIndicator size="small" color={theme.colors.text.primary} />
+            ) : (
+                <Icon name={isBottom ? 'caret-down' : 'caret-up'} size={16} color={theme.colors.text.primary} />
+            )}
+        </>
+    );
     return (
         <GlassPanel
             // Match the tab bar's glass look: default solid fill (surface.base), not a
@@ -34,29 +60,28 @@ export const JumpToBottomButton = React.memo(function JumpToBottomButton(props: 
             shadowLevel={2}
             innerShadow={false}
         >
-            <Pressable
-                testID={props.testID}
-                onPress={props.onPress}
-                accessibilityRole="button"
-                accessibilityLabel={accessibilityLabel}
-                style={({ pressed }) => [styles.row, compact && styles.compactRow, pressed && { opacity: 0.92 }]}
-            >
-                {!isTop && props.count > 0 ? (
-                    <View style={styles.badge}>
-                        <Text style={styles.badgeText}>{String(props.count)}</Text>
-                    </View>
-                ) : null}
-                {!compact ? (
-                    <Text style={styles.label} numberOfLines={1}>
-                        {label}
-                    </Text>
-                ) : null}
-                {props.busy ? (
-                    <ActivityIndicator size="small" color={theme.colors.text.primary} />
-                ) : (
-                    <Icon name={isTop ? 'caret-up' : 'caret-down'} size={16} color={theme.colors.text.primary} />
-                )}
-            </Pressable>
+            {isMessage ? (
+                <PressableSurface
+                    testID={props.testID}
+                    onPress={props.onPress}
+                    accessibilityLabel={accessibilityLabel}
+                    accessibilityHint={props.tooltip}
+                    webTooltip={props.tooltip}
+                    style={[styles.row, compact && styles.compactRow]}
+                >
+                    {body}
+                </PressableSurface>
+            ) : (
+                <Pressable
+                    testID={props.testID}
+                    onPress={props.onPress}
+                    accessibilityRole="button"
+                    accessibilityLabel={accessibilityLabel}
+                    style={({ pressed }) => [styles.row, compact && styles.compactRow, pressed && { opacity: 0.92 }]}
+                >
+                    {body}
+                </Pressable>
+            )}
         </GlassPanel>
     );
 });

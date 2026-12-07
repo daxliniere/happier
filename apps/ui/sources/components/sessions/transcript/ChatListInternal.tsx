@@ -171,6 +171,7 @@ import {
 import { waitForNextTranscriptVisualUpdate } from '@/components/sessions/transcript/pagination/waitForNextTranscriptVisualUpdate';
 import { TranscriptFirstPaintPlaceholder } from '@/components/sessions/transcript/TranscriptFirstPaintPlaceholder';
 import { JumpToBottomButton } from '@/components/sessions/transcript/scroll/JumpToBottomButton';
+import { t } from '@/text';
 import { ComposerKeyboardFloatingInset } from '@/components/sessions/keyboardAvoidance';
 import { TranscriptNavigationRail } from '@/components/sessions/transcript/navigation/TranscriptNavigationRail';
 import { TranscriptFind } from '@/components/sessions/transcript/find/TranscriptFind';
@@ -2280,6 +2281,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         handleTranscriptNavigationRailJump,
         jumpToBottom,
         jumpToBottomAffordance,
+        jumpToNextUserMessage,
         jumpToTop,
         jumpToTopAffordance,
         jumpToTopLoading,
@@ -2567,6 +2569,19 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
             onPress={() => { fireAndForget(jumpToTop(), { tag: 'ChatListInternal.jumpToTop' }); }}
         />
     );
+    // Shares the top affordance's visibility: it is an "up" control for the same transcript span.
+    const jumpToMessageButton = (
+        <JumpToBottomButton
+            testID="transcript-jump-to-message"
+            count={0}
+            busy={jumpToTopLoading}
+            direction="message"
+            tooltip={t('settingsSession.transcript.jumpToMessageButtonTooltip')}
+            onPress={() => { fireAndForget(jumpToNextUserMessage(), { tag: 'ChatListInternal.jumpToNextUserMessage' }); }}
+        />
+    );
+    // Web stacks the up pills above the live-tail pill; native keeps them under the top edge.
+    const jumpBottomStackOffset = jumpToBottomAffordance.isVisible ? 52 : 0;
     return (
         <SessionTranscriptAgentAttributionProvider value={agentAttributionIndex}>
         <TranscriptMotionProvider sessionKey={props.sessionId} config={motionConfig}>
@@ -2635,20 +2650,37 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
                 ) : null}
                 {jumpToTopAffordance.isVisible ? (
                     Platform.OS === 'web' ? (
-                        <ComposerKeyboardFloatingInset
-                            testID="transcript-jump-to-top-keyboard-offset"
-                            baseBottom={jumpControlBaseBottom + (jumpToBottomAffordance.isVisible ? 52 : 0)}
-                            style={{ position: 'absolute', right: 12 }}
-                        >
-                            {jumpToTopButton}
-                        </ComposerKeyboardFloatingInset>
+                        <>
+                            <ComposerKeyboardFloatingInset
+                                testID="transcript-jump-to-message-keyboard-offset"
+                                baseBottom={jumpControlBaseBottom + jumpBottomStackOffset}
+                                style={{ position: 'absolute', right: 12 }}
+                            >
+                                {jumpToMessageButton}
+                            </ComposerKeyboardFloatingInset>
+                            <ComposerKeyboardFloatingInset
+                                testID="transcript-jump-to-top-keyboard-offset"
+                                baseBottom={jumpControlBaseBottom + jumpBottomStackOffset + 52}
+                                style={{ position: 'absolute', right: 12 }}
+                            >
+                                {jumpToTopButton}
+                            </ComposerKeyboardFloatingInset>
+                        </>
                     ) : (
-                        <View
-                            testID="transcript-jump-to-top-keyboard-offset"
-                            style={{ position: 'absolute', top: 12, right: 12 }}
-                        >
-                            {jumpToTopButton}
-                        </View>
+                        <>
+                            <View
+                                testID="transcript-jump-to-top-keyboard-offset"
+                                style={{ position: 'absolute', top: 12, right: 12 }}
+                            >
+                                {jumpToTopButton}
+                            </View>
+                            <View
+                                testID="transcript-jump-to-message-keyboard-offset"
+                                style={{ position: 'absolute', top: 64, right: 12 }}
+                            >
+                                {jumpToMessageButton}
+                            </View>
+                        </>
                     )
                 ) : null}
                 {jumpToBottomAffordance.isVisible ? (
