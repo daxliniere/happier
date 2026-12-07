@@ -88,6 +88,65 @@ describe('provider ring refresh', () => {
         } finally { storage.setState(previous); vi.useRealTimers(); }
     });
 
+    describe('lift timing and targets', () => {
+        const context = { credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
+            resolveAccountMode: async () => 'plain' as const };
+        const metadata = { flavor: 'claude', path: '/repo', host: 'test' };
+        const limitIssue = (occurredAt: number, usageLimit: Partial<NonNullable<SessionRuntimeIssueV1['usageLimit']>>): SessionRuntimeIssueV1 => ({
+            v: 1, scope: 'primary_session', status: 'failed', code: 'usage_limit', source: 'usage_limit', provider: 'claude', occurredAt,
+            usageLimit: { v: 1, resetAtMs: null, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait', ...usageLimit },
+        });
+        const accountRef = (profileId: string, nowMs: number) => ({ quotaSnapshotRef: { serviceId: 'claude-subscription' as const, profileId, fetchedAtMs: nowMs } });
+        const refreshedProfiles = () => api.quotaPlain.mock.calls.map((call) => (call[1] as { profileId: string }).profileId);
+        let previous: ReturnType<typeof storage.getState>;
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+            previous = storage.getState();
+            return () => { storage.setState(previous); vi.useRealTimers(); };
+        });
+
+        it('schedules a limit that only says how long to wait', async () => {
+            const nowMs = Date.now();
+            storage.setState({ isDataReady: true, sessions: { waiting: createSessionFixture({ id: 'waiting', metadata,
+                lastRuntimeIssue: limitIssue(nowMs, { retryAfterMs: 60_000, ...accountRef('Relative', nowMs) }) }) } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(refreshedProfiles()).toEqual(['Relative']);
+            } finally { await hook.unmount(); }
+        });
+
+        it('never treats a report already past its reset as a lift, even after other reports change', async () => {
+            const nowMs = Date.now();
+            storage.setState({ isDataReady: true, sessions: { old: createSessionFixture({ id: 'old', metadata,
+                lastRuntimeIssue: limitIssue(nowMs - 120_000, { resetAtMs: nowMs - 60_000, ...accountRef('Old', nowMs) }) }) } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => storage.setState((state) => ({ sessions: { ...state.sessions, fresh: createSessionFixture({
+                    id: 'fresh', metadata, lastRuntimeIssue: limitIssue(nowMs, { resetAtMs: nowMs + 3_600_000, ...accountRef('Fresh', nowMs) }),
+                }) } })));
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual([]);
+            } finally { await hook.unmount(); }
+        });
+
+        it('waits to refresh a lifted limit until its account is known', async () => {
+            const nowMs = Date.now();
+            const unknown = createSessionFixture({ id: 'unknown', metadata,
+                lastRuntimeIssue: limitIssue(nowMs, { resetAtMs: nowMs + 60_000 }) });
+            storage.setState({ isDataReady: true, sessions: { unknown } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(api.accountPlain).not.toHaveBeenCalled();
+                await act(async () => storage.setState({ sessions: { unknown: { ...unknown, metadata: { ...metadata,
+                    providerAccountUsageRefsV1: { v: 1, recordIds: ['paug_v1_abcdefgh'], updatedAtMs: nowMs } } } } }));
+                await flushHookEffects();
+                expect(api.accountPlain).toHaveBeenCalledTimes(1);
+            } finally { await hook.unmount(); }
+        });
+    });
+
     it('automatic requests omit inactive configured providers and wait for an exhausted account reset', async () => {
         vi.useFakeTimers();
         try {

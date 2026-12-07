@@ -115,8 +115,7 @@ function selectAutomaticTargets(context: ProviderUsageRefreshContext): readonly 
         const issue = target.usageLimitIssue;
         const applicableSnapshotResetAtMs = snapshotResetAtMs != null && snapshotResetAtMs > (issue?.occurredAt ?? 0)
             ? snapshotResetAtMs : null;
-        const resetAtMs = issue?.usageLimit?.resetAtMs ?? (issue?.usageLimit?.retryAfterMs != null
-            ? issue.occurredAt + issue.usageLimit.retryAfterMs : applicableSnapshotResetAtMs);
+        const resetAtMs = (issue ? readUsageLimitResetAtMs(issue) : null) ?? applicableSnapshotResetAtMs;
         // A newer healthy observation can clear a failure; until then its reset is authoritative even without cached meters.
         // Cached exhausted windows can supply the reset when the failure itself had no timing.
         const issueExhausted = issue && latestHealthyObservationAtMs <= issue.occurredAt && (resetAtMs == null || resetAtMs > nowMs);
@@ -130,6 +129,16 @@ function selectAutomaticTargets(context: ProviderUsageRefreshContext): readonly 
         && !target.recordIds.some((recordId) => blockedRecords.has(recordId))
     ));
 }
+
+/** When a reported limit ends: its reset time, else the wait it named counted from the report. */
+function readUsageLimitResetAtMs(issue: SessionRuntimeIssueV1): number | null {
+    const limit = issue.usageLimit;
+    if (typeof limit?.resetAtMs === 'number') return limit.resetAtMs;
+    return typeof limit?.retryAfterMs === 'number' ? issue.occurredAt + limit.retryAfterMs : null;
+}
+
+// Browsers fire a longer timeout at once; a longer wait re-arms from the cap.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 type UsageLimitWatch = Readonly<{ target: ProviderUsageRefreshTarget; resetAtMs: number | null }>;
 
@@ -157,7 +166,7 @@ export function collectUsageLimitWatches(
                     : bound ? { serviceId: bound.serviceId, profileId: bound.profileId } : null,
                 recordIds: readProviderAccountUsageRecordIdsFromMetadata(session.metadata),
             },
-            resetAtMs: typeof limit.resetAtMs === 'number' ? limit.resetAtMs : null,
+            resetAtMs: readUsageLimitResetAtMs(issue),
         });
     }
     return watches;
@@ -183,14 +192,16 @@ export function useRefreshWhenUsageLimitsLift(context: ProviderUsageRefreshConte
         collectUsageLimitWatches(state.sessions, connectedServices),
     ));
     const watchesRef = React.useRef<ReadonlyMap<string, UsageLimitWatch>>(new Map());
-    // Lifts seen while nobody is signed in or quotas are off; sent once a context exists.
+    // Reports first seen before their reset; one already past its reset is old news, not a lift.
+    const liveKeysRef = React.useRef(new Set<string>());
+    // Lifts seen while nobody is signed in, quotas are off or the account is not known yet.
     const pendingRef = React.useRef(new Map<string, UsageLimitWatch>());
     const contextRef = React.useRef(context);
     contextRef.current = context;
     const lift = React.useCallback((key: string, watch: UsageLimitWatch) => {
         if (refreshedLimitKeys.has(key)) return;
         const liveContext = contextRef.current;
-        if (!liveContext) {
+        if (!liveContext || (!watch.target.connectedProfileRef && watch.target.recordIds.length === 0)) {
             pendingRef.current.set(key, watch);
             return;
         }
@@ -204,9 +215,16 @@ export function useRefreshWhenUsageLimitsLift(context: ProviderUsageRefreshConte
     }, [context, lift]);
     React.useEffect(() => {
         const current = new Map<string, UsageLimitWatch>(JSON.parse(serialized) as [string, UsageLimitWatch][]);
-        const previousKeys = new Set(watchesRef.current.keys());
+        const nowMs = nowServerMs();
         for (const [key, watch] of watchesRef.current) {
-            if (!current.has(key)) lift(key, watch);
+            if (current.has(key)) continue;
+            liveKeysRef.current.delete(key);
+            lift(key, watch);
+        }
+        for (const [key, watch] of current) {
+            if (!watchesRef.current.has(key) && watch.resetAtMs !== null && watch.resetAtMs > nowMs) liveKeysRef.current.add(key);
+            // A lift still waiting for its account retries with the Session's current target.
+            if (pendingRef.current.has(key)) lift(key, watch);
         }
         watchesRef.current = current;
         const timers: ReturnType<typeof setTimeout>[] = [];
@@ -217,13 +235,10 @@ export function useRefreshWhenUsageLimitsLift(context: ProviderUsageRefreshConte
                 lift(key, watch);
                 return;
             }
-            timers.push(setTimeout(() => arm(key, watch, resetAtMs), remainingMs + 1));
+            timers.push(setTimeout(() => arm(key, watch, resetAtMs), Math.min(remainingMs + 1, MAX_TIMER_DELAY_MS)));
         };
-        const nowMs = nowServerMs();
         for (const [key, watch] of current) {
-            // A report whose reset had already passed when first seen is an old one, not a lift.
-            if (watch.resetAtMs === null || refreshedLimitKeys.has(key)) continue;
-            if (watch.resetAtMs > nowMs || previousKeys.has(key)) arm(key, watch, watch.resetAtMs);
+            if (watch.resetAtMs !== null && liveKeysRef.current.has(key) && !refreshedLimitKeys.has(key)) arm(key, watch, watch.resetAtMs);
         }
         return () => timers.forEach(clearTimeout);
     }, [serialized, lift]);
