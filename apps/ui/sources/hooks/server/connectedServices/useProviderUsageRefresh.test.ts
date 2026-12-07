@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ConnectedServiceQuotaReadMetadata } from '@/sync/api/account/connectedServiceQuotaReadMetadata';
-import { flushHookEffects } from '@/dev/testkit';
-import { collectAutomaticProviderUsageRefreshTargets, runProviderUsageRefresh } from './useProviderUsageRefresh';
+import { createSessionFixture, flushHookEffects, renderHook } from '@/dev/testkit';
+import { act } from 'react-test-renderer';
+import { storage } from '@/sync/domains/state/storageStore';
+import { collectAutomaticProviderUsageRefreshTargets, runProviderUsageRefresh, useRefreshWhenUsageLimitsLift } from './useProviderUsageRefresh';
 import { __resetConnectedServiceQuotaSnapshotStore, buildQuotaSnapshotScopeKey, ensureQuotaSnapshotLoaded } from '@/sync/domains/connectedServices/connectedServiceQuotaSnapshotStore';
 import { __resetProviderAccountUsageSnapshotCache, writeProviderAccountUsageSnapshotToCache } from '@/sync/domains/connectedServices/accountUsage/cache';
 import { buildProviderAccountUsageRecordId, ConnectedServiceQuotaSnapshotV1Schema, ProviderAccountUsageSnapshotV1Schema, type ConnectedServiceQuotaSnapshotV1, type SessionRuntimeIssueV1 } from '@happier-dev/protocol';
@@ -24,6 +26,143 @@ describe('provider ring refresh', () => {
         __resetConnectedServiceQuotaSnapshotStore();
         __resetProviderAccountUsageSnapshotCache();
     });
+    it('asks for an account\'s figures once when its limit resets, and when a continued session clears it', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        const previous = storage.getState();
+        const nowMs = Date.now();
+        const issueFor = (profileId: string, resetAtMs: number): SessionRuntimeIssueV1 => ({
+            v: 1, scope: 'primary_session', status: 'failed', code: 'usage_limit', source: 'usage_limit',
+            provider: 'claude', occurredAt: nowMs,
+            usageLimit: { v: 1, resetAtMs, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait',
+                quotaSnapshotRef: { serviceId: 'claude-subscription', profileId, fetchedAtMs: nowMs } },
+        });
+        const metadata = { flavor: 'claude', path: '/repo', host: 'test' };
+        const resetting = createSessionFixture({ id: 'resetting', metadata, lastRuntimeIssue: issueFor('Claude1', nowMs + 60_000) });
+        const resuming = createSessionFixture({ id: 'resuming', metadata, lastRuntimeIssue: issueFor('Claude2', nowMs + 3_600_000) });
+        storage.setState({ isDataReady: true, sessions: { resetting, resuming } });
+        const context = { credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
+            resolveAccountMode: async () => 'plain' as const };
+        const refreshedProfiles = () => api.quotaPlain.mock.calls.map((call) => (call[1] as { profileId: string }).profileId);
+        try {
+            const first = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            const second = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual([]);
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(refreshedProfiles()).toEqual(['Claude1']);
+                await act(async () => storage.setState((state) => ({ sessions: {
+                    ...state.sessions, resuming: { ...resuming, lastRuntimeIssue: null },
+                } })));
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual(['Claude1', 'Claude2']);
+            } finally { await first.unmount(); await second.unmount(); }
+        } finally { storage.setState(previous); vi.useRealTimers(); }
+    });
+
+    it('keeps a limit that lifts while signed out, and refreshes it once a session context exists', async () => {
+        vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+        const previous = storage.getState();
+        const nowMs = Date.now();
+        storage.setState({ isDataReady: true, sessions: { limited: createSessionFixture({
+            id: 'limited', metadata: { flavor: 'claude', path: '/repo', host: 'test' }, lastRuntimeIssue: {
+                v: 1, scope: 'primary_session', status: 'failed', code: 'usage_limit', source: 'usage_limit',
+                provider: 'claude', occurredAt: nowMs,
+                usageLimit: { v: 1, resetAtMs: nowMs + 60_000, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait',
+                    quotaSnapshotRef: { serviceId: 'claude-subscription', profileId: 'Signed-out', fetchedAtMs: nowMs } },
+            },
+        }) } });
+        const context = { credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
+            resolveAccountMode: async () => 'plain' as const };
+        let current: typeof context | null = null;
+        try {
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(current));
+            try {
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(api.quotaPlain).not.toHaveBeenCalled();
+                current = context;
+                await hook.rerender();
+                await flushHookEffects();
+                expect(api.quotaPlain.mock.calls.map((call) => (call[1] as { profileId: string }).profileId)).toEqual(['Signed-out']);
+            } finally { await hook.unmount(); }
+        } finally { storage.setState(previous); vi.useRealTimers(); }
+    });
+
+    describe('lift timing and targets', () => {
+        const context = { credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
+            resolveAccountMode: async () => 'plain' as const };
+        const metadata = { flavor: 'claude', path: '/repo', host: 'test' };
+        const limitIssue = (occurredAt: number, usageLimit: Partial<NonNullable<SessionRuntimeIssueV1['usageLimit']>>): SessionRuntimeIssueV1 => ({
+            v: 1, scope: 'primary_session', status: 'failed', code: 'usage_limit', source: 'usage_limit', provider: 'claude', occurredAt,
+            usageLimit: { v: 1, resetAtMs: null, retryAfterMs: null, quotaScope: 'account', recoverability: 'wait', ...usageLimit },
+        });
+        const accountRef = (profileId: string, nowMs: number) => ({ quotaSnapshotRef: { serviceId: 'claude-subscription' as const, profileId, fetchedAtMs: nowMs } });
+        const refreshedProfiles = () => api.quotaPlain.mock.calls.map((call) => (call[1] as { profileId: string }).profileId);
+        let previous: ReturnType<typeof storage.getState>;
+        beforeEach(() => {
+            vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+            previous = storage.getState();
+            return () => { storage.setState(previous); vi.useRealTimers(); };
+        });
+
+        it('schedules a limit that only says how long to wait', async () => {
+            const nowMs = Date.now();
+            storage.setState({ isDataReady: true, sessions: { waiting: createSessionFixture({ id: 'waiting', metadata,
+                lastRuntimeIssue: limitIssue(nowMs, { retryAfterMs: 60_000, ...accountRef('Relative', nowMs) }) }) } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(refreshedProfiles()).toEqual(['Relative']);
+            } finally { await hook.unmount(); }
+        });
+
+        it('never treats a report already past its reset as a lift, even after other reports change', async () => {
+            const nowMs = Date.now();
+            storage.setState({ isDataReady: true, sessions: { old: createSessionFixture({ id: 'old', metadata,
+                lastRuntimeIssue: limitIssue(nowMs - 120_000, { resetAtMs: nowMs - 60_000, ...accountRef('Old', nowMs) }) }) } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => storage.setState((state) => ({ sessions: { ...state.sessions, fresh: createSessionFixture({
+                    id: 'fresh', metadata, lastRuntimeIssue: limitIssue(nowMs, { resetAtMs: nowMs + 3_600_000, ...accountRef('Fresh', nowMs) }),
+                }) } })));
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual([]);
+            } finally { await hook.unmount(); }
+        });
+
+        it('keeps waiting when a session reports the same limit again', async () => {
+            const nowMs = Date.now();
+            const limited = createSessionFixture({ id: 'limited', metadata,
+                lastRuntimeIssue: limitIssue(nowMs, { resetAtMs: nowMs + 3_600_000, ...accountRef('Again', nowMs) }) });
+            storage.setState({ isDataReady: true, sessions: { limited } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => storage.setState({ sessions: { limited: { ...limited,
+                    lastRuntimeIssue: limitIssue(nowMs + 1_000, { resetAtMs: nowMs + 3_600_000, ...accountRef('Again', nowMs) }) } } }));
+                await flushHookEffects();
+                expect(refreshedProfiles()).toEqual([]);
+                await act(async () => { await vi.advanceTimersByTimeAsync(3_600_001); });
+                expect(refreshedProfiles()).toEqual(['Again']);
+            } finally { await hook.unmount(); }
+        });
+
+        it('waits to refresh a lifted limit until its account is known', async () => {
+            const nowMs = Date.now();
+            const unknown = createSessionFixture({ id: 'unknown', metadata,
+                lastRuntimeIssue: limitIssue(nowMs, { resetAtMs: nowMs + 60_000 }) });
+            storage.setState({ isDataReady: true, sessions: { unknown } });
+            const hook = await renderHook(() => useRefreshWhenUsageLimitsLift(context));
+            try {
+                await act(async () => { await vi.advanceTimersByTimeAsync(60_001); });
+                expect(api.accountPlain).not.toHaveBeenCalled();
+                await act(async () => storage.setState({ sessions: { unknown: { ...unknown, metadata: { ...metadata,
+                    providerAccountUsageRefsV1: { v: 1, recordIds: ['paug_v1_abcdefgh'], updatedAtMs: nowMs } } } } }));
+                await flushHookEffects();
+                expect(api.accountPlain).toHaveBeenCalledTimes(1);
+            } finally { await hook.unmount(); }
+        });
+    });
+
     it('automatic requests omit inactive configured providers and wait for an exhausted account reset', async () => {
         vi.useFakeTimers();
         try {
