@@ -34,8 +34,6 @@ export type ActionOperationActivityButtonViewProps = Readonly<{
     tintColor?: string;
     buttonSize?: number;
     iconSize?: number;
-    /** Row width to occupy when narrower than the button; the touch target keeps its size. */
-    layoutWidth?: number;
     testID?: string;
 }>;
 
@@ -57,7 +55,6 @@ type ActionOperationActivityButtonChromeProps = Readonly<{
     tintColor?: string;
     buttonSize?: number;
     iconSize?: number;
-    layoutWidth?: number;
     testID?: string;
 }>;
 
@@ -81,21 +78,15 @@ const ActionOperationActivityButtonChrome = React.memo(function ActionOperationA
     const tintColor = props.tintColor ?? theme.colors.chrome.header.foreground;
     const accessibilityLabel = t('inbox.updates');
     return (
-        <View
-            ref={anchorRef}
-            collapsable={false}
-            style={[
-                styles.anchor,
-                // Overlapping the neighbours, rather than shrinking the button, keeps the touch target.
-                props.layoutWidth != null ? { marginHorizontal: (props.layoutWidth - (props.buttonSize ?? 44)) / 2 } : null,
-            ]}
-        >
+        <View ref={anchorRef} collapsable={false} style={styles.anchor}>
             <PressableSurface
                 testID={props.testID ?? 'action-operation-activity-button'}
                 accessibilityRole="button"
                 accessibilityLabel={accessibilityLabel}
                 webTooltip={accessibilityLabel}
                 focusRingRadius={(props.buttonSize ?? 44) / 2}
+                // A smaller button keeps a 44pt touch target, as the other header buttons do with hitSlop.
+                hitSlop={Math.max(0, (44 - (props.buttonSize ?? 44)) / 2)}
                 accessibilityState={{ expanded: open }}
                 onPress={(event) => {
                     if (!open) props.onOpen();
@@ -263,7 +254,6 @@ export const ActionOperationActivityButtonView = React.memo(function ActionOpera
             tintColor={props.tintColor}
             buttonSize={props.buttonSize}
             iconSize={props.iconSize}
-            layoutWidth={props.layoutWidth}
             testID={props.testID}
         />
     );
@@ -293,7 +283,6 @@ export const ActionOperationActivityButton = React.memo(function ActionOperation
     tintColor?: string;
     buttonSize?: number;
     iconSize?: number;
-    layoutWidth?: number;
     testID?: string;
 }>) {
     const accountId = useActiveServerAccountScope()?.accountId ?? '';
@@ -312,7 +301,6 @@ export const ActionOperationActivityButton = React.memo(function ActionOperation
             tintColor={props.tintColor}
             buttonSize={props.buttonSize}
             iconSize={props.iconSize}
-            layoutWidth={props.layoutWidth}
             testID={props.testID}
         />
     );
