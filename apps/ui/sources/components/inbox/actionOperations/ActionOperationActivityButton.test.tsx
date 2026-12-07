@@ -72,13 +72,13 @@ function operation(overrides: Partial<ActionOperationSnapshotV1> = {}): ActionOp
 }
 
 describe('ActionOperationActivityButtonView', () => {
-    it('can take less row width than its touch target without shrinking the target', async () => {
+    it('keeps a 44pt touch target when drawn at the 32pt header button size', async () => {
         const { ActionOperationActivityButtonView } = await import('./ActionOperationActivityButton');
         const screen = await renderScreen(
             <ActionOperationActivityButtonView
                 operations={[operation()]}
                 hasAttention={true}
-                layoutWidth={32}
+                buttonSize={32}
                 observationForOperation={() => 'available'}
                 contextForOperation={() => null}
                 onOpenOperation={() => {}}
@@ -87,11 +87,10 @@ describe('ActionOperationActivityButtonView', () => {
         );
         const flatten = (style: unknown) => Object.assign({}, ...[
             typeof style === 'function' ? style({ pressed: false }) : style,
-        ].flat(Infinity)) as { width?: number; height?: number; marginHorizontal?: number };
+        ].flat(Infinity)) as { width?: number; height?: number };
         const button = screen.findByTestId('action-operation-activity-button')!;
-        expect(flatten(button.props.style)).toMatchObject({ width: 44, height: 44 });
-        const anchor = screen.root.findAll((node) => String(node.type) === 'View' && flatten(node.props.style).marginHorizontal !== undefined);
-        expect(anchor.map((node) => flatten(node.props.style).marginHorizontal)).toEqual([-6]);
+        expect(flatten(button.props.style)).toMatchObject({ width: 32, height: 32 });
+        expect(button.props.hitSlop).toBe(6);
     });
 
     it('stays absent when there is no active or unseen operation', async () => {
