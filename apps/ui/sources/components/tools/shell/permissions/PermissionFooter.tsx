@@ -13,6 +13,7 @@ import { formatPermissionRequestSummary } from '@happier-dev/protocol';
 import { Text } from '@/components/ui/text/Text';
 import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
 import { createPermissionActionDispatchGuard } from './permissionActionDispatchGuard';
+import { TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS } from '@/components/sessions/transcript/scroll/transcriptFollowHold';
 import { useHistoricalTranscriptAgentId } from '@/components/sessions/transcript/attribution/SessionTranscriptAgentAttributionContext';
 
 
@@ -646,7 +647,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
     // Render Codex-style decision buttons if the agent uses the Codex decision protocol.
     if (copy.protocol === 'codexDecision') {
         return (
-            <View style={[styles.container, embedded ? styles.containerEmbedded : styles.containerStandalone]}>
+            <View style={[styles.container, embedded ? styles.containerEmbedded : styles.containerStandalone]} {...TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS}>
                 <View style={styles.buttonContainer}>
                     {/* Decision protocol: Yes button */}
                     <TouchableOpacity
@@ -826,7 +827,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
         && isBroadShellGrantEligible(commandForShell)
         && Boolean(commandForShell.trim().split(/\s+/).filter(Boolean)[0]);
     return (
-        <View style={[styles.container, embedded ? styles.containerEmbedded : styles.containerStandalone]}>
+        <View style={[styles.container, embedded ? styles.containerEmbedded : styles.containerStandalone]} {...TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS}>
             <View style={styles.buttonContainer}>
                 <TouchableOpacity
                     testID="permission-footer.allow"
