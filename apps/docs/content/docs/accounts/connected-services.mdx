@@ -576,7 +576,9 @@ Each profile detail view lets you:
 - pin specific meters so the same meters appear as summary badges elsewhere in the UI
 
 Usage is re-checked automatically. When a session's turn ends, the connected
-accounts it ran on are re-checked straight away, because a turn is when their usage changes. While
+accounts it ran on are re-checked straight away, because a turn is when their usage changes. Each
+account is re-checked this way at most once every five minutes, so a run of short turns does not
+provoke the provider's rate limits. While
 the app is open, every account is also re-checked every three hours, to catch use
 outside Happier; change this under **Settings → Usage → Usage auto-refresh (minutes)**. A used-up
 account is not re-checked until its reset time. Tapping the usage rings re-checks

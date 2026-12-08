@@ -4,23 +4,47 @@ import type { ConnectedServiceRuntimeBindingIdentity } from '../runtimeRegistry/
 
 type TurnLifecycleEvent = 'prompt_or_steer' | 'task_started' | 'assistant_message_end' | 'turn_cancelled';
 
+type TurnEndBinding = Pick<ConnectedServiceRuntimeBindingIdentity, 'serviceId' | 'profileId' | 'groupId' | 'generation'>;
+
+/** Shortest gap between two turn-end re-checks of one account, so a run of short turns cannot provoke rate limits. */
+export const TURN_END_USAGE_REFRESH_MIN_INTERVAL_MS = 5 * 60_000;
+
 /**
- * The accounts to re-check when a Session's turn ends. A turn is the only Happier activity that
+ * Picks the accounts to re-check when a Session's turn ends. A turn is the only Happier activity that
  * consumes usage, so its end is when the account's figures can have changed; the quota loop treats
- * these sources as a forced refresh, ahead of the provider's routine poll interval.
+ * these sources as a forced refresh, ahead of the provider's routine poll interval. Each account is
+ * re-checked at most once per `minIntervalMs`, across all Sessions; a provider's own failure backoff
+ * still applies on top.
  */
-export function readTurnEndUsageRefreshSources(input: Readonly<{
-  event: TurnLifecycleEvent;
-  bindings: ReadonlyArray<Pick<ConnectedServiceRuntimeBindingIdentity, 'serviceId' | 'profileId' | 'groupId' | 'generation'>>;
-}>): ConnectedServiceUsageSourceV1[] {
-  if (input.event !== 'assistant_message_end' && input.event !== 'turn_cancelled') return [];
-  return input.bindings.map((binding): ConnectedServiceUsageSourceV1 => (binding.groupId
-    ? {
-      serviceId: binding.serviceId,
-      profileId: binding.profileId,
-      bindingKind: 'group_member',
-      groupId: binding.groupId,
-      ...(binding.generation != null ? { groupGeneration: binding.generation } : {}),
+export function createTurnEndUsageRefreshSources(options: Readonly<{
+  minIntervalMs?: number;
+  now?: () => number;
+}> = {}): (input: Readonly<{ event: TurnLifecycleEvent; bindings: ReadonlyArray<TurnEndBinding> }>) => ConnectedServiceUsageSourceV1[] {
+  const minIntervalMs = options.minIntervalMs ?? TURN_END_USAGE_REFRESH_MIN_INTERVAL_MS;
+  const now = options.now ?? Date.now;
+  const lastRefreshAtByAccount = new Map<string, number>();
+
+  return (input) => {
+    if (input.event !== 'assistant_message_end' && input.event !== 'turn_cancelled') return [];
+    const nowMs = now();
+    for (const [account, refreshedAtMs] of lastRefreshAtByAccount) {
+      if (nowMs - refreshedAtMs >= minIntervalMs) lastRefreshAtByAccount.delete(account);
     }
-    : { serviceId: binding.serviceId, profileId: binding.profileId, bindingKind: 'profile' }));
+    const sources: ConnectedServiceUsageSourceV1[] = [];
+    for (const binding of input.bindings) {
+      const account = `${binding.serviceId}\u0000${binding.profileId}`;
+      if (lastRefreshAtByAccount.has(account)) continue;
+      lastRefreshAtByAccount.set(account, nowMs);
+      sources.push(binding.groupId
+        ? {
+          serviceId: binding.serviceId,
+          profileId: binding.profileId,
+          bindingKind: 'group_member',
+          groupId: binding.groupId,
+          ...(binding.generation != null ? { groupGeneration: binding.generation } : {}),
+        }
+        : { serviceId: binding.serviceId, profileId: binding.profileId, bindingKind: 'profile' });
+    }
+    return sources;
+  };
 }
