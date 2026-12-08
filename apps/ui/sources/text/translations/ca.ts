@@ -8465,6 +8465,10 @@ settingsSession: {
               customResumePromptPlaceholder: 'Continua des d’on ho vas deixar.',
           },
           providerUsageGauge: {
+              hudRingsTitle: "Anells d’ús de la capçalera",
+              hudRingsFooter: "Arrossega per reordenar. Un anell desactivat només s’amaga de la capçalera.",
+              hudRingsReorderA11y: ({ name }: { name: string }) => `Reordena ${name}`,
+              hudRingsShowA11y: ({ name }: { name: string }) => `Mostra ${name} a la capçalera`,
               numberTitle: "Número al centre dels anells",
               numberSubtitle: "Tria el límit del número dins dels anells. Si no està disponible, s’utilitza el límit més restrictiu.",
               title: 'Ús del proveïdor',

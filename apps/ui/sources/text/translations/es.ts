@@ -8923,6 +8923,10 @@ settingsSession: {
         customResumePromptPlaceholder: "Continúa desde donde lo dejaste.",
       },
       providerUsageGauge: {
+          hudRingsTitle: "Anillos de uso de la cabecera",
+          hudRingsFooter: "Arrastra para reordenar. Un anillo desactivado solo se oculta de la cabecera.",
+          hudRingsReorderA11y: ({ name }: { name: string }) => `Reordenar ${name}`,
+          hudRingsShowA11y: ({ name }: { name: string }) => `Mostrar ${name} en el encabezado`,
           numberTitle: "Número en el centro de los anillos",
           numberSubtitle: "Elige el límite para el número dentro de los anillos. Si no está disponible, se usa el más restrictivo.",
         title: "Uso del proveedor",

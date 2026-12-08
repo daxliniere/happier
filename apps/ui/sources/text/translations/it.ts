@@ -9254,6 +9254,10 @@ settingsSession: {
         customResumePromptPlaceholder: "Continua da dove eri rimasto.",
       },
       providerUsageGauge: {
+          hudRingsTitle: "Anelli di utilizzo nell’intestazione",
+          hudRingsFooter: "Trascina per riordinare. Un anello disattivato è nascosto solo dall’intestazione.",
+          hudRingsReorderA11y: ({ name }: { name: string }) => `Riordina ${name}`,
+          hudRingsShowA11y: ({ name }: { name: string }) => `Mostra ${name} nell’intestazione`,
           numberTitle: "Numero al centro degli anelli",
           numberSubtitle: "Scegli il limite per il numero negli anelli. Se non è disponibile, viene usato quello più restrittivo.",
         title: "Uso del provider",

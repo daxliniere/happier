@@ -8448,6 +8448,10 @@ settingsSession: {
               customResumePromptPlaceholder: 'Reprends là où tu t’es arrêté.',
           },
           providerUsageGauge: {
+              hudRingsTitle: "Anneaux d’utilisation de l’en-tête",
+              hudRingsFooter: "Faites glisser pour réorganiser. Un anneau désactivé est masqué uniquement dans l’en-tête.",
+              hudRingsReorderA11y: ({ name }: { name: string }) => `Réorganiser ${name}`,
+              hudRingsShowA11y: ({ name }: { name: string }) => `Afficher ${name} dans l’en-tête`,
               numberTitle: "Nombre au centre des anneaux",
               numberSubtitle: "Choisissez la limite du nombre dans les anneaux. Si elle est indisponible, la limite la plus contraignante est utilisée.",
               title: 'Usage du provider',
