@@ -121,6 +121,15 @@ export type ConnectedServiceQuotaRingGauge = Pick<ConnectedServiceQuotaGaugeView
     'usedPct' | 'tone' | 'badgeLabel' | 'ringValueLabel' | 'ringValueAccessibilityLabel' | 'usageRings'
 > & Readonly<{ remainingPct?: number }>;
 
+// The gauge's own headline, not the ring number, which can follow a chosen window.
+function headlineRemainingPct(gauge: ConnectedServiceQuotaRingGauge): number {
+    return gauge.remainingPct ?? 100 - gauge.usedPct;
+}
+
+function ringRemainingPct(ring: ConnectedServiceQuotaGaugeRing): number {
+    return ring.remainingPct ?? 100 - ring.usedPct;
+}
+
 /**
  * A pool's ring from its members' gauges: what is left across them, not whichever member is
  * active. A single reading is that account's own gauge.
@@ -129,10 +138,13 @@ export function combineConnectedServicePoolRingGauges(
     gauges: ReadonlyArray<ConnectedServiceQuotaRingGauge>,
     formatter: ConnectedServiceQuotaGaugeLabelFormatter,
 ): ConnectedServiceQuotaRingGauge | undefined {
-    if (gauges.length <= 1) return gauges[0];
+    const only = gauges.length === 1 ? gauges[0] : undefined;
+    if (gauges.length === 0) return undefined;
+    // A lone reading keeps its own gauge unless a used-up window must empty it, as for any member.
+    if (only && headlineRemainingPct(only) > 0 && only.usageRings.every((ring) => ringRemainingPct(ring) > 0)) return only;
     const pool = resolveConnectedServicePoolCapacity(gauges.map((gauge) => ({
-        remainingPct: Number(gauge.ringValueLabel),
-        windows: gauge.usageRings.map((ring) => ({ id: ring.meterId, remainingPct: ring.remainingPct ?? 100 - ring.usedPct })),
+        remainingPct: headlineRemainingPct(gauge),
+        windows: gauge.usageRings.map((ring) => ({ id: ring.meterId, remainingPct: ringRemainingPct(ring) })),
     })));
     const allRings = gauges.flatMap((gauge) => gauge.usageRings);
     const usageRings = pool.windows.map(({ id, remainingPct }) => {

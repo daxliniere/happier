@@ -19,8 +19,8 @@ function average(values: ReadonlyArray<number>): number {
 export function resolveConnectedServicePoolCapacity(members: ReadonlyArray<PoolMemberCapacity>): PoolMemberCapacity {
     const usable = members.map((member) => ({
         member,
-        spent: Math.round(member.remainingPct) <= 0
-            || member.windows.some((window) => Math.round(window.remainingPct) <= 0),
+        // Only a real zero is spent; a sliver that rounds to 0 can still serve a request.
+        spent: member.remainingPct <= 0 || member.windows.some((window) => window.remainingPct <= 0),
     }));
     const windowIds = [...new Set(members.flatMap((member) => member.windows.map((window) => window.id)))];
     return {
