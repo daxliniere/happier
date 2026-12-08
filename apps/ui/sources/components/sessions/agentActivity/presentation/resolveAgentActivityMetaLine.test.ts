@@ -59,11 +59,11 @@ describe('resolveAgentActivityMetaLine', () => {
         // first half must see the caveat rather than a preview that may be ten minutes old.
         expect(resolveAgentActivityMetaLine(entry({ status: 'running', metaDetail: 'Reading logs' }), 'quiet'))
             .toBe('No recent update · Reading logs');
-        expect(resolveAgentActivityMetaLine(entry({ status: 'running', metaDetail: 'Reading logs' }), 'stale'))
-            .toBe('No update for over 10 min · Reading logs');
+        expect(resolveAgentActivityMetaLine(entry({ status: 'running', metaDetail: 'Reading logs' }), 'stale', 25))
+            .toBe('No update for 25 min · Reading logs');
         // And it is the only thing staleness adds — the status word still leads.
-        expect(resolveAgentActivityMetaLine(entry({ status: 'starting' }), 'stale'))
-            .toBe(`${resolveAgentActivityStatusWord('starting')} · No update for over 10 min`);
+        expect(resolveAgentActivityMetaLine(entry({ status: 'starting' }), 'stale', 65))
+            .toBe(`${resolveAgentActivityStatusWord('starting')} · No update for 1h 05m`);
     });
 
     it('shows a running row its detail without a redundant "Running" prefix', () => {

@@ -198,7 +198,7 @@ export const WorkflowActivityView = React.memo<ToolViewProps>(({ tool, sessionId
                             <WorkflowAgentActivityRow
                                 key={row.rowId}
                                 agent={row.agent}
-                                staleness={resolveStaleness({
+                                {...resolveStaleness({
                                     status: fromWorkflowAgentStatus(row.agent.status),
                                     // The same later-of join the run panel uses, from the one owner
                                     // (S-3): the durable record can lag the headline, and a second

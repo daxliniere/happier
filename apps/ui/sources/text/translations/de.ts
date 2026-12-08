@@ -5664,7 +5664,8 @@ export const de: TranslationStructure = {
             },
             staleness: {
                 quiet: 'Kein aktuelles Update',
-                stale: ({ minutes }: { minutes: number }) => `Kein Update seit über ${minutes} Min.`,
+                stale: ({ minutes }: { minutes: number }) => `Kein Update seit ${minutes} Min.`,
+                staleLong: ({ duration }: { duration: string }) => `Kein Update seit ${duration}`,
             },
             // The session fact, stated ONCE beside the work rather than rewritten into every row
             // (RULING-16). Each line reports what the runtime told us and hedges only the part we

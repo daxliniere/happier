@@ -15,6 +15,7 @@ import { t } from '@/text';
 import type { AgentActivityRowActionId, AgentActivityRowEntry } from '../agentActivityRowEntry';
 import {
     resolveAgentActivityElapsedFreezeAtMs,
+    resolveAgentActivityStalenessTone,
     type AgentActivityStaleness,
 } from '../presentation/agentActivityStaleness';
 import {
@@ -109,6 +110,8 @@ export type AgentActivityRowProps = Readonly<{
      * status, and a silent entry never becomes a finished one (4.9.3).
      */
     staleness?: AgentActivityStaleness;
+    /** Whole minutes of silence, resolved alongside `staleness`. */
+    silentMinutes?: number;
     /** Set by `ItemGroup` when this row is inside one. */
     showDivider?: boolean;
     testID?: string;
@@ -123,14 +126,15 @@ export const AgentActivityRow = React.memo((props: AgentActivityRowProps) => {
     const staleness = props.staleness ?? 'fresh';
     const toneStyle = resolveAgentActivityToneStyle(resolveAgentActivityTone(status), theme);
     const title = resolveAgentActivityTitle(entry);
-    const metaLine = resolveAgentActivityMetaLine(entry, staleness);
-    // Stale takes the attention ink — through the same tone binding as every other status, never a
+    const metaLine = resolveAgentActivityMetaLine(entry, staleness, props.silentMinutes);
+    // Stale takes the attention ink, and the danger ink after an hour — through the same tone binding as every other status, never a
     // direct `theme.colors.state.*` read — because the line now leads with a caveat a person may
     // need to act on. Quiet deliberately does not: it keeps the ordinary secondary ink, which IS
     // the neutral tone 4.10 asks for, and reaching for `state.neutral.foreground` instead would put
     // a 2.98:1 grey on a line that carries meaning.
-    const metaInk = staleness === 'stale'
-        ? resolveAgentActivityToneStyle('attention', theme).ink
+    const stalenessTone = resolveAgentActivityStalenessTone(staleness, props.silentMinutes);
+    const metaInk = stalenessTone
+        ? resolveAgentActivityToneStyle(stalenessTone, theme).ink
         : (TONE_INKED_META.has(status) ? toneStyle.ink : undefined);
     const metaPlacement = props.metaPlacement ?? 'below';
 

@@ -5667,7 +5667,8 @@ deps: {
                     },
                     staleness: {
                         quiet: "Sense actualitzacions recents",
-                        stale: ({ minutes }: { minutes: number }) => `Sense actualitzacions des de fa més de ${minutes} min`,
+                        stale: ({ minutes }: { minutes: number }) => `Sense actualitzacions des de fa ${minutes} min`,
+                        staleLong: ({ duration }: { duration: string }) => `Sense actualitzacions des de fa ${duration}`,
                     },
                     sessionNotice: {
                         stopped: "Aquesta sessió s'ha aturat: és possible que el que es mostra ja no s'estigui executant.",

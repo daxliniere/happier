@@ -6027,7 +6027,8 @@ export const pl: TranslationStructure = {
           },
           staleness: {
             quiet: "Brak niedawnych aktualizacji",
-            stale: ({ minutes }: { minutes: number }) => `Brak aktualizacji od ponad ${minutes} min`,
+            stale: ({ minutes }: { minutes: number }) => `Brak aktualizacji od ${minutes} min`,
+            staleLong: ({ duration }: { duration: string }) => `Brak aktualizacji od ${duration}`,
           },
           sessionNotice: {
             stopped: "Ta sesja została zatrzymana — to, co widzisz, może już nie działać.",

@@ -5685,7 +5685,8 @@ export const en = {
             },
             staleness: {
                 quiet: 'No recent update',
-                stale: ({ minutes }: { minutes: number }) => `No update for over ${minutes} min`,
+                stale: ({ minutes }: { minutes: number }) => `No update for ${minutes} min`,
+                staleLong: ({ duration }: { duration: string }) => `No update for ${duration}`,
             },
             // The session fact, stated ONCE beside the work rather than rewritten into every row
             // (RULING-16). Each line reports what the runtime told us and hedges only the part we

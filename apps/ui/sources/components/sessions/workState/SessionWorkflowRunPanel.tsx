@@ -227,17 +227,15 @@ export const SessionWorkflowRunPanel = React.memo<SessionWorkflowRunPanelProps>(
                                         key={row.rowId}
                                         agent={row.agent}
                                         {...(props.resolveAgentStaleness
-                                            ? {
-                                                staleness: props.resolveAgentStaleness({
-                                                    status: fromWorkflowAgentStatus(row.agent.status),
-                                                    updatedAtMs: resolveAgentActivityEvidenceAtMs({
-                                                        entryId: row.agent.rowId,
-                                                        recordUpdatedAtMs: row.agent.updatedAtMs ?? null,
-                                                        evidenceAtMsById: props.agentEvidenceAtMsById,
-                                                    }),
-                                                    endedAtMs: row.agent.endedAtMs ?? null,
+                                            ? props.resolveAgentStaleness({
+                                                status: fromWorkflowAgentStatus(row.agent.status),
+                                                updatedAtMs: resolveAgentActivityEvidenceAtMs({
+                                                    entryId: row.agent.rowId,
+                                                    recordUpdatedAtMs: row.agent.updatedAtMs ?? null,
+                                                    evidenceAtMsById: props.agentEvidenceAtMsById,
                                                 }),
-                                            }
+                                                endedAtMs: row.agent.endedAtMs ?? null,
+                                            })
                                             : null)}
                                         {...(props.renderAgentBody
                                             ? { preview: props.renderAgentBody(row.agent.rowId) }
