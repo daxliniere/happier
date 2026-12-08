@@ -950,7 +950,9 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
     expect(fetchQuota).toHaveBeenCalledTimes(expectedFetch ? 1 : 0);
     expect(accountUsageStore.listSnapshots()).toEqual(organizationId === 'org-other'
-      ? expect.arrayContaining([oldUsage, currentUsage]) : credentialUnavailable ? [currentUsage] : []);
+      ? expect.arrayContaining([oldUsage, currentUsage]) : credentialUnavailable ? [currentUsage]
+      // A failed routine check is recorded once; this unscoped legacy reading is not carried over.
+      : expectedFetch ? [expect.objectContaining({ state: 'error_last_known_good', fetchedAtMs: 0, meters: [] })] : []);
     if (organizationId === 'org-other') {
       expect(accountUsageStore.resolveBySource(source)).toEqual(currentUsage);
       expect(accountUsageStore.resolveBySource(groupSource)).toBeNull();
@@ -969,7 +971,9 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       expect(runtimeQuotaSnapshots.getSnapshot({ serviceId: source.serviceId, groupId: 'team', profileId: 'work' }))
         .toMatchObject({ providerOrganizationId: 'org-work' });
     } else {
-      expect(runtimeQuotaSnapshots.getSnapshot({ serviceId: source.serviceId, groupId: 'team', profileId: 'work' })).toBeNull();
+      // The failed check carries no meters, so the selector still has no reading for this account.
+      expect(runtimeQuotaSnapshots.getSnapshot({ serviceId: source.serviceId, groupId: 'team', profileId: 'work' }))
+        .toMatchObject({ fetchedAt: 0, meters: [] });
     }
   });
 
@@ -2151,7 +2155,11 @@ describe('ConnectedServiceQuotasCoordinator', () => {
 
     expect(failingFetcher.fetch).toHaveBeenCalledTimes(1);
     expect(healthyFetcher.fetch).toHaveBeenCalledTimes(1);
-    expect((api as any).registerProviderAccountUsageSnapshotPlain).toHaveBeenCalledTimes(1);
+    // The healthy account's reading is published; the failing one records only its failed check.
+    expect((api as any).registerProviderAccountUsageSnapshotPlain).toHaveBeenCalledTimes(2);
+    expect((api as any).registerProviderAccountUsageSnapshotPlain).toHaveBeenCalledWith(expect.objectContaining({
+      metadata: expect.objectContaining({ status: 'error' }),
+    }));
     expect((api as any).registerProviderAccountUsageSnapshotPlain).toHaveBeenCalledWith(expect.objectContaining({
       recordId: expect.any(String),
       content: {
@@ -2173,11 +2181,12 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       profileId: 'codex-work',
       accountLabel: 'codex-work@example.com',
     }));
+    // The failing account has no reading to show; its failed check carries no meters.
     expect(runtimeQuotaSnapshots.getSnapshot({
       serviceId: 'claude-subscription',
       groupId: 'claude-work-group',
       profileId: 'claude-work',
-    })).toBeNull();
+    })).toMatchObject({ fetchedAt: 0, meters: [] });
   });
 
   it('records fetched quota snapshots under the credential provider account when the provider omits active account id', async () => {
@@ -11946,6 +11955,68 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       await coordinator.tickOnce();
       await accountUsagePersistence.flush(1_000);
       expect(persisted).toHaveLength(2);
+    } finally { accountUsagePersistence.dispose(); }
+  });
+
+  it('records the first failed routine check once, so readers can tell the shown reading is out of date', async () => {
+    let now = 10_000_000;
+    const observedAt = now - 40 * 60_000;
+    const accountUsageStore = createProviderAccountUsageStore();
+    const credentials = { token: 'happy-token', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(9) } } satisfies Credentials;
+    const existingSnapshot: ConnectedServiceQuotaSnapshotV1 = {
+      v: 1, serviceId: 'claude-subscription', profileId: 'work', providerId: 'claude',
+      activeAccountId: 'acct', providerOrganizationId: 'org', fetchedAt: observedAt,
+      staleAfterMs: 300_000, planLabel: 'pro', accountLabel: null,
+      meters: [{ meterId: 'primary', label: 'Primary', used: 50, limit: 100, unit: 'requests',
+        utilizationPct: 50, remainingPct: 50, resetsAt: now + 600_000, status: 'ok', details: {} }],
+    };
+    const record = buildConnectedServiceCredentialRecord({
+      now, serviceId: 'claude-subscription', profileId: 'work', kind: 'oauth', expiresAt: now + 3_600_000,
+      oauth: { accessToken: 'access', refreshToken: 'refresh', idToken: null, scope: CLAUDE_SUBSCRIPTION_OAUTH_SCOPE,
+        tokenType: null, providerAccountId: 'acct', providerEmail: null,
+        raw: { claudeAiOauth: { organizationUuid: 'org' } } },
+    });
+    const persisted: ProviderUsageRegisterPlainArgs[] = [];
+    const registerProviderAccountUsageSnapshotPlain = async (args: ProviderUsageRegisterPlainArgs) => { persisted.push(args); };
+    const api = {
+      getAccountEncryptionMode: async () => 'plain' as const,
+      getConnectedServiceQuotaSnapshotPlain: async () => ({
+        content: { t: 'plain' as const, v: existingSnapshot },
+        metadata: { fetchedAt: observedAt, staleAfterMs: 300_000,
+          ...(persisted.length ? { status: 'error' as const, refreshErrorAt: persisted.at(-1)!.content.v.diagnostics?.[0]?.observedAtMs } : { status: 'ok' as const }) },
+      }),
+      getConnectedServiceCredentialPlain: async () => ({ content: { t: 'plain' as const, v: record } }),
+      registerProviderAccountUsageSnapshotPlain,
+      getConnectedServiceQuotaSnapshotSealed: async () => null,
+      getConnectedServiceCredentialSealed: async () => null,
+    } satisfies QuotaApi;
+    const accountUsagePersistence = createProviderAccountUsagePersistenceScheduler({
+      api: { getAccountEncryptionMode: api.getAccountEncryptionMode, registerProviderAccountUsageSnapshotPlain },
+      now: () => now, fingerprintKey: new Uint8Array(32).fill(1),
+    });
+    const providerHttp = vi.fn(async () => new Response('{}', { status: 429, headers: { 'retry-after': '120' } }));
+    vi.stubGlobal('fetch', providerHttp);
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api, credentials, accountUsageStore, accountUsagePersistence,
+      quotaFetchers: [createClaudeSubscriptionQuotaFetcher({ staleAfterMs: 300_000 })], now: () => now, randomBytes,
+    });
+    coordinator.registerSpawnTarget({ pid: 123, connectedServicesBindingsRaw: {
+      v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', profileId: 'work' } },
+    } });
+    try {
+      await coordinator.tickOnce();
+      await accountUsagePersistence.flush(1_000);
+      expect(providerHttp).toHaveBeenCalledTimes(1);
+      expect(persisted).toHaveLength(1);
+      expect(persisted[0]!.content.v).toMatchObject({ state: 'error_last_known_good', fetchedAtMs: observedAt,
+        diagnostics: [expect.objectContaining({ kind: 'provider_http', status: 429, observedAtMs: now })] });
+
+      // Later routine failures in the same run keep the first record rather than writing again.
+      now += 2 * 60 * 60_000;
+      await coordinator.tickOnce();
+      await accountUsagePersistence.flush(1_000);
+      expect(providerHttp).toHaveBeenCalledTimes(2);
+      expect(persisted).toHaveLength(1);
     } finally { accountUsagePersistence.dispose(); }
   });
 

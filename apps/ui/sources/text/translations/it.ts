@@ -7616,6 +7616,8 @@ export const it: TranslationStructure = {
       title: "Utilizzo provider",
       titleForProvider: ({ provider }: { provider: string }) => `Utilizzo ${provider}`,
       activeAccount: ({ account }: { account: string }) => `Account: ${account}`,
+      outOfDate: ({ time }: { time: string }) => `L'ultimo controllo dell'utilizzo non è riuscito. Viene mostrata la lettura delle ${time}.`,
+      outOfDateAccessibility: 'utilizzo forse non aggiornato',
       accessibilityLabel: ({ value }: { value: string }) =>
         `Utilizzo provider: ${value}`,
       remaining: ({ percent }: { percent: string }) => `${percent} rimanente`,

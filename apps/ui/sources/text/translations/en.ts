@@ -6925,6 +6925,8 @@ export const en = {
             title: 'Provider usage',
             titleForProvider: ({ provider }: { provider: string }) => `${provider} usage`,
             activeAccount: ({ account }: { account: string }) => `Account: ${account}`,
+            outOfDate: ({ time }: { time: string }) => `The latest usage check failed. Showing the reading from ${time}.`,
+            outOfDateAccessibility: 'usage may be out of date',
             accessibilityLabel: ({ value }: { value: string }) => `Provider usage: ${value}`,
             remaining: ({ percent }: { percent: string }) => `${percent} left`,
             remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) => `${percent} left · resets in ${reset}`,
