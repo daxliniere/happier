@@ -18,6 +18,8 @@ import { resolveWorkspaceFavicon, type ResolveWorkspaceFaviconInput } from '@/sy
 import { openLocalUploadSourceReader } from '@/sync/runtime/files/localUploadSourceReader';
 import { t } from '@/text';
 
+const previewImageStyle = { width: 56, height: 56 };
+
 const styles = StyleSheet.create((theme) => ({
     body: { gap: 12, padding: 16 },
     input: {
@@ -31,8 +33,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     upload: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
-    previewFrame: { marginRight: 'auto', width: 56, height: 56, borderRadius: 10, overflow: 'hidden', backgroundColor: theme.colors.text.tertiary, alignItems: 'center', justifyContent: 'center' },
-    previewImage: { width: 56, height: 56 },
+    previewFrame: { marginRight: 'auto', width: 56, height: 56, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
     failed: { color: theme.colors.status.error },
     secondary: { color: theme.colors.text.secondary },
 }));
@@ -190,12 +191,11 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
             {error ? <Text testID="project-icon-error" accessibilityRole="alert" style={styles.secondary}>{error}</Text> : null}
             <View style={styles.actions}>
                 {upload ? (
-                    // Neutral backdrop: a dark or transparent logo would vanish against the dialog.
                     <View testID="project-icon-preview" style={styles.previewFrame}>
                     <Image
                         key={upload.uri}
                         source={{ uri: upload.uri }}
-                        style={styles.previewImage}
+                        style={previewImageStyle}
                         contentFit="contain"
                         onLoad={() => {
                             setUpload((current) => current?.uri === upload.uri && !current.decoded

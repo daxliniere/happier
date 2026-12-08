@@ -322,8 +322,11 @@ const stylesheet = StyleSheet.create((theme) => ({
         width: SESSION_LIST_ROW_IDENTITY_METRICS.minimalNativePhone.slotSize,
         height: SESSION_LIST_ROW_IDENTITY_METRICS.minimalNativePhone.slotSize,
     },
+    // Gap between the project and provider icons: matches the gap between the coloured bar and the first icon.
+    providerIconGap: { marginLeft: 9 },
+    providerIconGapCompact: { marginLeft: 7 },
+    providerIconGapMinimal: { marginLeft: 6 },
     workspaceIconFrame: {
-        backgroundColor: theme.colors.surface.elevated,
         overflow: 'hidden',
     },
     avatarLoading: {
@@ -1541,6 +1544,9 @@ const SessionItemContent = React.memo(
                         testID={`session-list-provider-icon-${resolvedSession.id}`}
                         style={[
                             styles.avatarContainer,
+                            styles.providerIconGap,
+                            compact ? styles.providerIconGapCompact : null,
+                            isMinimal ? styles.providerIconGapMinimal : null,
                             compact ? styles.avatarContainerCompact : null,
                             isMinimal ? styles.avatarContainerMinimal : null,
                             useReadableNativePhoneMinimalRow ? styles.avatarContainerMinimalNativePhone : null,
