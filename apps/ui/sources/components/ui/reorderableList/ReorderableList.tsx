@@ -69,7 +69,10 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
     // previous order on the frame that paints the new one, so every row would paint one frame at
     // its full drag displacement on top of its new slot — the double paint this component exists
     // to avoid, moved to the handover.
-    const flowIds = React.useMemo(() => props.items.map((m) => m.id), [props.items]);
+    // Keyed by content: callers rebuild equal item arrays on every render, and a new `flowIds`
+    // rebuilds every row's gesture, which makes the gesture handler drop a press in progress.
+    const flowKey = JSON.stringify(props.items.map((m) => m.id));
+    const flowIds = React.useMemo(() => JSON.parse(flowKey) as string[], [flowKey]);
     // The order the in-progress drag has moved them into. Equal to the flow order except during a
     // drag and during the round trip that persists its result, and written from the UI thread.
     const orderedIdsSv = useSharedValue<string[]>(props.items.map((m) => m.id));
@@ -89,9 +92,13 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
         heightsSv.value = measuredHeights.current;
     }, [heightsSv]);
 
+    // Bumped when a drag's reorder call has returned. The items then hold whatever the owner
+    // applied, so re-syncing to them keeps an applied order and puts back one that did not land.
+    const [settledDrags, setSettledDrags] = React.useState(0);
+    const onDragSettled = React.useCallback(() => setSettledDrags((count) => count + 1), []);
     React.useEffect(() => {
         orderedIdsSv.value = flowIds;
-    }, [flowIds, orderedIdsSv]);
+    }, [flowIds, orderedIdsSv, settledDrags]);
 
     React.useEffect(() => {
         if (typeof props.scrollOffsetY === 'number' && Number.isFinite(props.scrollOffsetY)) {
@@ -139,6 +146,7 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
                     measureViewport={measureViewport}
                     scrollToOffset={scrollToOffset}
                     onReorderIds={props.onReorderIds}
+                    onDragSettled={onDragSettled}
                     renderItem={props.renderItem}
                 />
             ))}
@@ -166,6 +174,7 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
     measureViewport: (onMeasure: (top: number, height: number) => void) => void;
     scrollToOffset: (y: number) => void;
     onReorderIds?: ReorderableListProps<Item>['onReorderIds'];
+    onDragSettled: () => void;
     renderItem: ReorderableListProps<Item>['renderItem'];
 }) {
     const messageId = props.item.id;
@@ -177,6 +186,9 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
     const scrollViewportSv = useSharedValue<{ top: number; height: number } | null>(null);
     const hapticsRef = React.useRef<ReturnType<typeof createDragHapticsSession> | null>(null);
     const initialIdsRef = React.useRef<ReadonlyArray<string>>([]);
+    // Read when a drag ends, so a caller's fresh callback does not rebuild the gesture mid-press.
+    const onReorderIdsRef = React.useRef(props.onReorderIds);
+    onReorderIdsRef.current = props.onReorderIds;
     const updateDragDestination = React.useCallback((index: number) => {
         hapticsRef.current?.updateDestination(String(index));
     }, []);
@@ -241,12 +253,14 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
             return;
         }
         try {
-            haptics.finish(await props.onReorderIds?.(ids) ?? 'unknown');
+            haptics.finish(await onReorderIdsRef.current?.(ids) ?? 'unknown');
         } catch {
             console.warn('List reorder result could not be confirmed.');
             haptics.finish('unknown');
+        } finally {
+            props.onDragSettled();
         }
-    }, [autoScrollFrame, props.onReorderIds]);
+    }, [autoScrollFrame, props.onDragSettled]);
     React.useEffect(() => cancelDrag, [cancelDrag]);
 
     const translateY = useDerivedValue(() => {
@@ -366,7 +380,6 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
         props.flowIds,
         props.heightsSv,
         props.longPressMs,
-        props.onReorderIds,
         props.orderedIdsSv,
         props.scrollOffsetYSv,
         props.scrollToOffset,
