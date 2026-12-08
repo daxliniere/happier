@@ -365,6 +365,25 @@ describe('ConnectionStatusControl (native popover config)', () => {
         });
     });
 
+    it('closes the logo menu from a second logo tap or a tap on its body, not the sidebar menu body', async () => {
+        const ConnectionStatusControl = await importConnectionStatusControl();
+        const logoScreen = await renderScreen(React.createElement(ConnectionStatusControl, { variant: 'logo' }));
+        const logo = () => logoScreen.findByProps({ testID: 'connection-status-logo' });
+        const body = () => logoScreen.findByProps({ testID: 'connection-popover-body' });
+
+        await act(async () => { await pressTestInstanceAsync(logo()); });
+        await act(async () => { await pressTestInstanceAsync(logo()); });
+        expect(logoScreen.findAllByProps({ testID: 'connection-popover-body' })).toHaveLength(0);
+
+        await act(async () => { await pressTestInstanceAsync(logo()); });
+        await act(async () => { await pressTestInstanceAsync(body()); });
+        expect(logoScreen.findAllByProps({ testID: 'connection-popover-body' })).toHaveLength(0);
+
+        const sidebarScreen = await renderScreen(React.createElement(ConnectionStatusControl, { variant: 'sidebar' }));
+        await act(async () => { await pressTestInstanceAsync(sidebarScreen.findByProps({ accessibilityRole: 'button' })); });
+        expect(sidebarScreen.findAllByProps({ testID: 'connection-popover-body' })).toHaveLength(0);
+    });
+
     it('enables a native portal so the menu is not width-constrained to the trigger', async () => {
         const ConnectionStatusControl = await importConnectionStatusControl();
         let tree: renderer.ReactTestRenderer | undefined;
