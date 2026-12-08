@@ -92,9 +92,13 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
         heightsSv.value = measuredHeights.current;
     }, [heightsSv]);
 
+    // Bumped when a drag's reorder call has returned. The items then hold whatever the owner
+    // applied, so re-syncing to them keeps an applied order and puts back one that did not land.
+    const [settledDrags, setSettledDrags] = React.useState(0);
+    const onDragSettled = React.useCallback(() => setSettledDrags((count) => count + 1), []);
     React.useEffect(() => {
         orderedIdsSv.value = flowIds;
-    }, [flowIds, orderedIdsSv]);
+    }, [flowIds, orderedIdsSv, settledDrags]);
 
     React.useEffect(() => {
         if (typeof props.scrollOffsetY === 'number' && Number.isFinite(props.scrollOffsetY)) {
@@ -142,6 +146,7 @@ export function ReorderableList<Item extends { id: string }>(props: ReorderableL
                     measureViewport={measureViewport}
                     scrollToOffset={scrollToOffset}
                     onReorderIds={props.onReorderIds}
+                    onDragSettled={onDragSettled}
                     renderItem={props.renderItem}
                 />
             ))}
@@ -169,6 +174,7 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
     measureViewport: (onMeasure: (top: number, height: number) => void) => void;
     scrollToOffset: (y: number) => void;
     onReorderIds?: ReorderableListProps<Item>['onReorderIds'];
+    onDragSettled: () => void;
     renderItem: ReorderableListProps<Item>['renderItem'];
 }) {
     const messageId = props.item.id;
@@ -251,8 +257,10 @@ function ReorderableRowComponent<Item extends { id: string }>(props: {
         } catch {
             console.warn('List reorder result could not be confirmed.');
             haptics.finish('unknown');
+        } finally {
+            props.onDragSettled();
         }
-    }, [autoScrollFrame]);
+    }, [autoScrollFrame, props.onDragSettled]);
     React.useEffect(() => cancelDrag, [cancelDrag]);
 
     const translateY = useDerivedValue(() => {
