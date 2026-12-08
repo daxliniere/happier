@@ -11,10 +11,14 @@ import { encodeBase64 } from '@/encryption/base64';
 import type { CustomModalInjectedProps } from '@/modal/types';
 import type { WorkspaceIconPatch } from '@/sync/domains/session/organization/workspaceDisplay';
 import { normalizeWorkspaceIconPathInput } from '@/sync/domains/session/organization/workspaceIconPath';
-import { MAX_WORKSPACE_ICON_UPLOAD_BYTES } from '@/sync/domains/session/organization/workspaceIconUpload';
+import { MAX_WORKSPACE_ICON_SOURCE_BYTES, MAX_WORKSPACE_ICON_UPLOAD_BYTES } from '@/sync/domains/session/organization/workspaceIconUpload';
+import { createWorkspaceIconEncoder } from '@/sync/domains/session/organization/workspaceIconEncoder';
+import { fitWorkspaceIconToLimit } from '@/sync/domains/session/organization/workspaceIconFit';
 import { resolveWorkspaceFavicon, type ResolveWorkspaceFaviconInput } from '@/sync/ops/workspaceFavicon';
 import { openLocalUploadSourceReader } from '@/sync/runtime/files/localUploadSourceReader';
 import { t } from '@/text';
+
+const previewImageStyle = { width: 56, height: 56 };
 
 const styles = StyleSheet.create((theme) => ({
     body: { gap: 12, padding: 16 },
@@ -29,7 +33,8 @@ const styles = StyleSheet.create((theme) => ({
     },
     upload: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
-    preview: { width: 32, height: 32, borderRadius: 6 },
+    previewFrame: { marginRight: 'auto', width: 56, height: 56, borderRadius: 10, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+    failed: { color: theme.colors.status.error },
     secondary: { color: theme.colors.text.secondary },
 }));
 
@@ -57,7 +62,8 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
         initialUpload ? { uri: initialUpload, fileName: null, decoded: true } : null,
     );
     const [error, setError] = React.useState<string | null>(null);
-    const [busy, setBusy] = React.useState<'reading' | 'validating' | 'saving' | 'clearing' | null>(null);
+    const [uploadFailed, setUploadFailed] = React.useState(false);
+    const [busy, setBusy] = React.useState<'reading' | 'processing' | 'validating' | 'saving' | 'clearing' | null>(null);
     const picker = React.useRef<AttachmentFilePickerHandle>(null);
     const activeOperation = React.useRef<AbortController | null>(null);
     const canSave = upload ? upload.decoded : Boolean(path.trim());
@@ -74,28 +80,49 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
         activeOperation.current = operation;
         setBusy('reading');
         setError(null);
+        setUploadFailed(false);
         try {
             const reader = await openLocalUploadSourceReader(file);
             try {
-                const max = MAX_WORKSPACE_ICON_UPLOAD_BYTES;
+                const max = MAX_WORKSPACE_ICON_SOURCE_BYTES;
                 const bytes = reader.sizeBytes !== null && reader.sizeBytes > max
                     ? null
                     : await reader.readBytes(0, reader.sizeBytes ?? max + 1);
                 if (operation.signal.aborted) return;
                 const mime = bytes && bytes.length <= max ? readImageMime(bytes) : null;
                 if (!bytes || !mime) {
+                    setUploadFailed(true);
                     setError(t('sessionsList.workspaceIconUploadInvalid', { size: max / 1024 }));
                     return;
                 }
+                // The stored icon has a small size budget. A bigger picture is shrunk and re-compressed
+                // to fit, rather than rejected.
+                setBusy('processing');
+                const fitted = await fitWorkspaceIconToLimit({
+                    bytes,
+                    mime,
+                    maxBytes: MAX_WORKSPACE_ICON_UPLOAD_BYTES,
+                    encode: createWorkspaceIconEncoder({ bytes, mime, uri: file.kind === 'native' ? file.uri : null }),
+                    signal: operation.signal,
+                });
+                if (operation.signal.aborted) return;
+                if (!fitted) {
+                    // The file itself was acceptable, so don't repeat the format and size rules.
+                    setUploadFailed(true);
+                    return;
+                }
                 setPath('');
-                const uri = `data:${mime};base64,${encodeBase64(bytes)}`;
+                const uri = `data:${fitted.mime};base64,${encodeBase64(fitted.bytes)}`;
                 const fileName = file.kind === 'web' ? file.file.name : file.name;
                 setUpload((current) => ({ uri, fileName, decoded: current?.uri === uri && current.decoded }));
             } finally {
                 await reader.close();
             }
         } catch {
-            if (!operation.signal.aborted) setError(t('errors.unknownError'));
+            if (!operation.signal.aborted) {
+                setUploadFailed(true);
+                setError(t('errors.unknownError'));
+            }
         } finally {
             activeOperation.current = null;
             if (!operation.signal.aborted) setBusy(null);
@@ -141,24 +168,6 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
             <View style={styles.upload}>
                 <RoundButton size="small" title={t('files.toolbar.upload')} testID="project-icon-upload" disabled={busy !== null}
                     onPress={() => picker.current?.openFiles()} />
-                {upload ? (
-                    <Image
-                        key={upload.uri}
-                        source={{ uri: upload.uri }}
-                        style={styles.preview}
-                        contentFit="contain"
-                        onLoad={() => {
-                            setUpload((current) => current?.uri === upload.uri && !current.decoded
-                                ? { ...current, decoded: true }
-                                : current);
-                        }}
-                        onError={() => {
-                            if (upload.fileName === null) return;
-                            setUpload((current) => current?.uri === upload.uri ? null : current);
-                            setError(t('sessionsList.workspaceIconUploadInvalid', { size: MAX_WORKSPACE_ICON_UPLOAD_BYTES / 1024 }));
-                        }}
-                    />
-                ) : null}
                 {upload?.fileName ? <Text style={styles.secondary} numberOfLines={1}>{upload.fileName}</Text> : null}
             </View>
             <TextInput
@@ -174,10 +183,34 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
                     setPath(value);
                     setUpload(null);
                     setError(null);
+                    setUploadFailed(false);
                 }}
             />
+            <Text testID="project-icon-size-hint" style={styles.secondary}>{t('sessionsList.workspaceIconSizeHint')}</Text>
+            {uploadFailed ? <Text testID="project-icon-upload-failed" accessibilityRole="alert" style={styles.failed}>{t('sessionsList.workspaceIconUploadFailed')}</Text> : null}
             {error ? <Text testID="project-icon-error" accessibilityRole="alert" style={styles.secondary}>{error}</Text> : null}
             <View style={styles.actions}>
+                {upload ? (
+                    <View testID="project-icon-preview" style={styles.previewFrame}>
+                    <Image
+                        key={upload.uri}
+                        source={{ uri: upload.uri }}
+                        style={previewImageStyle}
+                        contentFit="contain"
+                        onLoad={() => {
+                            setUpload((current) => current?.uri === upload.uri && !current.decoded
+                                ? { ...current, decoded: true }
+                                : current);
+                        }}
+                        onError={() => {
+                            if (upload.fileName === null) return;
+                            setUpload((current) => current?.uri === upload.uri ? null : current);
+                            setUploadFailed(true);
+                            setError(t('sessionsList.workspaceIconUploadInvalid', { size: MAX_WORKSPACE_ICON_SOURCE_BYTES / 1024 }));
+                        }}
+                    />
+                    </View>
+                ) : null}
                 <RoundButton size="small" display="inverted" title={t('sessionsList.clearWorkspaceIcon')} testID="project-icon-clear"
                     disabled={busy !== null || (!initialPath && !initialUpload && !path && !upload)} loading={busy === 'clearing'}
                     onPress={() => void commit(true)} />

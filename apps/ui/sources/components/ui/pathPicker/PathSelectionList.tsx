@@ -22,6 +22,7 @@
 
 import * as React from 'react';
 import { View } from 'react-native';
+import { Image } from 'expo-image';
 
 import {
     SelectionList,
@@ -45,6 +46,7 @@ import { Pressable, type GestureResponderEvent } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { PathFavoriteToggleButton } from './PathFavoriteToggleButton';
+import { useDirectoryProjectIconUris } from './useDirectoryProjectIconUris';
 import { Icon } from '@/components/ui/icons/Icon';
 import {
     createPathSelectionInputBehavior,
@@ -172,12 +174,22 @@ export type PathSelectionListProps = Readonly<{
 
 type FavoriteAccessoryFactory = (absolutePath: string, optionTestIdPrefix: string) => React.ReactNode | undefined;
 
+const PROJECT_ICON_STYLE = { width: 28, height: 28, borderRadius: 6 };
+
+/** A directory no project has an icon for gets no icon slot at all. */
+function buildProjectIcon(uri: string | undefined, optionId: string): Pick<SelectionListOption, 'icon'> {
+    return uri ? {
+        icon: <Image testID={`path-project-icon:${optionId}`} source={{ uri }} style={PROJECT_ICON_STYLE} contentFit="cover" accessibilityIgnoresInvertColors />,
+    } : {};
+}
+
 function buildFavoriteOptions(
     favorites: ReadonlyArray<PathSelectionListFavorite>,
     machineHomeDir: string,
     onCommit: (path: string) => void,
     favoriteAccessory: FavoriteAccessoryFactory,
     rootTestId: string,
+    projectIconUris: Readonly<Record<string, string>>,
 ): ReadonlyArray<SelectionListOption> {
     return favorites
         .filter((entry) => entry && typeof entry.path === 'string' && entry.path.trim().length > 0)
@@ -187,6 +199,7 @@ function buildFavoriteOptions(
             const accessoryTestIdPrefix = `${rootTestId}:path-root:option:${optionId}`;
             return {
                 id: optionId,
+                ...buildProjectIcon(projectIconUris[absolutePath], optionId),
                 label: entry.label ?? formatPathRelativeToHome(absolutePath, machineHomeDir),
                 subtitle: absolutePath,
                 labelEllipsizeMode: 'head',
@@ -204,6 +217,7 @@ function buildRecentOptions(
     onCommit: (path: string) => void,
     favoriteAccessory: FavoriteAccessoryFactory,
     rootTestId: string,
+    projectIconUris: Readonly<Record<string, string>>,
 ): ReadonlyArray<SelectionListOption> {
     return recents
         .filter((entry) => entry && typeof entry.path === 'string' && entry.path.trim().length > 0)
@@ -213,6 +227,7 @@ function buildRecentOptions(
             const accessoryTestIdPrefix = `${rootTestId}:path-root:option:${optionId}`;
             return {
                 id: optionId,
+                ...buildProjectIcon(projectIconUris[absolutePath], optionId),
                 label: formatPathRelativeToHome(absolutePath, machineHomeDir),
                 subtitle: absolutePath,
                 labelEllipsizeMode: 'head',
@@ -384,6 +399,11 @@ export function PathSelectionList(props: PathSelectionListProps): React.ReactEle
             return true;
         });
     }, [machineHomeDir, recents, visibleFavoriteKeys]);
+    const savedPaths = React.useMemo(
+        () => [...visibleFavorites, ...visibleRecents].map((entry) => resolveAbsolutePath(entry.path, machineHomeDir)),
+        [machineHomeDir, visibleFavorites, visibleRecents],
+    );
+    const projectIconUris = useDirectoryProjectIconUris({ serverId, machineId, machineHomeDir, absolutePaths: savedPaths });
     const selectedSavedPathOptionId = React.useMemo(() => {
         if (hasUserEditedInput) return null;
         return resolveSavedPathOptionId({
@@ -610,7 +630,7 @@ export function PathSelectionList(props: PathSelectionListProps): React.ReactEle
                 kind: 'static',
                 id: 'favorites',
                 title: t('newSession.pathPicker.favoritesTitle'),
-                options: buildFavoriteOptions(visibleFavorites, machineHomeDir, onCommit, renderFavoriteAccessoryStatic, ROOT_TEST_ID),
+                options: buildFavoriteOptions(visibleFavorites, machineHomeDir, onCommit, renderFavoriteAccessoryStatic, ROOT_TEST_ID, projectIconUris),
                 // RUX-9.2: favorites carry path subtitles too — disable
                 // subtitle-tier ranking for the same reason.
                 disableSubtitleRanking: true,
@@ -619,7 +639,7 @@ export function PathSelectionList(props: PathSelectionListProps): React.ReactEle
                 kind: 'static',
                 id: 'recent',
                 title: t('newSession.pathPicker.recentTitle'),
-                options: buildRecentOptions(visibleRecents, machineHomeDir, onCommit, renderFavoriteAccessoryStatic, ROOT_TEST_ID),
+                options: buildRecentOptions(visibleRecents, machineHomeDir, onCommit, renderFavoriteAccessoryStatic, ROOT_TEST_ID, projectIconUris),
                 // RUX-9.2: same — recent rows have path subtitles.
                 disableSubtitleRanking: true,
             },
@@ -647,6 +667,7 @@ export function PathSelectionList(props: PathSelectionListProps): React.ReactEle
         visibleFavorites,
         visibleRecents,
         renderFavoriteAccessoryStatic,
+        projectIconUris,
         // FR4-9: the dynamic section's resolverKey reads `serverId` from the
         // current render, so make memoization depend on it too.
         serverId,

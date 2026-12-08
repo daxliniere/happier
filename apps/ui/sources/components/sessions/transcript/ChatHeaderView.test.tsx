@@ -74,6 +74,7 @@ vi.mock('@/utils/platform/responsive', () => ({
     useHeaderHeight: () => 44,
 }));
 
+vi.mock('expo-image', () => ({ Image: 'Image' }));
 vi.mock('@expo/vector-icons', async () => createExpoVectorIconsMock());
 
 vi.mock('@/components/ui/avatar/Avatar', () => ({
@@ -257,6 +258,24 @@ describe('ChatHeaderView', () => {
         const icons = screen.root.findAllByType('AgentIcon' as never);
         expect(icons).toHaveLength(1);
         expect((icons[0] as unknown as { props: { agentId: string } }).props.agentId).toBe('claude');
+    });
+
+    it('leads with the project icon, then the agent logo, when the session list shows project icons', async () => {
+        const { ChatHeaderView } = await import('./ChatHeaderView');
+        const screen = await renderScreen(
+            <ChatHeaderView title="Title" avatarId="avatar-1" agentId={'claude' as never} projectIconUri="data:image/png;base64,iVBORw0KGgo=" />,
+        );
+        const image = screen.root.findAll((node) => node.props?.testID === 'session-header-project-icon')[0]!;
+        expect(image.props.source).toEqual({ uri: 'data:image/png;base64,iVBORw0KGgo=' });
+        expect(screen.root.findAllByType('Avatar' as never)).toHaveLength(0);
+        expect(screen.root.findAllByType('AgentIcon' as never)).toHaveLength(1);
+    });
+
+    it('shows no project icon when the header identity is set to none', async () => {
+        headerMocks.identityMode = 'none';
+        const { ChatHeaderView } = await import('./ChatHeaderView');
+        const screen = await renderScreen(<ChatHeaderView title="Title" projectIconUri="data:image/png;base64,iVBORw0KGgo=" />);
+        expect(screen.root.findAll((node) => node.props?.testID === 'session-header-project-icon')).toHaveLength(0);
     });
 
     it('leads with the title when the user picks none', async () => {

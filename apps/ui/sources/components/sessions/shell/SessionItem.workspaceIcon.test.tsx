@@ -135,7 +135,7 @@ describe('SessionItem project icon', () => {
         standardCleanup();
     });
 
-    it('shows the resolved project icon, and falls back to the avatar when the image fails to load', async () => {
+    it('shows the resolved project icon, and falls back to the provider icon (never an avatar) when the image fails to load', async () => {
         resolveWorkspaceFaviconMock.mockResolvedValue({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
         const screen = await renderRow({ identityDisplay: 'workspaceIcon', workspaceIcon, isIdentityLoading: false });
         await act(async () => {});
@@ -149,8 +149,77 @@ describe('SessionItem project icon', () => {
             image.props.onError?.();
         });
         expect(screen.root.findAllByType('Image' as any)).toHaveLength(0);
-        expect(screen.root.findAllByType('Avatar' as any).length).toBeGreaterThan(0);
+        expect(screen.root.findAllByType('Avatar' as any)).toHaveLength(0);
+        expect(screen.root.findAllByType('AgentIcon' as any)).toHaveLength(1);
         await screen.unmount();
+    });
+
+    it('puts the provider icon, at its usual size, beside the project icon', async () => {
+        resolveWorkspaceFaviconMock.mockResolvedValue({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
+        const screen = await renderRow({ identityDisplay: 'workspaceIcon', workspaceIcon, isIdentityLoading: false });
+        await act(async () => {});
+        try {
+            expect(screen.root.findAllByType('Image' as any)).toHaveLength(1);
+            const provider = screen.root.findAllByType('AgentIcon' as any);
+            expect(provider).toHaveLength(1);
+            expect(provider[0]!.props.size).toBeGreaterThanOrEqual(18);
+            expect(screen.root.findAll((node) => node.props?.testID === 'session-list-provider-icon-sess_1').length).toBeGreaterThan(0);
+        } finally {
+            await screen.unmount();
+        }
+    });
+
+    it('drops only the chosen icon from session rows on a mobile layout', async () => {
+        resolveWorkspaceFaviconMock.mockResolvedValue({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
+        const withoutProject = await renderRow({ identityDisplay: 'workspaceIcon', workspaceIcon, isIdentityLoading: false, mobileHiddenIcon: 'projectIcon' });
+        await act(async () => {});
+        try {
+            expect(withoutProject.root.findAllByType('Image' as any)).toHaveLength(0);
+            expect(withoutProject.root.findAllByType('AgentIcon' as any)).toHaveLength(1);
+        } finally {
+            await withoutProject.unmount();
+        }
+
+        const withoutProvider = await renderRow({ identityDisplay: 'workspaceIcon', workspaceIcon, isIdentityLoading: false, mobileHiddenIcon: 'providerIcon' });
+        await act(async () => {});
+        try {
+            expect(withoutProvider.root.findAllByType('Image' as any)).toHaveLength(1);
+            expect(withoutProvider.root.findAllByType('AgentIcon' as any)).toHaveLength(0);
+        } finally {
+            await withoutProvider.unmount();
+        }
+    });
+
+    it('draws no project icon slot and no made-up avatar for a project without an icon', async () => {
+        resolveWorkspaceFaviconMock.mockResolvedValue({ status: 'missing' });
+        const screen = await renderRow({ identityDisplay: 'workspaceIcon', workspaceIcon, isIdentityLoading: false });
+        await act(async () => {});
+        try {
+            expect(screen.root.findAllByType('Image' as any)).toHaveLength(0);
+            expect(screen.root.findAllByType('Avatar' as any)).toHaveLength(0);
+            expect(screen.root.findAllByType('AgentIcon' as any)).toHaveLength(1);
+        } finally {
+            await screen.unmount();
+        }
+
+        const bare = await renderRow({ identityDisplay: 'workspaceIcon', workspaceIcon, isIdentityLoading: false, mobileHiddenIcon: 'providerIcon' });
+        await act(async () => {});
+        try {
+            expect(bare.root.findAllByType('Avatar' as any)).toHaveLength(0);
+            expect(bare.root.findAllByType('AgentIcon' as any)).toHaveLength(0);
+        } finally {
+            await bare.unmount();
+        }
+    });
+
+    it('also hides a standalone provider icon on a mobile layout', async () => {
+        const screen = await renderRow({ identityDisplay: 'agentLogo', workspaceIcon: null, isIdentityLoading: false, mobileHiddenIcon: 'providerIcon' });
+        await act(async () => {});
+        try {
+            expect(screen.root.findAllByType('AgentIcon' as any)).toHaveLength(0);
+        } finally {
+            await screen.unmount();
+        }
     });
 
     it('keeps the avatar when the row does not use the project icon identity', async () => {

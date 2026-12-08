@@ -1,6 +1,8 @@
 import * as React from 'react';
+import { Image } from 'expo-image';
 import { SelectionList, type SelectionListStep } from '@/components/ui/selectionList';
 import { t } from '@/text';
+import { useProjectIconUris } from '../useProjectIconUris';
 import type { SessionProjectAssignment } from '@/sync/domains/session/organization/projectAssignment';
 
 export type SessionProjectMoveTarget = SessionProjectAssignment & Readonly<{
@@ -8,6 +10,10 @@ export type SessionProjectMoveTarget = SessionProjectAssignment & Readonly<{
     title: string;
     subtitle: string;
     disabled: boolean;
+    /** Where the project's icon comes from, when it can have one. */
+    serverId?: string;
+    iconPath?: string | null;
+    iconUri?: string | null;
 }>;
 
 export type SessionProjectMoveSheetProps = Readonly<{
@@ -17,7 +23,12 @@ export type SessionProjectMoveSheetProps = Readonly<{
     onCancel: () => void;
 }>;
 
+const ICON_SIZE = 28;
+
 export function SessionProjectMoveSheet(props: SessionProjectMoveSheetProps): React.ReactElement {
+    // A project with no icon gets no slot at all.
+    const iconUris = useProjectIconUris(props.targets);
+
     const step = React.useMemo<SelectionListStep>(() => ({
         id: 'projects',
         title: t('sessionsList.moveToProject'),
@@ -27,10 +38,18 @@ export function SessionProjectMoveSheet(props: SessionProjectMoveSheetProps): Re
             kind: 'static', id: 'destinations', title: t('sessionsList.projectMoveVisualOnly'),
             options: [
                 ...(props.canRestore ? [{ id: 'automatic', label: t('sessionsList.projectMoveRestore') }] : []),
-                ...props.targets.map((target) => ({ id: target.id, label: target.title, subtitle: target.subtitle, disabled: target.disabled })),
+                ...props.targets.map((target) => {
+                    const uri = iconUris[target.id] ?? null;
+                    return {
+                        id: target.id, label: target.title, subtitle: target.subtitle, disabled: target.disabled,
+                        ...(uri ? {
+                            icon: <Image testID={`project-move-icon:${target.id}`} source={{ uri }} style={{ width: ICON_SIZE, height: ICON_SIZE, borderRadius: 6 }} contentFit="cover" accessibilityIgnoresInvertColors />,
+                        } : {}),
+                    };
+                }),
             ],
         }],
-    }), [props.canRestore, props.targets]);
+    }), [iconUris, props.canRestore, props.targets]);
     return <SelectionList rootStep={step} onSelect={(id) => {
         if (id === 'automatic' && props.canRestore) props.onSelect(null);
         else {
