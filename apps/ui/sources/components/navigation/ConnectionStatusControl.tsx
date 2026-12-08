@@ -464,6 +464,10 @@ export const ConnectionStatusControl = React.memo(function ConnectionStatusContr
         setOpen(false);
     }, [router]);
 
+    const closePopover = React.useCallback(() => {
+        setRelayDropdownOpen(false);
+        setOpen(false);
+    }, []);
     const shouldUseRelayDropdown = targetActions.length > RELAY_DROPDOWN_TARGET_THRESHOLD;
     const popoverMinWidth = props.variant === 'sidebar' && Platform.OS === 'web' ? POPOVER_MIN_WIDTH : undefined;
 
@@ -530,10 +534,7 @@ export const ConnectionStatusControl = React.memo(function ConnectionStatusContr
                         }}
                         maxWidthCap={POPOVER_MAX_WIDTH}
                         maxHeightCap={520}
-                        onRequestClose={() => {
-                            setRelayDropdownOpen(false);
-                            setOpen(false);
-                        }}
+                        onRequestClose={closePopover}
                     >
                         {({ maxHeight }) => (
                             <FloatingOverlay
@@ -543,7 +544,15 @@ export const ConnectionStatusControl = React.memo(function ConnectionStatusContr
                                 edgeIndicators={true}
                                 containerStyle={popoverMinWidth ? { minWidth: popoverMinWidth } : null}
                             >
-                            <View style={{ paddingTop: 8 }}>
+                            {/* On the phone logo the menu fills the screen with few places to tap outside it, so a tap
+                                on the body (not on a control, which takes its own press) closes it. */}
+                            <Pressable
+                                testID={props.variant === 'logo' ? 'connection-popover-body' : undefined}
+                                accessible={false}
+                                disabled={props.variant !== 'logo'}
+                                onPress={closePopover}
+                                style={{ paddingTop: 8 }}
+                            >
                                 <Text style={styles.popoverTitle}>{t('connectionStatus.title')}</Text>
 
                                 <View style={styles.popoverRow}>
@@ -684,7 +693,7 @@ export const ConnectionStatusControl = React.memo(function ConnectionStatusContr
                                     </View>
                                 ) : null}
 
-                            </View>
+                            </Pressable>
                             </FloatingOverlay>
                         )}
                     </Popover>
