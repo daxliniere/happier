@@ -29,6 +29,31 @@ describe('HUD usage ring arrangement', () => {
             .toEqual(['devin', 'codex']);
     });
 
+    it('keeps each drag handle\'s gesture when the screen redraws with the same rings', async () => {
+        // A new gesture object makes the gesture handler drop the press it is tracking, so a drag
+        // only started when nothing redrew the screen during the long-press.
+        let redraw = () => {};
+        function Harness() {
+            const [, setCount] = React.useState(0);
+            redraw = () => setCount((count) => count + 1);
+            // Fresh but equal props on every draw, as the live usage data produces.
+            return <ProviderUsageStripArrangementContent
+                entries={entries.map((entry) => ({ ...entry }))}
+                order={['codex']}
+                hiddenKeys={[]}
+                onChangeOrder={() => {}}
+                onChangeHiddenKeys={() => {}}
+            />;
+        }
+        const screen = await renderScreen(<Harness />);
+        const gestures = () => screen.root.findAll((node) => String(node.type) === 'GestureDetector').map((node) => node.props.gesture);
+        const before = gestures();
+        expect(before).toHaveLength(3);
+        await act(async () => { redraw(); });
+        expect(gestures()).toEqual(before);
+        gestures().forEach((gesture, index) => expect(gesture).toBe(before[index]));
+    });
+
     it('hides a ring and moves one, keeping the saved place of an account that is not listed', async () => {
         const onChangeOrder = vi.fn();
         const onChangeHiddenKeys = vi.fn();
