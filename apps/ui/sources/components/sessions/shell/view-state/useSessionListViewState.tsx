@@ -18,8 +18,14 @@ import {
     buildSessionListIndexFromViewData,
     type SessionListIndexItem,
 } from '@/sync/domains/session/listing/sessionListIndex';
-import type { SessionFolderV1, SessionFoldersV1 } from '@/sync/domains/session/folders';
+import {
+    compareSessionFolderWorkspaceRefs,
+    type SessionFolderV1,
+    type SessionFolderWorkspaceRefV1,
+    type SessionFoldersV1,
+} from '@/sync/domains/session/folders';
 import { normalizeSessionListFolderSortMode } from '@/sync/domains/session/listing/sessionListFolderSortMode';
+import { buildSessionWorkspaceOrderItemKey, buildSessionWorkspaceOrderScopeKey } from '@/sync/domains/session/listing/sessionWorkspaceOrderStateV1';
 import {
     normalizeSessionListOrderingModeV1,
     resolveEffectiveSessionListFolderSortMode,
@@ -393,6 +399,65 @@ export function useSessionListViewState({
         if (!mutation) throw new Error('Project organization is unavailable');
         await setWorkspaceDisplay({ ...mutation, workspaceKey, patch });
     }, [getOrganizationMutationContext]);
+    const deleteWorkspaceOrganization = React.useCallback(async (params: Readonly<{
+        workspaceKey: string;
+        serverId?: string | null;
+        workspaceRef?: SessionFolderWorkspaceRefV1 | null;
+    }>): Promise<boolean> => {
+        const workspaceKey = params.workspaceKey.trim();
+        if (!workspaceKey) return false;
+        const mutation = await getOrganizationMutationContext(params.serverId);
+        if (!mutation) return false;
+
+        const tasks: Array<Promise<void>> = [];
+        const hasWorkspaceDisplay = Boolean(workspaceLabelsV1?.[workspaceKey]?.trim())
+            || workspaceColorsV1?.[workspaceKey] != null;
+        if (hasWorkspaceDisplay) {
+            tasks.push(setWorkspaceDisplay({
+                ...mutation,
+                workspaceKey,
+                patch: { label: null, color: null },
+            }));
+        }
+
+        if (params.workspaceRef) {
+            const matchingFolderIds = new Set((sessionFoldersV1.folders ?? [])
+                .filter((folder) => folder.workspace && compareSessionFolderWorkspaceRefs(folder.workspace, params.workspaceRef!))
+                .map((folder) => folder.id));
+            for (const folder of sessionFoldersV1.folders ?? []) {
+                if (!matchingFolderIds.has(folder.id)) continue;
+                if (folder.parentId && matchingFolderIds.has(folder.parentId)) continue;
+                tasks.push(deleteSessionOrganizationFolder({
+                    ...mutation,
+                    request: {
+                        folderId: folder.id,
+                        assignmentBehavior: 'moveAssignmentsToParent',
+                    },
+                }));
+            }
+        }
+
+        const workspaceOrderScopeKey = buildSessionWorkspaceOrderScopeKey(mutation.serverId);
+        const workspaceOrderItemKey = buildSessionWorkspaceOrderItemKey(workspaceKey);
+        const workspaceOrder = currentWorkspaceOrderMap[workspaceOrderScopeKey];
+        if (workspaceOrderItemKey && workspaceOrder?.includes(workspaceOrderItemKey)) {
+            const request = buildSessionOrganizationReorderRequestFromWorkspaceOrder({
+                serverId: mutation.serverId,
+                scopeKey: workspaceOrderScopeKey,
+                itemKeys: workspaceOrder.filter((itemKey) => itemKey !== workspaceOrderItemKey),
+            });
+            if (request) tasks.push(reorderSessionOrganization({ ...mutation, request }));
+        }
+
+        await Promise.all(tasks);
+        return true;
+    }, [
+        currentWorkspaceOrderMap,
+        getOrganizationMutationContext,
+        sessionFoldersV1,
+        workspaceColorsV1,
+        workspaceLabelsV1,
+    ]);
 
     /** Raw session id (not server:session); pass the row's server in a multi-server list. */
     const setSessionAppearance = React.useCallback((sessionId: string, color: SessionAppearanceColor | null, opts?: Readonly<{ serverId?: string | null }>) => {
@@ -546,6 +611,7 @@ export function useSessionListViewState({
         workspaceColorsV1,
         setWorkspaceColor,
         setWorkspaceIcon,
+        deleteWorkspaceOrganization,
         setSessionAppearance,
         sessionAppearancesSupported,
         workspaceFaviconsEnabled,

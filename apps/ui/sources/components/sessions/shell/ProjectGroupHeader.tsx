@@ -153,6 +153,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     onSetWorkspaceIcon?: (workspaceKey: string, patch: WorkspaceIconPatch, opts?: Readonly<{ serverId?: string | null }>) => Promise<void>;
     onCreateSession: () => void;
     onAddFolder?: () => void | Promise<void>;
+    onDeleteWorkspace?: (item: Extract<SessionListViewItem, { type: 'header' }>) => void | Promise<void>;
     collapsed: boolean;
     onToggleCollapse: () => void;
     headerTestId: string;
@@ -253,6 +254,12 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                 icon: <Icon name="arrow-clockwise" size={16} color={actionIconColor} />,
             });
         }
+        items.push({
+            id: 'delete-workspace',
+            title: t('sessionsList.deleteWorkspace'),
+            icon: <Icon name="trash" size={16} color={actionIconColor} />,
+            disabled: typeof props.onDeleteWorkspace !== 'function',
+        });
         return items;
     }, [
         hasCustomLabel,
@@ -264,6 +271,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         customColors,
         props.onMoveUp,
         props.onMoveDown,
+        props.onDeleteWorkspace,
         theme,
         workspaceColor,
         hasCustomIcon,
@@ -317,6 +325,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
             props.onMoveDown?.();
         } else if (itemId === 'reset') {
             onResetWorkspaceName(workspaceKey);
+        } else if (itemId === 'delete-workspace') {
+            await props.onDeleteWorkspace?.(item);
         }
     }, [
         canSetColor,
@@ -324,6 +334,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         workspaceServerId,
         workspaceKey,
         displayTitle,
+        item,
         onAddFolder,
         onRenameWorkspace,
         onResetWorkspaceName,
@@ -334,6 +345,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         uploadedWorkspaceIcon,
         props.onMoveUp,
         props.onMoveDown,
+        props.onDeleteWorkspace,
     ]);
 
     const chevronColor = theme.colors.text.secondary;

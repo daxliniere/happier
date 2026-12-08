@@ -14,7 +14,7 @@ import { usePathname, useRouter } from 'expo-router';
 import { useNavigateToSession } from '@/hooks/session/useNavigateToSession';
 import { SessionListViewItem, storage, useSetting } from '@/sync/domains/state/storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useVisibleSessionListViewData } from '@/hooks/session/useVisibleSessionListViewData';
+import { useVisibleSessionListViewDataWithSource } from '@/hooks/session/useVisibleSessionListViewData';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
 import { RecoveryKeyReminderBanner } from '@/components/account/RecoveryKeyReminderBanner';
@@ -32,6 +32,7 @@ import {
     type SessionListOrderingSectionMode,
 } from '@/sync/domains/session/listing/sessionListOrderingRules';
 import { isSessionListWorkingPlacementReason } from '@/sync/domains/session/listing/placement/sessionListPlacementProjection';
+import { deleteWorkspaceIfEmpty } from '@/sync/domains/session/listing/sessionWorkspaceDeletion';
 import {
     setSessionAttentionStanding,
     setSessionFolderAssignment,
@@ -488,14 +489,15 @@ export function SessionsList(props: Readonly<{
     React.useEffect(() => {
         fireAndForget(preloadEnrichedMarkdownRuntime(), { tag: 'SessionsList.preloadEnrichedMarkdownRuntime' });
     }, []);
-    const data = useVisibleSessionListViewData(props.storageKind ?? 'all', {
+    const sessionListData = useVisibleSessionListViewDataWithSource(props.storageKind ?? 'all', {
         activeSessionId,
         sessionListSurfaceDataActive: surfaceOwnership.dataActive,
     });
     return (
         <SessionsListContent
             storageKind={props.storageKind}
-            data={data}
+            data={sessionListData.visible}
+            workspaceMembershipData={sessionListData.source}
             pathname={pathname}
             surfaceOwnership={surfaceOwnership}
         />
@@ -505,6 +507,7 @@ export function SessionsList(props: Readonly<{
 export const SessionsListContent = React.memo(function SessionsListContent(props: Readonly<{
     storageKind?: SessionListStorageFilter;
     data: SessionListViewItem[] | null;
+    workspaceMembershipData?: SessionListViewItem[] | null;
     pathname?: string;
     surfaceOwnership?: Partial<SessionListSurfaceOwnership>;
 }>) {
@@ -605,6 +608,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         setWorkspaceLabelsV1,
         setWorkspaceColor,
         setWorkspaceIcon,
+        deleteWorkspaceOrganization,
         setSessionAppearance,
         workspaceFaviconsEnabled,
         workspaceMachineSubtitlesEnabled,
@@ -1206,6 +1210,26 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             handleClearSessionFolderFocus();
         }
     }, [focusedFolderId, folderActionsEnabled, handleClearSessionFolderFocus, sessionFoldersV1, setSessionFoldersV1]);
+
+    const handleDeleteWorkspace = React.useCallback(async (item: Extract<SessionListViewItem, { type: 'header' }>) => {
+        await deleteWorkspaceIfEmpty({
+            items: props.workspaceMembershipData ?? data,
+            header: item,
+            workspaceRef: resolveDurableWorkspaceRefForSessionListHeader(item),
+            alertProjectNotEmpty: () => Modal.alert(t('sessionsList.projectMustBeEmpty')),
+            confirmDelete: () => Modal.confirm(
+                t('sessionsList.deleteWorkspacePromptTitle'),
+                t('sessionsList.deleteWorkspacePromptDescription'),
+                {
+                    confirmText: t('common.delete'),
+                    cancelText: t('common.cancel'),
+                    destructive: true,
+                },
+            ),
+            deleteOrganization: deleteWorkspaceOrganization,
+            refreshSessions: () => sync.refreshSessions(),
+        });
+    }, [data, deleteWorkspaceOrganization, props.workspaceMembershipData]);
 
     const handleToggleCollapse = React.useCallback((collapseKey: string) => {
         const current = collapsedGroupKeysV1 ?? {};
@@ -1968,6 +1992,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                         onResetWorkspaceName={handleResetWorkspaceName}
                         onSetWorkspaceColor={setWorkspaceColor}
                         onSetWorkspaceIcon={setWorkspaceIcon}
+                        onDeleteWorkspace={handleDeleteWorkspace}
                         onCreateSession={() => handleCreateSessionFromProject(item)}
                         onAddFolder={folderActionsEnabled && resolveDurableWorkspaceRefForSessionListHeader(item)
                             ? () => handleAddFolderToProject(item)
@@ -2015,6 +2040,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         handleCreateSessionFromProject,
         handleCreateSessionFromFolder,
         handleDeleteSessionFolder,
+        handleDeleteWorkspace,
         handleA11yDragStart,
         handleA11yFolderHeaderTreeDropResult,
         handleFocusSessionFolder,
