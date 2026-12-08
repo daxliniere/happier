@@ -439,6 +439,8 @@ export type SelectionListProps = Readonly<{
     listAccessibilityLabel?: string;
     /** Currently-selected option id (rendered with selected style). Optional. */
     selectedOptionId?: string | null;
+    /** Start without a focused row, leaving the initial choice to the user. Defaults to true. */
+    focusFirstOption?: boolean;
     /**
      * Optional externally-owned active row for scroll-into-view. Most
      * SelectionList surfaces use internal keyboard focus; externally-keyed
