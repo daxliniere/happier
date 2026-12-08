@@ -46,6 +46,7 @@ const listViewData = vi.hoisted(() => ({
 
 vi.mock('@/hooks/session/useVisibleSessionListViewData', () => ({
     useVisibleSessionListViewData: () => listViewData.items,
+    useVisibleSessionListViewDataWithSource: () => ({ visible: listViewData.items, source: listViewData.items }),
 }));
 
 vi.mock('./SessionItem', () => ({

@@ -666,6 +666,7 @@ let mockVisibleSessionListViewData: any[] | null = [
 
 vi.mock('@/hooks/session/useVisibleSessionListViewData', () => ({
     useVisibleSessionListViewData: () => mockVisibleSessionListViewData,
+    useVisibleSessionListViewDataWithSource: () => ({ visible: mockVisibleSessionListViewData, source: mockVisibleSessionListViewData }),
 }));
 
 vi.mock('@/utils/system/requestReview', () => ({

@@ -178,9 +178,14 @@ vi.mock('@/hooks/server/useFeatureDecision', () => ({
     useFeatureDecision: (featureId: string) => ({ state: featureId === 'sessions.folders' && !foldersFeatureEnabled ? 'disabled' : 'enabled' }),
 }));
 
-vi.mock('@/hooks/session/useVisibleSessionListViewData', () => ({
-    useVisibleSessionListViewData: () => mockVisibleSessionListViewData,
-}));
+vi.mock('@/hooks/session/useVisibleSessionListViewData', () => {
+    // The real hook keeps `source` stable across equivalent refreshes, so the mock does too.
+    const stableSource: never[] = [];
+    return {
+        useVisibleSessionListViewData: () => mockVisibleSessionListViewData,
+        useVisibleSessionListViewDataWithSource: () => ({ visible: mockVisibleSessionListViewData, source: stableSource }),
+    };
+});
 
 vi.mock('@/hooks/session/useNavigateToSession', () => ({
     useNavigateToSession: () => vi.fn(),

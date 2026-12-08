@@ -431,6 +431,7 @@ vi.mock('@/sync/domains/server/selection/serverSelectionResolution', () => ({
 
 vi.mock('@/hooks/session/useVisibleSessionListViewData', () => ({
     useVisibleSessionListViewData: () => mockVisibleSessionListViewData,
+    useVisibleSessionListViewDataWithSource: () => ({ visible: mockVisibleSessionListViewData, source: mockVisibleSessionListViewData }),
 }));
 
 vi.mock('@/utils/system/requestReview', () => ({

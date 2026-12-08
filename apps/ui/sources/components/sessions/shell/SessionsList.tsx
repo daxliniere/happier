@@ -1218,9 +1218,15 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         }
     }, [focusedFolderId, folderActionsEnabled, handleClearSessionFolderFocus, sessionFoldersV1, setSessionFoldersV1]);
 
+    // Read at press time: depending on the list data would give every project header a new
+    // callback, and so a rebuilt menu, on each list refresh.
+    const workspaceMembershipRef = React.useRef(props.workspaceMembershipData ?? data);
+    workspaceMembershipRef.current = props.workspaceMembershipData ?? data;
+    const deleteWorkspaceOrganizationRef = React.useRef(deleteWorkspaceOrganization);
+    deleteWorkspaceOrganizationRef.current = deleteWorkspaceOrganization;
     const handleDeleteWorkspace = React.useCallback(async (item: Extract<SessionListViewItem, { type: 'header' }>) => {
         await deleteWorkspaceIfEmpty({
-            items: props.workspaceMembershipData ?? data,
+            items: workspaceMembershipRef.current,
             header: item,
             workspaceRef: resolveDurableWorkspaceRefForSessionListHeader(item),
             alertProjectNotEmpty: () => Modal.alert(t('sessionsList.projectMustBeEmpty')),
@@ -1233,10 +1239,10 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                     destructive: true,
                 },
             ),
-            deleteOrganization: deleteWorkspaceOrganization,
+            deleteOrganization: (params) => deleteWorkspaceOrganizationRef.current(params),
             refreshSessions: () => sync.refreshSessions(),
         });
-    }, [data, deleteWorkspaceOrganization, props.workspaceMembershipData]);
+    }, []);
 
     const handleToggleCollapse = React.useCallback((collapseKey: string) => {
         const current = collapsedGroupKeysV1 ?? {};

@@ -105,6 +105,10 @@ vi.mock('@/hooks/session/useVisibleSessionListViewData', () => ({
         sessionListState.storageKinds.push(storageKind ?? 'all');
         return sessionListState.data;
     },
+    useVisibleSessionListViewDataWithSource: (storageKind?: string) => {
+        sessionListState.storageKinds.push(storageKind ?? 'all');
+        return { visible: sessionListState.data, source: sessionListState.data };
+    },
     useVisibleSessionListPaneState: (
         storageKind?: string,
         options?: VisibleSessionListViewDataOptions,
