@@ -101,8 +101,39 @@ describe('agent activity staleness', () => {
 
         expect(resolveAgentActivityStalenessNote('fresh')).toBeNull();
         expect(resolveAgentActivityStalenessNote('quiet')).toBe('session.agentActivity.staleness.quiet');
-        // The threshold in the copy comes from the constant, so the sentence cannot start lying
-        // when the constant moves.
-        expect(resolveAgentActivityStalenessNote('stale')).toBe('session.agentActivity.staleness.stale:{"minutes":10}');
+        // The copy states how long the silence has actually lasted, not the threshold it crossed.
+        expect(resolveAgentActivityStalenessNote('stale', 42)).toBe('session.agentActivity.staleness.stale:{"minutes":42}');
+        // From an hour on, minutes alone stop being readable, so the shared hour format takes over.
+        expect(resolveAgentActivityStalenessNote('stale', 125)).toBe(
+            'session.agentActivity.staleness.staleLong:'
+            + JSON.stringify({ duration: 'session.agentActivity.time.hoursMinutes:{"hours":2,"minutes":"05"}' }),
+        );
+    });
+
+    it('measures the silence in whole minutes, and only once the entry is stale', async () => {
+        const { resolveAgentActivitySilence } = await import('./agentActivityStaleness');
+        const at = (offsetMs: number) => resolveAgentActivitySilence({
+            status: 'running',
+            updatedAtMs: START,
+            nowMs: START + offsetMs,
+        });
+
+        // No number below the threshold: a memoized row must not re-render for a value it never shows.
+        expect(at(0)).toEqual({ staleness: 'fresh' });
+        expect(at(120_000)).toEqual({ staleness: 'quiet' });
+        expect(at(600_000)).toEqual({ staleness: 'stale', silentMinutes: 10 });
+        // Truncated, never rounded up.
+        expect(at(3_599_999)).toEqual({ staleness: 'stale', silentMinutes: 59 });
+        expect(at(3_600_000)).toEqual({ staleness: 'stale', silentMinutes: 60 });
+    });
+
+    it('turns from attention to danger after an hour of silence', async () => {
+        const { resolveAgentActivityStalenessTone } = await import('./agentActivityStaleness');
+
+        expect(resolveAgentActivityStalenessTone('fresh')).toBeNull();
+        expect(resolveAgentActivityStalenessTone('quiet')).toBeNull();
+        expect(resolveAgentActivityStalenessTone('stale', 10)).toBe('attention');
+        expect(resolveAgentActivityStalenessTone('stale', 59)).toBe('attention');
+        expect(resolveAgentActivityStalenessTone('stale', 60)).toBe('danger');
     });
 });

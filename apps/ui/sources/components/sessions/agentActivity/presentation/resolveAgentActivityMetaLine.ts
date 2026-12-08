@@ -34,6 +34,7 @@ export function resolveAgentActivityMetaLine(
      * else — it never changes the status, the glyph or the section.
      */
     staleness: AgentActivityStaleness = 'fresh',
+    silentMinutes?: number,
 ): string | null {
     const statusWord = entry.isActive !== false && SELF_EVIDENT_STATUSES.has(entry.status)
         ? null
@@ -43,7 +44,7 @@ export function resolveAgentActivityMetaLine(
     // The silence note goes before the detail, because the line is tail-truncated and the detail is
     // by definition the thing we are no longer sure is current. A reader who sees only the first
     // half must see the caveat, not the stale preview it applies to.
-    const parts = [statusWord, resolveAgentActivityStalenessNote(staleness), detail]
+    const parts = [statusWord, resolveAgentActivityStalenessNote(staleness, silentMinutes), detail]
         .filter((part): part is string => part != null && part.length > 0);
 
     return parts.length > 0 ? parts.join(META_SEPARATOR) : null;

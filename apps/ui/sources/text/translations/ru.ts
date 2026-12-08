@@ -6578,7 +6578,8 @@ export const ru: TranslationStructure = {
           },
           staleness: {
             quiet: "Нет недавних обновлений",
-            stale: ({ minutes }: { minutes: number }) => `Нет обновлений более ${minutes} мин`,
+            stale: ({ minutes }: { minutes: number }) => `Нет обновлений ${minutes} мин`,
+            staleLong: ({ duration }: { duration: string }) => `Нет обновлений ${duration}`,
           },
           sessionNotice: {
             stopped: "Эта сессия остановлена — показанное может уже не выполняться.",

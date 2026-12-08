@@ -6358,7 +6358,8 @@ export const it: TranslationStructure = {
             },
             staleness: {
               quiet: "Nessun aggiornamento recente",
-              stale: ({ minutes }: { minutes: number }) => `Nessun aggiornamento da oltre ${minutes} min`,
+              stale: ({ minutes }: { minutes: number }) => `Nessun aggiornamento da ${minutes} min`,
+              staleLong: ({ duration }: { duration: string }) => `Nessun aggiornamento da ${duration}`,
             },
             sessionNotice: {
               stopped: "Questa sessione si è interrotta: ciò che è mostrato potrebbe non essere più in esecuzione.",

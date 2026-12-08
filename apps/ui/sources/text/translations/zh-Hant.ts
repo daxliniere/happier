@@ -5319,7 +5319,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 },
                 staleness: {
                     quiet: "近期無更新",
-                    stale: ({ minutes }: { minutes: number }) => `超過 ${minutes} 分鐘無更新`,
+                    stale: ({ minutes }: { minutes: number }) => `${minutes} 分鐘無更新`,
+                    staleLong: ({ duration }: { duration: string }) => `${duration} 無更新`,
                 },
                 sessionNotice: {
                     stopped: "此工作階段已停止，顯示的內容可能已不再執行。",

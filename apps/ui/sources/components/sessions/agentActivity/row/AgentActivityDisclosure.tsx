@@ -62,6 +62,7 @@ export type AgentActivityDisclosureProps = Readonly<{
      * carries: a host that resolves staleness for its list must be able to hand it to both shapes.
      */
     staleness?: AgentActivityStaleness;
+    silentMinutes?: number;
     /** Suppressed automatically while expanded, so the row and its body read as one block. */
     showDivider?: boolean;
     testID?: string;
@@ -94,6 +95,7 @@ export const AgentActivityDisclosure = React.memo((props: AgentActivityDisclosur
             density={props.density}
             metaPlacement={props.metaPlacement}
             staleness={props.staleness}
+            silentMinutes={props.silentMinutes}
             showDivider={isExpanded ? false : props.showDivider}
             {...(onAction ? { onAction } : null)}
             {...(canDisclose

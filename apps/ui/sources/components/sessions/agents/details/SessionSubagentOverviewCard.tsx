@@ -62,7 +62,7 @@ export const SessionSubagentOverviewCard = React.memo((props: Readonly<{
         <AgentActivityRow
             entry={entry}
             density={AGENT_ACTIVITY_SURFACE_DENSITY}
-            staleness={resolveStaleness(entry)}
+            {...resolveStaleness(entry)}
             showDivider={false}
             testID={`session-subagent-overview:${subagent.id}`}
         />

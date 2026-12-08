@@ -6003,7 +6003,8 @@ export const es: TranslationStructure = {
             },
             staleness: {
               quiet: "Sin actualizaciones recientes",
-              stale: ({ minutes }: { minutes: number }) => `Sin actualizaciones desde hace más de ${minutes} min`,
+              stale: ({ minutes }: { minutes: number }) => `Sin actualizaciones desde hace ${minutes} min`,
+              staleLong: ({ duration }: { duration: string }) => `Sin actualizaciones desde hace ${duration}`,
             },
             sessionNotice: {
               stopped: "Esta sesión se detuvo: puede que lo que se muestra ya no esté en ejecución.",

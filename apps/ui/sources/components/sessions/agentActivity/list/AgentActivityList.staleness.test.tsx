@@ -134,18 +134,53 @@ describe('AgentActivityList (quiet and stale rows)', () => {
 
         await advanceTo(630_000);
 
-        expect(String(findRowProps(screen).subtitle)).toContain('No update for over 10 min');
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 10 min');
         // Frozen exactly on the threshold, not at the current 10:30 — and it does not jump
         // backwards to get there, because the clock clamps itself rather than waiting for the note.
         expect(screen.getTextContent()).toContain('10:00');
         expect(screen.getTextContent()).not.toContain('10:30');
 
-        await advanceTo(900_000);
+        // The note is re-checked every 30 s, so it is read just after a minute has surely passed.
+        await advanceTo(930_000);
+        // The note keeps measuring the silence while the elapsed value stays put.
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 15 min');
         expect(screen.getTextContent()).toContain('10:00');
         expect(screen.getTextContent()).not.toContain('15:00');
 
         // Nothing is left claiming that work is happening right now.
         expect(spinnerAnimating(screen)).toBe(false);
+
+        await screen.unmount();
+    });
+
+    it('turns the note from yellow to red once the silence reaches an hour', async () => {
+        const entries = [liveEntry()] as const;
+        const screen = await renderScreen(<AgentActivityList entries={entries} />);
+        const inkOf = () => (findRowProps(screen).subtitleStyle as { color?: string } | undefined)?.color;
+
+        await advanceTo(630_000);
+        const attentionInk = inkOf();
+        expect(attentionInk).toBeDefined();
+
+        await advanceTo(3_570_000);
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 59 min');
+        expect(inkOf()).toBe(attentionInk);
+
+        await advanceTo(3_930_000);
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 1h 05m');
+        expect(inkOf()).toBeDefined();
+        expect(inkOf()).not.toBe(attentionInk);
+
+        await screen.unmount();
+    });
+
+    it('says nothing about the silence of a run that is idle', async () => {
+        const entries = [liveEntry({ isActive: false })] as const;
+        const screen = await renderScreen(<AgentActivityList entries={entries} />);
+
+        await advanceTo(3_900_000);
+
+        expect(String(findRowProps(screen).subtitle)).not.toContain('No update');
 
         await screen.unmount();
     });
