@@ -1,7 +1,9 @@
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { invokeTestInstanceHandler, renderScreen } from '@/dev/testkit';
+import { invokeTestInstanceHandler, renderHook, renderScreen } from '@/dev/testkit';
+import { Modal } from '@/modal';
 import { SessionProjectMoveSheet } from './SessionProjectMoveSheet';
+import { useSessionProjectMoveSheet } from './useSessionProjectMoveSheet';
 
 vi.mock('react-native', async () => {
     const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
@@ -9,6 +11,26 @@ vi.mock('react-native', async () => {
 });
 
 describe('SessionProjectMoveSheet', () => {
+    it('shows the current project by name in the dialog header, outside the searchable destinations', async () => {
+        const show = vi.spyOn(Modal, 'show').mockReturnValue('project-move-modal');
+        try {
+            const hook = await renderHook(() => useSessionProjectMoveSheet());
+            void hook.getCurrent().openProjectMoveSheet({
+                canRestore: true,
+                currentProjectPath: '/planning',
+                targets: [
+                    { id: 'destination', title: 'MAXICAM', subtitle: '/target', machineId: 'm', rootPath: '/target', disabled: false },
+                    { id: 'current', title: 'Planning', subtitle: '/planning', machineId: 'm', rootPath: '/planning', disabled: true },
+                ],
+            });
+            expect(show).toHaveBeenCalledWith(expect.objectContaining({
+                chrome: expect.objectContaining({ subtitle: 'Current project: Planning' }),
+            }));
+        } finally {
+            show.mockRestore();
+        }
+    });
+
     it('selects a destination, ignores the current project, and offers restoration separately from cancellation', async () => {
         const onSelect = vi.fn();
         const onCancel = vi.fn();

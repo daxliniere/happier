@@ -43,6 +43,19 @@ describe('useSelectionListKeyboardNav (base)', () => {
         expect(harness.getCurrent().focusedIndex).toBe(0);
     });
 
+    it('leaves the first option unfocused when the surface opts out of initial focus', async () => {
+        const harness = await renderHook(() => useSelectionListKeyboardNav(makeParams({
+            flatVisibleOptionIds: ['current', 'destination'],
+            preferredFocusedOptionId: 'current',
+            focusFirstOption: false,
+        } as Params)));
+        expect(harness.getCurrent().focusedIndex).toBe(-1);
+        await act(async () => {
+            harness.getCurrent().handleKey(makeKeyEvent({ key: 'ArrowDown' }).event);
+        });
+        expect(harness.getCurrent().focusedIndex).toBe(0);
+    });
+
     it('initializes focusedIndex from the preferred option when it is visible', async () => {
         const harness = await renderHook(() => useSelectionListKeyboardNav(makeParams({
             preferredFocusedOptionId: 'b',

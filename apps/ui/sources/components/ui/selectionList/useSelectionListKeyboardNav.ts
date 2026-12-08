@@ -41,6 +41,7 @@ export type SelectionListKeyboardNavParams = Readonly<{
      * existing selected row on open.
      */
     preferredFocusedOptionId?: string | null;
+    focusFirstOption?: boolean;
     onActivate: (optionId: string) => void;
     canPopStep: boolean;
     onPopStep: () => void;
@@ -101,12 +102,13 @@ function isCmdOrCtrl(event: SelectionListKeyboardEvent): boolean {
 function resolveDefaultFocusedIndex(
     flatVisibleOptionIds: ReadonlyArray<string>,
     preferredFocusedOptionId: string | null | undefined,
+    focusFirstOption: boolean,
 ): number {
     if (preferredFocusedOptionId) {
         const preferredIndex = flatVisibleOptionIds.indexOf(preferredFocusedOptionId);
         if (preferredIndex >= 0) return preferredIndex;
     }
-    return flatVisibleOptionIds.length > 0 ? 0 : -1;
+    return focusFirstOption && flatVisibleOptionIds.length > 0 ? 0 : -1;
 }
 
 /**
@@ -138,6 +140,7 @@ export function useSelectionListKeyboardNav(
     const {
         flatVisibleOptionIds,
         preferredFocusedOptionId,
+        focusFirstOption = true,
         onActivate,
         canPopStep,
         onPopStep,
@@ -156,7 +159,7 @@ export function useSelectionListKeyboardNav(
     } = params;
 
     const [focusedIndex, setFocusedIndexRaw] = React.useState<number>(() => (
-        resolveDefaultFocusedIndex(flatVisibleOptionIds, preferredFocusedOptionId)
+        resolveDefaultFocusedIndex(flatVisibleOptionIds, preferredFocusedOptionId, focusFirstOption)
     ));
     const [hasExplicitRowFocusState, setHasExplicitRowFocusState] = React.useState<boolean>(false);
     const hasExplicitRowFocusRef = React.useRef(false);
@@ -178,7 +181,7 @@ export function useSelectionListKeyboardNav(
         }
         setFocusedIndexRaw((current) => {
             if (!hasExplicitRowFocusRef.current) {
-                return resolveDefaultFocusedIndex(flatVisibleOptionIds, preferredFocusedOptionId);
+                return resolveDefaultFocusedIndex(flatVisibleOptionIds, preferredFocusedOptionId, focusFirstOption);
             }
             if (current < 0) return 0;
             if (current >= flatVisibleOptionIds.length) return flatVisibleOptionIds.length - 1;
@@ -190,6 +193,7 @@ export function useSelectionListKeyboardNav(
     }, [
         flatVisibleOptionIdsKey,
         flatVisibleOptionIds.length,
+        focusFirstOption,
         inputMode,
         preferredFocusedOptionId,
         setHasExplicitRowFocus,
