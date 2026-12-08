@@ -123,11 +123,13 @@ export function resolveAccountHealthDotColor(theme: Theme, health: AccountHealth
 }
 
 /** One concentric capacity-ring: `ratio` is the remaining-capacity fraction it fills. */
-export type CapacityRingDatum = Readonly<{ ratio: number; tone: MeterTone }>;
+export type CapacityRingDatum = Readonly<{ meterId: string; ratio: number; tone: MeterTone }>;
 
 export type AccountCapacityView = Readonly<{
     capacityPct: number | null;
     rings: CapacityRingDatum[];
+    /** Every limit's reading, before the ring cap; what a pool averages. */
+    windows: CapacityRingDatum[];
     /** Provider credits (Codex credits, Claude extra usage); null when the account reports none. */
     credits: ConnectedServiceQuotaCreditSummary | null;
     /** Included limits are spent but credits keep the account usable — never "used up". */
@@ -145,9 +147,11 @@ export function resolveAccountCapacityView(
     );
     const capacityPct = deriveAccountCapacityPct(rows);
     const credits = summarizeConnectedServiceQuotaCredits(meters);
+    const windows = resolveAccountCapacityWindows(resolveAccountUsageRows(rows));
     return {
         capacityPct,
-        rings: resolveAccountCapacityRings(resolveAccountUsageRows(rows)),
+        rings: windows.slice(0, MAX_CAPACITY_RINGS),
+        windows,
         credits,
         creditsOnly: capacityPct !== null && capacityPct <= 0 && credits?.available === true,
     };
@@ -168,10 +172,13 @@ export const MAX_CAPACITY_RINGS = 3;
 export function resolveAccountCapacityRings(
     usageRows: ReadonlyArray<AccountUsageRow>,
 ): CapacityRingDatum[] {
+    return resolveAccountCapacityWindows(usageRows).slice(0, MAX_CAPACITY_RINGS);
+}
+
+function resolveAccountCapacityWindows(usageRows: ReadonlyArray<AccountUsageRow>): CapacityRingDatum[] {
     return usageRows
-        .flatMap((row) => row.remaining === null ? [] : [{ ratio: row.remaining, tone: row.tone }])
-        .sort((a, b) => a.ratio - b.ratio)
-        .slice(0, MAX_CAPACITY_RINGS);
+        .flatMap((row) => row.remaining === null ? [] : [{ meterId: row.meterId, ratio: row.remaining, tone: row.tone }])
+        .sort((a, b) => a.ratio - b.ratio);
 }
 
 /**

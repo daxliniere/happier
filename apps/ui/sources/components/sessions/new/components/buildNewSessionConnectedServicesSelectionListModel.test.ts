@@ -29,6 +29,7 @@ function buildModel(overrides: Partial<BuildNewSessionConnectedServicesSelection
         },
         bindingsByServiceId: { anthropic: { source: 'native' } },
         quotaUsageByKey: {},
+        combinePoolQuotaUsage: (usages) => usages[0],
         setBindingForService: vi.fn(),
         onOpenSettings: vi.fn(),
         translate: (key: string, params?: { member?: string }) =>

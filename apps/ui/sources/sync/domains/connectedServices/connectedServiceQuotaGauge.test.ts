@@ -7,6 +7,7 @@ import type {
 
 import {
     type ConnectedServiceQuotaGaugeLabelFormatter,
+    combineConnectedServicePoolRingGauges,
     computeConnectedServiceQuotaGaugeViewModel,
     buildConnectedServiceQuotaGaugeMeterRows,
     deriveConnectedServiceQuotaSnapshotFromRuntimeIssue,
@@ -60,6 +61,21 @@ const formatter: ConnectedServiceQuotaGaugeLabelFormatter = {
     subscriptionRenews: ({ date }) => `Renews ${date}`,
     subscriptionRenewsInDays: ({ days }) => `Renews in ${days} day${days === 1 ? '' : 's'}`,
 };
+
+describe('combineConnectedServicePoolRingGauges', () => {
+    it('applies the used-up rule to a pool with a single reading', () => {
+        const ring = (meterId: string, remainingPct: number) => ({
+            meterId, label: meterId, usedPct: 100 - remainingPct, remainingPct,
+            ringValueLabel: String(remainingPct), valueLabel: `${remainingPct}% left`, tone: 'neutral' as const,
+        });
+        const pool = combineConnectedServicePoolRingGauges([{
+            usedPct: 0, remainingPct: 100, tone: 'neutral', badgeLabel: '100% left', ringValueLabel: '100',
+            ringValueAccessibilityLabel: '100% left', usageRings: [ring('weekly', 0), ring('session', 100)],
+        }], formatter);
+        expect(pool?.ringValueLabel).toBe('0');
+        expect(pool?.usageRings.map((usage) => usage.remainingPct)).toEqual([0, 0]);
+    });
+});
 
 describe('computeConnectedServiceQuotaGaugeViewModel', () => {
     it('selects the center number independently of the drawn windows, retaining zero and a missing-window fallback', () => {

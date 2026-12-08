@@ -13,6 +13,8 @@ import { useConnectedServiceQuotaSnapshot } from '@/hooks/server/connectedServic
 import {
     type ConnectedServiceQuotaGaugeLabelFormatter,
 } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
+import { resolveConnectedServicePoolCapacity } from '@/sync/domains/connectedServices/connectedServicePoolCapacity';
+import { resolveQuotaTone } from '@/sync/domains/connectedServices/resolveQuotaTone';
 import { deriveAccountHealth, type AccountHealth } from '@/sync/domains/connectedServices/deriveAccountHealth';
 import { projectConnectedServiceQuotaSnapshotForLimitSelection } from '@/sync/domains/connectedServices/projectConnectedServiceQuotaSnapshotForLimitSelection';
 import type {
@@ -24,6 +26,7 @@ import { t } from '@/text';
 import { ConnectedServiceCapacityAvatar, CONNECTED_SERVICE_GAUGE_BOX } from '../ConnectedServiceCapacityAvatar';
 import { Icon } from '@/components/ui/icons/Icon';
 import {
+    resolveAccountCapacityRings,
     resolveAccountCapacityView,
     type AccountCapacityView,
     type CapacityRingDatum,
@@ -94,7 +97,7 @@ function usePoolsScreenIsFocused(): boolean {
 
 export type SnapshotGauge = AccountCapacityView;
 
-const EMPTY_SNAPSHOT_GAUGE: SnapshotGauge = Object.freeze({ capacityPct: null, rings: [], credits: null, creditsOnly: false });
+const EMPTY_SNAPSHOT_GAUGE: SnapshotGauge = Object.freeze({ capacityPct: null, rings: [], windows: [], credits: null, creditsOnly: false });
 
 /**
  * Project account capacity ONCE from a snapshot and return both the overall
@@ -112,14 +115,37 @@ function deriveSnapshotGauge(
 export type PoolMemberResolution = Readonly<{
     health: AccountHealth;
     capacityPct: number | null;
-    rings: CapacityRingDatum[];
+    /** Every limit's reading; the pool caps its rings only after averaging them. */
+    windows: CapacityRingDatum[];
     /** Included limits spent, provider credits still serving the member. */
     creditsOnly: boolean;
 }>;
 
+/** The pool row's gauge: what is left across the members that have a reading. */
+function resolvePoolGauge(
+    members: ReadonlyArray<PoolMemberResolution & Readonly<{ capacityPct: number | null }>>,
+): Readonly<{ capacityPct: number | null; rings: CapacityRingDatum[] }> {
+    if (members.length === 0) return { capacityPct: null, rings: [] };
+    const pool = resolveConnectedServicePoolCapacity(members.map((member) => ({
+        remainingPct: member.capacityPct ?? 0,
+        windows: member.windows.map((ring) => ({ id: ring.meterId, remainingPct: ring.ratio * 100 })),
+    })));
+    return {
+        capacityPct: pool.remainingPct,
+        rings: resolveAccountCapacityRings(pool.windows.map((window) => ({
+            meterId: window.id,
+            label: window.id,
+            tone: resolveQuotaTone(window.remainingPct),
+            remaining: window.remainingPct / 100,
+            remainingPct: window.remainingPct,
+            resetAtMs: null,
+        }))),
+    };
+}
+
 /** Stable structural key for a ring set (order-sensitive); used for render-loop dedup. */
 function ringsKeyOf(rings: ReadonlyArray<CapacityRingDatum>): string {
-    return rings.map((ring) => `${ring.ratio}:${ring.tone}`).join('|');
+    return rings.map((ring) => `${ring.meterId}:${ring.ratio}:${ring.tone}`).join('|');
 }
 
 /**
@@ -151,7 +177,7 @@ const PoolMemberProbe = React.memo(function PoolMemberProbe(props: Readonly<{
         [props.quotaLimitSelection, snapshot],
     );
     const gauge = React.useMemo(() => deriveSnapshotGauge(displaySnapshot), [displaySnapshot]);
-    const { capacityPct, rings } = gauge;
+    const { capacityPct, windows } = gauge;
     const health = deriveAccountHealth({
         status: memberHealthStatus,
         capacityPct,
@@ -159,15 +185,15 @@ const PoolMemberProbe = React.memo(function PoolMemberProbe(props: Readonly<{
         isStale,
     });
 
-    // `rings` is a fresh array every render; key on its stable structural digest so
-    // an unchanged ring set never re-fires the report effect (render-loop safety).
-    const ringsKey = ringsKeyOf(rings);
+    // `windows` is a fresh array every render; key on its stable structural digest so
+    // an unchanged set never re-fires the report effect (render-loop safety).
+    const windowsKey = ringsKeyOf(windows);
     const profileId = member.profileId;
     const creditsOnly = gauge.creditsOnly;
     React.useEffect(() => {
-        onResolve(profileId, { health, capacityPct, rings, creditsOnly });
-        // eslint-disable-next-line react-hooks/exhaustive-deps -- `ringsKey` stands in for the fresh `rings` array.
-    }, [onResolve, profileId, health, capacityPct, ringsKey, creditsOnly]);
+        onResolve(profileId, { health, capacityPct, windows, creditsOnly });
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `windowsKey` stands in for the fresh `windows` array.
+    }, [onResolve, profileId, health, capacityPct, windowsKey, creditsOnly]);
 
     return null;
 });
@@ -196,7 +222,7 @@ const PoolRow = React.memo(function PoolRow(props: Readonly<{
                 && existing.health === resolution.health
                 && existing.capacityPct === resolution.capacityPct
                 && existing.creditsOnly === resolution.creditsOnly
-                && ringsKeyOf(existing.rings) === ringsKeyOf(resolution.rings)
+                && ringsKeyOf(existing.windows) === ringsKeyOf(resolution.windows)
             ) {
                 return prev;
             }
@@ -212,9 +238,10 @@ const PoolRow = React.memo(function PoolRow(props: Readonly<{
     const aggregateHealth = worstAccountHealth(
         enabledMembers.map((member) => resolutions[member.profileId]?.health ?? 'healthy'),
     );
-    const activeCapacityPct = group.activeProfileId
-        ? resolutions[group.activeProfileId]?.capacityPct ?? null
-        : null;
+    const poolGauge = resolvePoolGauge(enabledMembers.flatMap((member) => {
+        const resolution = resolutions[member.profileId];
+        return resolution && resolution.capacityPct != null ? [resolution] : [];
+    }));
     const activeCreditsOnly = group.activeProfileId
         ? resolutions[group.activeProfileId]?.creditsOnly === true
         : false;
@@ -232,15 +259,11 @@ const PoolRow = React.memo(function PoolRow(props: Readonly<{
 
     const warningVariant = healthToStateVariant(aggregateHealth);
 
-    const activeRings = group.activeProfileId
-        ? resolutions[group.activeProfileId]?.rings ?? []
-        : [];
-
     const leadingIcon = (
         <ConnectedServiceCapacityAvatar
             testID={`${rowTestId}:avatar`}
-            rings={activeRings}
-            centerLabel={activeCapacityPct != null ? String(Math.round(activeCapacityPct)) : null}
+            rings={poolGauge.rings}
+            centerLabel={poolGauge.capacityPct != null ? String(Math.round(poolGauge.capacityPct)) : null}
             size={POOL_AVATAR_SIZE}
             accessibilityLabel={group.label}
         />
