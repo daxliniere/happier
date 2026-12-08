@@ -129,6 +129,19 @@ describe('computeConnectedServiceQuotaGaugeViewModel', () => {
         expect(vm?.usageRings.map(ring => ring.meterId)).toContain('monthly');
     });
 
+    it('leads with a used-up limit that is one of the chosen windows', () => {
+        const vm = computeConnectedServiceQuotaGaugeViewModel({
+            snapshot: snapshot([
+                meter({ meterId: 'session', label: '5-hour', remainingPct: 70, utilizationPct: 30, windowDurationMs: 18_000_000 }),
+                meter({ meterId: 'weekly', label: 'Weekly', remainingPct: 0, utilizationPct: 100, windowDurationMs: 604_800_000 }),
+            ]),
+            windowMode: 'most_constrained', windowModes: ['session', 'weekly'], nowMs: 2_000, formatter,
+        });
+        expect(vm?.remainingPct).toBe(0);
+        expect(vm?.ringValueLabel).toBe('0');
+        expect(vm?.usageRings.map(ring => ring.meterId).sort()).toEqual(['session', 'weekly']);
+    });
+
     it('centers an explicitly chosen window on its drawn favorite ring from another unit group', () => {
         const vm = computeConnectedServiceQuotaGaugeViewModel({
             snapshot: snapshot([
