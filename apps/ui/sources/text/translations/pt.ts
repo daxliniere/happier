@@ -9038,6 +9038,7 @@ settingsSession: {
           hudRingsTitle: "Anéis de uso no cabeçalho",
           hudRingsFooter: "Arraste para reordenar. Um anel desativado fica oculto apenas no cabeçalho.",
           hudRingsReorderA11y: ({ name }: { name: string }) => `Reordenar ${name}`,
+          hudRingsShowA11y: ({ name }: { name: string }) => `Mostrar ${name} no cabeçalho`,
           numberTitle: "Número no centro dos anéis",
           numberSubtitle: "Escolha o limite para o número nos anéis. Se indisponível, será usado o limite mais restritivo.",
         title: "Uso do provedor",

@@ -104,4 +104,20 @@ describe('ProviderUsageStrip', () => {
         expect(screen.getTextContent()).toContain('Claude 1 usage');
         expect(screen.getTextContent()).toContain('Claude 2');
     });
+
+    it('keeps an account hidden from the header in the opened panel', async () => {
+        const refresh = vi.fn();
+        const claude = { key: 'claude', agentId: 'claude', label: 'Claude', gauge: gauge('anthropic', 'five_hour', 30) } as const;
+        const codex = { key: 'codex', agentId: 'codex', label: 'Codex', gauge: gauge('openai-codex', 'weekly', 10) } as const;
+        const screen = await renderScreen(<ProviderUsageStripContent
+            entries={[codex]}
+            panelEntries={[claude, codex]}
+            onRefresh={refresh}
+        />);
+        expect(screen.findByTestId('sessions-provider-usage-item:claude')).toBeNull();
+        act(() => screen.findHostByTestId('sessions-provider-usage-strip')!.props.onPress());
+        expect(screen.findByTestId('sessions-provider-usage-section:claude')).toBeTruthy();
+        expect(screen.findByTestId('sessions-provider-usage-section:codex')).toBeTruthy();
+        expect(refresh).toHaveBeenCalledWith('claude');
+    });
 });

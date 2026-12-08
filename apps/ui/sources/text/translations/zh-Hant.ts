@@ -7619,6 +7619,7 @@ settingsSession: {
             hudRingsTitle: "頂部用量圓環",
             hudRingsFooter: "拖曳即可重新排序。關閉的圓環僅在頂部隱藏。",
             hudRingsReorderA11y: ({ name }: { name: string }) => `重新排序 ${name}`,
+            hudRingsShowA11y: ({ name }: { name: string }) => `在標題列顯示 ${name}`,
             numberTitle: "圓環中心數值",
             numberSubtitle: "選擇圓環中數值對應的限額。若無法使用，則使用剩餘額度最少的限額。",
             title: '提供者使用量',

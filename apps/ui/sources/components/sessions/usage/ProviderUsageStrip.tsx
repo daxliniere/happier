@@ -15,7 +15,7 @@ import { useProviderUsageAutoRefresh } from '@/hooks/server/connectedServices/us
 import { useSetting } from '@/sync/domains/state/storage';
 import { t } from '@/text';
 
-import { arrangeProviderUsageStripEntries } from './arrangeProviderUsageStrip';
+import { arrangeProviderUsageStripEntries, orderProviderUsageStripEntries } from './arrangeProviderUsageStrip';
 import { ProviderUsageDetails } from './ProviderUsageDetails';
 import { ProviderUsageRing } from './ProviderUsageRing';
 import { useProviderUsageStripAccounts } from './useProviderUsageStripAccounts';
@@ -35,7 +35,14 @@ export const ProviderUsageStrip = React.memo(function ProviderUsageStrip() {
     const order = useSetting('providerUsageStripOrder');
     const hiddenKeys = useSetting('providerUsageStripHiddenKeys');
     useProviderUsageAutoRefresh();
-    return <ProviderUsageStripContent entries={arrangeProviderUsageStripEntries(entries, order, hiddenKeys)} onRefresh={refreshAgent} />;
+    // Hiding an account removes only its header ring; the opened panel still lists every account.
+    return (
+        <ProviderUsageStripContent
+            entries={arrangeProviderUsageStripEntries(entries, order, hiddenKeys)}
+            panelEntries={orderProviderUsageStripEntries(entries, order)}
+            onRefresh={refreshAgent}
+        />
+    );
 });
 
 export type ProviderUsageStripEntry = Readonly<{
@@ -50,8 +57,11 @@ export type ProviderUsageStripEntry = Readonly<{
  * The strip's presentation; quota subscriptions stay at its connected owner above. One ring per
  * account, in order; account numbers appear only in the opened panel's headings.
  */
-export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
+export function ProviderUsageStripContent({ entries, panelEntries = entries, onRefresh }: Readonly<{
+    /** The header's rings. */
     entries: readonly ProviderUsageStripEntry[];
+    /** The opened panel's sections, including accounts hidden from the header; defaults to `entries`. */
+    panelEntries?: readonly ProviderUsageStripEntry[];
     onRefresh: (agentId: AgentId) => void;
 }>) {
     const styles = stylesheet;
@@ -59,8 +69,8 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
     const safeAreaInsets = useSafeAreaInsets();
     const anchorRef = React.useRef<React.ElementRef<typeof View>>(null);
     const [open, setOpen] = React.useState(false);
-    const firstAgentId = entries[0]?.agentId;
-    if (!firstAgentId) return null;
+    const firstAgentId = panelEntries[0]?.agentId;
+    if (entries.length === 0 || !firstAgentId) return null;
     // Constrain popover height to available space below status bar and above nav bar,
     // reserving clear space above the bottom navigation buttons for dismissal
     const maxHeight = Math.max(0, windowHeight - safeAreaInsets.top - safeAreaInsets.bottom);
@@ -107,7 +117,7 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                 testID="sessions-provider-usage-popover"
                 content={open ? (
                     <View testID="sessions-provider-usage-sections">
-                        {entries.map(({ key, agentId, label, gauge }) => {
+                        {panelEntries.map(({ key, agentId, label, gauge }) => {
                             return (
                                 <View key={key} testID={`sessions-provider-usage-section:${key}`} style={styles.section}>
                                     {gauge ? (
