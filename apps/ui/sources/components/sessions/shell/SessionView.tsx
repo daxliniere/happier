@@ -244,6 +244,7 @@ import { submitSessionUserMessage } from '@/sync/domains/session/input/submitSes
 import { createSyncBackedSubmitPort } from '@/sync/domains/session/input/syncBackedSubmitPort';
 import { isSessionLocallyAttached } from '@/sync/domains/session/control/sessionLocalControl';
 import { resolveSessionWorkspacePresentation } from '@/sync/domains/session/listing/sessionWorkspacePresentation';
+import { useSessionWorkspaceIconUri } from './useSessionWorkspaceIconUri';
 import { isModelSelectableForSession, type SessionModelOptionsContext } from '@/sync/domains/models/modelOptions';
 import { getInactiveSessionUiState } from '@/components/sessions/model/inactiveSessionUi';
 import { useSessionMachineReachability } from '@/components/sessions/model/useSessionMachineReachability';
@@ -1604,6 +1605,12 @@ export const SessionView = React.memo((props: SessionViewProps) => {
             workspacePathDisplayModeV1,
         });
     }, [machinesById, stableSessionForHeader, workspaceLabelsV1, workspacePathDisplayModeV1]);
+    const headerProjectIconUri = useSessionWorkspaceIconUri({
+        sessionId: stableSessionForHeader?.id ?? null,
+        serverId: currentSessionRouteServerId,
+        metadata: stableSessionForHeader?.metadata ?? null,
+        machines: machinesById,
+    });
     const sessionEncryptionMode: 'e2ee' | 'plain' = (session?.encryptionMode ?? 'e2ee');
     const isEncryptedSessionLocked = Boolean(session && sessionEncryptionMode === 'e2ee' && !hasAuthCredentials);
     const showTopHeader = !(isLandscape && deviceType === 'phone' && Platform.OS !== 'web');
@@ -1754,6 +1761,7 @@ export const SessionView = React.memo((props: SessionViewProps) => {
             subtitle: sessionWorkspacePresentation?.displayTitle || undefined,
             subtitleEllipsizeMode: sessionWorkspacePresentation?.displayPath && !sessionWorkspacePresentation.hasCustomLabel ? 'head' as const : undefined,
             avatarId: getSessionAvatarId(headerSession),
+            projectIconUri: headerProjectIconUri,
             agentId: resolveAgentIdFromSessionMetadata(headerSession.metadata)
                 ?? resolveAgentIdFromFlavor(headerSession.metadata?.flavor ?? null),
 	            rightElement,
@@ -1764,6 +1772,7 @@ export const SessionView = React.memo((props: SessionViewProps) => {
 	    }, [
         directSessionRuntime,
         handleToggleWorkspaceExperience,
+        headerProjectIconUri,
         isDataReady,
         mobileWorkspaceExperienceState.showWorkspaceExperienceToggle,
         mobileWorkspaceExperienceState.workspaceExperienceToggleLabelKey,

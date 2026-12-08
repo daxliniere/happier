@@ -160,10 +160,15 @@ describe('ProjectGroupHeader colour', () => {
 
         const removal = await renderHeader(createProjectHeader(null, { ...scoped, workspaceIconPath: 'assets/icon.svg' }));
         const removalMenu = findWorkspaceMenu(removal.screen);
-        expect((removalMenu.props.items as any[]).some((item) => item.id === 'reset-icon')).toBe(true);
+        // Removal lives in the icon dialog's Clear button, not in the menu.
+        expect((removalMenu.props.items as any[]).some((item) => item.id === 'reset-icon')).toBe(false);
         await act(async () => {
-            await removalMenu.props.onSelect('reset-icon');
+            await removalMenu.props.onSelect('set-icon');
         });
+        const clearDialogModal = readIconDialog();
+        const clearDialog = await renderScreen(<clearDialogModal.Component {...clearDialogModal.props} onClose={vi.fn()} />);
+        await pressAction(clearDialog, 'project-icon-clear');
+        await clearDialog.unmount();
         expect(removal.onSetWorkspaceIcon).toHaveBeenCalledWith('ws1', { iconPath: null, iconUri: null }, { serverId: 'server_a' });
         await removal.screen.unmount();
     });
@@ -186,8 +191,12 @@ describe('ProjectGroupHeader colour', () => {
         await pressAction(dialog, 'project-icon-save');
         await dialog.unmount();
         await act(async () => {
-            await menu.props.onSelect('reset-icon');
+            await menu.props.onSelect('set-icon');
         });
+        const clearModal = readIconDialog();
+        const clearDialog = await renderScreen(<clearModal.Component {...clearModal.props} onClose={vi.fn()} />);
+        await pressAction(clearDialog, 'project-icon-clear');
+        await clearDialog.unmount();
         await act(async () => {
             finishLookup({ status: 'found', uri: 'data:image/svg+xml;base64,aWNvbg==', relativePath: 'assets/icon.svg' });
         });

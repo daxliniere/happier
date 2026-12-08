@@ -633,6 +633,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
     const sessionListAgentActivityCountEnabled = useSetting('sessionListAgentActivityCountEnabled');
     const sessionListDirectDeleteEnabled = useSetting('sessionListDirectDeleteEnabled');
     const sessionListIdentityDisplay = useSessionListIdentityDisplay();
+    const sessionListMobileHiddenIcon = useSetting('sessionListMobileHiddenIcon');
     const sessionListActiveColorMode = useSetting('sessionListActiveColorModeV1');
     const sessionListSectionModeRaw = useSetting('sessionListSectionModeV1');
     const sessionReplayEnabled = useSetting('sessionReplayEnabled');
@@ -925,6 +926,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             compact,
             compactMinimal,
             identityDisplay: sessionListIdentityDisplay,
+            mobileHiddenIcon: sessionListMobileHiddenIcon,
             activeColorMode: normalizeActiveColorMode(sessionListActiveColorMode),
             workingIndicatorMode: normalizeWorkingIndicatorMode(sessionListWorkingIndicatorStyle),
             updatedSessionAnimation: normalizeUpdatedSessionAnimation(sessionListUpdatedSessionAnimation),
@@ -968,6 +970,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         sessionListDirectDeleteEnabled,
         sessionListActiveColorMode,
         sessionListIdentityDisplay,
+        sessionListMobileHiddenIcon,
         sessionListWorkingIndicatorStyle,
         sessionListUpdatedSessionAnimation,
         backgroundWorkAttentionMode,
@@ -2085,6 +2088,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         sessionListDirectDeleteEnabled: rowPresentationSettings.directDeleteEnabled,
         sessionListHideInactiveSessions: rowPresentationSettings.hideInactiveSessions,
         sessionListIdentityDisplay: rowPresentationSettings.identityDisplay,
+        sessionListMobileHiddenIcon: rowPresentationSettings.mobileHiddenIcon,
         sessionListOrderingMode,
         sessionListSectionMode,
         sessionListStatusColors: rowPresentationSettings.statusColors,
@@ -2123,6 +2127,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         rowPresentationSettings.directDeleteEnabled,
         rowPresentationSettings.hideInactiveSessions,
         rowPresentationSettings.identityDisplay,
+        rowPresentationSettings.mobileHiddenIcon,
         rowPresentationSettings.statusColors,
         rowPresentationSettings.workingIndicatorMode,
         rowPresentationSettings.backgroundWorkAttentionMode,

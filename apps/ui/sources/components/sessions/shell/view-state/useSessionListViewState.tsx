@@ -1,5 +1,6 @@
 import React from 'react';
 
+import { readSessionProjectAssignments } from '@/sync/domains/session/organization/projectAssignment';
 import { useResolvedActiveServerSelection } from '@/hooks/server/useEffectiveServerSelection';
 import { useFeatureDecision } from '@/hooks/server/useFeatureDecision';
 import { useIsTablet } from '@/utils/platform/responsive';
@@ -218,6 +219,8 @@ export function useSessionListViewState({
     const workspaceLabelsV1 = organizationListViewState.workspaceLabelsV1;
     const workspaceColorsV1 = organizationListViewState.workspaceColorsV1;
     const workspaceLabelsByLabelKey = storage((state) => state.sessionOrganizationLabelsByLabelKey);
+    const sessionAppearancesBySessionKey = storage((state) => state.sessionOrganizationAppearancesBySessionKey);
+    const projectAssignmentsBySessionKey = React.useMemo(() => readSessionProjectAssignments(sessionAppearancesBySessionKey), [sessionAppearancesBySessionKey]);
     const sessionAppearancesSupported = useSessionAppearancesSupported(activeOrganizationServerId);
     const currentGroupOrderMap = sessionListGroupOrderV1 ?? EMPTY_SESSION_LIST_GROUP_ORDER;
     const currentWorkspaceOrderMap = sessionWorkspaceOrderV1 ?? EMPTY_SESSION_WORKSPACE_ORDER;
@@ -478,10 +481,11 @@ export function useSessionListViewState({
                 activeServerId: activeOrganizationServerId,
                 machinesById: renderMachineDisplayById,
                 workspaceLabelsByLabelKey,
+                projectAssignmentsBySessionKey,
                 groupGitWorktreesByRepository,
             }),
         );
-    }, [activeOrganizationServerId, filteredListItems, groupGitWorktreesByRepository, renderMachineDisplayById, workspaceLabelsByLabelKey]);
+    }, [activeOrganizationServerId, filteredListItems, groupGitWorktreesByRepository, projectAssignmentsBySessionKey, renderMachineDisplayById, workspaceLabelsByLabelKey]);
 
     const selectedItemsRef = React.useRef<ReadonlyArray<SessionListSelectedItem> | null>(null);
     const visibleListItems = React.useMemo(() => {

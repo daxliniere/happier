@@ -32,6 +32,8 @@ export const SessionListDensitySchema = z.preprocess((raw) => {
     return raw;
 }, z.enum(['detailed', 'cozy', 'narrow']));
 export const SessionListIdentityDisplaySchema = z.enum(['avatar', 'agentLogo', 'workspaceIcon', 'none']);
+/** Which row icon to drop on mobile layouts, where the project and provider icons can crowd the title. */
+export const SessionListMobileHiddenIconSchema = z.enum(['none', 'projectIcon', 'providerIcon']);
 export const SessionHeaderIdentityDisplaySchema = z.enum(['avatar', 'agentLogo', 'none']);
 
 export const SessionMessageSendModeSchema = z.enum(['agent_queue', 'interrupt', 'server_pending']);
@@ -211,6 +213,13 @@ export const ACCOUNT_CORE_SETTING_DEFINITIONS = defineSettingDefinitions({
         schema: SessionListIdentityDisplaySchema,
         default: 'agentLogo',
         description: 'Session list identity marker: generated avatar, agent logo, workspace icon, or none',
+        storageScope: 'account',
+        analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'enum', privacy: 'safe', identityScope: 'person' },
+    },
+    sessionListMobileHiddenIcon: {
+        schema: SessionListMobileHiddenIconSchema,
+        default: 'none',
+        description: 'On mobile layouts, hide the project icon or the provider icon in session rows (project headers always show theirs)',
         storageScope: 'account',
         analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'enum', privacy: 'safe', identityScope: 'person' },
     },

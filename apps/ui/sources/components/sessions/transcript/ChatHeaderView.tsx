@@ -2,6 +2,7 @@ import * as React from 'react';
 import { View, Platform, Pressable, type LayoutChangeEvent } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
+import { Image as ExpoImage } from 'expo-image';
 import { Avatar } from '@/components/ui/avatar/Avatar';
 import { AgentIcon } from '@/agents/registry/AgentIcon';
 import type { AgentId } from '@/agents/registry/registryCore';
@@ -37,6 +38,8 @@ interface ChatHeaderViewProps {
     avatarId?: string;
     /** Resolved agent for this session, when there is one. Shown in place of the avatar on request. */
     agentId?: AgentId | null;
+    /** The project's icon, when the session list is set to show project icons and the project has one. */
+    projectIconUri?: string | null;
     rightElement?: React.ReactNode;
     backgroundColor?: string;
     tintColor?: string;
@@ -68,6 +71,7 @@ export const ChatHeaderView = React.memo(function ChatHeaderView({
     onBackPress,
     avatarId,
     agentId,
+    projectIconUri,
     rightElement,
     isConnected = true,
     flavor,
@@ -113,6 +117,22 @@ export const ChatHeaderView = React.memo(function ChatHeaderView({
     // nothing rather than silently falling back to the avatar — that would answer a question the
     // user already answered.
     const leadingIdentity = React.useMemo(() => {
+        // The project icon (the session list's "Project icon" choice) leads, with the provider icon
+        // beside it, as in a session row.
+        if (projectIconUri) {
+            return (
+                <View style={styles.projectIdentity}>
+                    <ExpoImage
+                        testID="session-header-project-icon"
+                        source={{ uri: projectIconUri }}
+                        style={styles.projectIcon}
+                        contentFit="cover"
+                        accessibilityIgnoresInvertColors
+                    />
+                    {agentId ? <AgentIcon agentId={agentId} size={26} /> : null}
+                </View>
+            );
+        }
         if (identityMode === 'none') return null;
         if (identityMode === 'agentLogo') {
             return agentId ? <AgentIcon agentId={agentId} size={26} /> : null;
@@ -120,7 +140,7 @@ export const ChatHeaderView = React.memo(function ChatHeaderView({
         return avatarId
             ? <Avatar id={avatarId} size={32} monochrome={!isConnected} flavor={agentId ?? flavor} />
             : null;
-    }, [agentId, avatarId, flavor, identityMode, isConnected]);
+    }, [agentId, avatarId, flavor, identityMode, isConnected, projectIconUri]);
 
     const handleBackPress = () => {
         if (onBackPress) {
@@ -278,6 +298,17 @@ const styles = StyleSheet.create(() => ({
         alignItems: 'center',
         paddingHorizontal: HEADER_HORIZONTAL_PADDING_PX,
         width: '100%',
+    },
+    projectIdentity: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+    },
+    projectIcon: {
+        width: 32,
+        height: 32,
+        borderRadius: 7,
+        overflow: 'hidden',
     },
     avatarLeading: {
         marginRight: 8,

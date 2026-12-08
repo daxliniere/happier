@@ -52,6 +52,7 @@ type StablePresentationSettingsRefs = Readonly<{
     compact: SessionListRowPresentationSettings['compact'];
     compactMinimal: SessionListRowPresentationSettings['compactMinimal'];
     identityDisplay: SessionListRowPresentationSettings['identityDisplay'];
+    mobileHiddenIcon: SessionListRowPresentationSettings['mobileHiddenIcon'];
     activeColorMode: SessionListRowPresentationSettings['activeColorMode'];
     workingIndicatorMode: SessionListRowPresentationSettings['workingIndicatorMode'];
     updatedSessionAnimation?: SessionListRowPresentationSettings['updatedSessionAnimation'];
@@ -122,6 +123,7 @@ function buildStablePresentationSettingsRefs(
         compact: settings.compact,
         compactMinimal: settings.compactMinimal,
         identityDisplay: settings.identityDisplay,
+        mobileHiddenIcon: settings.mobileHiddenIcon,
         activeColorMode: settings.activeColorMode,
         workingIndicatorMode: settings.workingIndicatorMode,
         updatedSessionAnimation: settings.updatedSessionAnimation,
@@ -155,6 +157,7 @@ function areStablePresentationSettingsRefsEqual(
         && previous.compact === next.compact
         && previous.compactMinimal === next.compactMinimal
         && previous.identityDisplay === next.identityDisplay
+        && previous.mobileHiddenIcon === next.mobileHiddenIcon
         && previous.activeColorMode === next.activeColorMode
         && previous.workingIndicatorMode === next.workingIndicatorMode
         && previous.updatedSessionAnimation === next.updatedSessionAnimation
@@ -214,6 +217,7 @@ function buildInputSignature(input: Readonly<{
     appendSignaturePart(parts, settings.compact ? 1 : 0);
     appendSignaturePart(parts, settings.compactMinimal ? 1 : 0);
     appendSignaturePart(parts, settings.identityDisplay);
+    appendSignaturePart(parts, settings.mobileHiddenIcon);
     appendSignaturePart(parts, settings.activeColorMode);
     appendSignaturePart(parts, settings.workingIndicatorMode);
     appendSignaturePart(parts, settings.updatedSessionAnimation);
