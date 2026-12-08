@@ -25,6 +25,12 @@ describe('createTurnEndUsageRefreshSources', () => {
     expect(createSubject().read({ event: 'turn_cancelled', bindings })).toEqual(expected);
   });
 
+  it('re-checks a pool member as its own account when the pool generation is unknown', () => {
+    expect(createSubject().read({ event: 'assistant_message_end',
+      bindings: [{ serviceId: 'claude-subscription', profileId: 'member', groupId: 'pool', generation: null }] }))
+      .toEqual([{ serviceId: 'claude-subscription', profileId: 'member', bindingKind: 'profile' }]);
+  });
+
   it('leaves a starting turn alone', () => {
     const { read } = createSubject();
     expect(read({ event: 'prompt_or_steer', bindings })).toEqual([]);
