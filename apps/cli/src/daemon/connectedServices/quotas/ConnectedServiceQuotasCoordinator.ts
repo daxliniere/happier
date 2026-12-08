@@ -4548,7 +4548,12 @@ export class ConnectedServiceQuotasCoordinator {
             ? () => this.clearScheduledCurrentSourceRefreshes(scheduledRefreshes) : undefined;
           const forcedRefresh = this.shouldForceQuotaRefresh(existing.existing, existing.preopenedSnapshot)
             || scheduledRefreshes.length > 0;
-          recordsRefreshOutcome = forcedRefresh;
+          // A requested refresh always settles with its outcome. A routine check records only the
+          // first failure of a run, so readers can tell the shown reading is out of date; the next
+          // success replaces it.
+          recordsRefreshOutcome = forcedRefresh
+            || (existing.existing?.metadata?.status !== 'error'
+              && this.accountUsageStore?.resolveBySource({ serviceId, profileId, bindingKind: 'profile' })?.state !== 'error_last_known_good');
           failureStorageMode = existing.storageMode;
 
           const failureState = this.failureStateByBindingKey.get(bindingKey);

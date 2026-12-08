@@ -6880,6 +6880,8 @@ export const fr: TranslationStructure = {
             title: 'Usage du provider',
             titleForProvider: ({ provider }: { provider: string }) => `${provider} — usage`,
             activeAccount: ({ account }: { account: string }) => `Compte : ${account}`,
+            outOfDate: ({ time }: { time: string }) => `La dernière vérification de l'utilisation a échoué. Relevé affiché : ${time}.`,
+            outOfDateAccessibility: 'utilisation peut-être obsolète',
             accessibilityLabel: ({ value }: { value: string }) => `Usage du provider : ${value}`,
             remaining: ({ percent }: { percent: string }) => `${percent} restant`,
             remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) => `${percent} restant · réinitialisation dans ${reset}`,

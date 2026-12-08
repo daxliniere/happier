@@ -7267,6 +7267,8 @@ export const ru: TranslationStructure = {
         title: "Использование провайдера",
         titleForProvider: ({ provider }: { provider: string }) => `Использование ${provider}`,
         activeAccount: ({ account }: { account: string }) => `Аккаунт: ${account}`,
+        outOfDate: ({ time }: { time: string }) => `Последняя проверка использования не удалась. Показаны данные на ${time}.`,
+        outOfDateAccessibility: 'данные об использовании могут быть устаревшими',
         accessibilityLabel: ({ value }: { value: string }) =>
           `Использование провайдера: ${value}`,
         remaining: ({ percent }: { percent: string }) => `осталось ${percent}`,

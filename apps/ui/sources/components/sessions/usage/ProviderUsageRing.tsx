@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { CapacityRing, getConcentricCapacityRingSize } from '@/components/ui/progress/CapacityRing';
@@ -7,6 +8,8 @@ import type { ConnectedServiceQuotaRingGauge } from '@/sync/domains/connectedSer
 import { t } from '@/text';
 
 const RAIL_RING_SIZE = 18;
+// Faded, not hidden: the last good figures stay readable while marked as unconfirmed.
+const OUT_OF_DATE_OPACITY = 0.45;
 
 export function getProviderUsageRingSize(gauge: ConnectedServiceQuotaRingGauge, baseSize = RAIL_RING_SIZE): number {
     // The outer size TokenUsageRing draws; it grows the base size for each extra concentric ring.
@@ -48,9 +51,9 @@ export function ProviderUsageRing(props: Readonly<{
     const label = t('agentInput.providerUsage.accessibilityLabel', {
         value: [gauge.ringValueAccessibilityLabel, gauge.usageRings.length > 1
             ? gauge.usageRings.map((ring) => `${ring.label} ${ring.valueLabel}`).join(', ')
-            : gauge.badgeLabel].filter(Boolean).join(', '),
+            : gauge.badgeLabel, gauge.outOfDate ? t('agentInput.providerUsage.outOfDateAccessibility') : null].filter(Boolean).join(', '),
     });
-    return (
+    const ring = (
         <TokenUsageRing
             {...rings[0]}
             rings={rings}
@@ -62,5 +65,14 @@ export function ProviderUsageRing(props: Readonly<{
             ringTestID={props.ringTestID}
             valueTestID={props.valueTestID}
         />
+    );
+    if (!gauge.outOfDate) return ring;
+    return (
+        <View
+            testID={props.testID ? `${props.testID}:out-of-date` : undefined}
+            style={{ opacity: OUT_OF_DATE_OPACITY }}
+        >
+            {ring}
+        </View>
     );
 }

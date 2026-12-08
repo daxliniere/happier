@@ -7546,6 +7546,8 @@ localTailscale: {
       title: "プロバイダー使用量",
       titleForProvider: ({ provider }: { provider: string }) => `${provider} 使用量`,
       activeAccount: ({ account }: { account: string }) => `アカウント: ${account}`,
+      outOfDate: ({ time }: { time: string }) => `最新の使用量の確認に失敗しました。${time} 時点の値を表示しています。`,
+      outOfDateAccessibility: '使用量が古い可能性があります',
       accessibilityLabel: ({ value }: { value: string }) =>
         `プロバイダー使用量: ${value}`,
       remaining: ({ percent }: { percent: string }) => `残り ${percent}`,

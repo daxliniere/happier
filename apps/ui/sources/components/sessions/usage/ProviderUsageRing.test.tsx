@@ -8,6 +8,7 @@ import { ProviderUsageRing } from './ProviderUsageRing';
 import { computeConnectedServiceQuotaGaugeViewModel } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
 import { connectedServiceQuotaGaugeFormatter } from './connectedServiceQuotaGaugeFormatter';
 import { renderScreen } from '@/dev/testkit';
+import { t } from '@/text';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -69,6 +70,34 @@ describe('ProviderUsageRing', () => {
         const image = single.findAll(node => typeof node.type === 'string' && node.props.accessibilityRole === 'image')[0];
         expect(image.props.accessibilityLabel).toContain('Weekly 70% left');
     });
+    it('dims the ring and says so when its reading is out of date', async () => {
+        const base = computeConnectedServiceQuotaGaugeViewModel({
+            snapshot: {
+                v: 1, serviceId: 'claude-subscription', profileId: 'work', fetchedAt: 1_000, staleAfterMs: 60_000,
+                planLabel: null, accountLabel: null,
+                evidence: { kind: 'provider_http', status: 429, observedAtMs: 5_000 },
+                meters: [{ meterId: 'weekly', label: 'Weekly', used: 89, limit: 100, unit: 'count', utilizationPct: null,
+                    resetsAt: null, status: 'ok', details: {} }],
+            },
+            windowMode: 'most_constrained', nowMs: 10_000, formatter: connectedServiceQuotaGaugeFormatter,
+        });
+        if (!base?.outOfDate) throw new Error('Expected an out-of-date gauge');
+        const outOfDateLabel = t('agentInput.providerUsage.outOfDateAccessibility');
+        const imageLabel = async (gauge: ConnectedServiceQuotaGaugeViewModel) => {
+            const screen = await renderScreen(<ProviderUsageRing gauge={gauge} testID="rail-usage" />);
+            const image = screen.findAll(node => typeof node.type === 'string' && node.props.accessibilityRole === 'image')[0];
+            const result = { label: String(image?.props.accessibilityLabel), dimmed: screen.findByTestId('rail-usage:out-of-date') !== null };
+            await screen.unmount();
+            return result;
+        };
+        const outOfDate = await imageLabel(base);
+        expect(outOfDate.dimmed).toBe(true);
+        expect(outOfDate.label).toContain(outOfDateLabel);
+        const current = await imageLabel({ ...base, outOfDate: null });
+        expect(current.dimmed).toBe(false);
+        expect(current.label).not.toContain(outOfDateLabel);
+    });
+
     it('shows an empty number-less ring when the row has no usage gauge', () => {
         const tree = render(<ProviderUsageRing gauge={null} testID="rail-usage" />);
         expect(tree.root.findAllByProps({ testID: 'rail-usage' }).length).toBeGreaterThan(0);
