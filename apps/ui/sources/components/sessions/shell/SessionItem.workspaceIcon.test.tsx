@@ -212,6 +212,16 @@ describe('SessionItem project icon', () => {
         }
     });
 
+    it('also hides a standalone provider icon on a mobile layout', async () => {
+        const screen = await renderRow({ identityDisplay: 'agentLogo', workspaceIcon: null, isIdentityLoading: false, mobileHiddenIcon: 'providerIcon' });
+        await act(async () => {});
+        try {
+            expect(screen.root.findAllByType('AgentIcon' as any)).toHaveLength(0);
+        } finally {
+            await screen.unmount();
+        }
+    });
+
     it('keeps the avatar when the row does not use the project icon identity', async () => {
         const screen = await renderRow({ identityDisplay: 'avatar', workspaceIcon: null, isIdentityLoading: false });
         await act(async () => {});

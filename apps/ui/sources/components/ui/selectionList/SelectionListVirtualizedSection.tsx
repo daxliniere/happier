@@ -198,14 +198,14 @@ export function SelectionListVirtualizedSection(
     // (if any) owns its own scroll behavior.
     const flashListRef = React.useRef<FlashListRef<SelectionListOption> | null>(null);
     const focusedOptionId = props.focusedOptionId ?? null;
+    // Keyed on the focused row's position, not the options array: redecorating rows (a late icon) must
+    // not pull a manually scrolled list back to the focused row.
+    const focusedIndex = focusedOptionId === null ? -1 : props.section.options.findIndex((opt) => opt.id === focusedOptionId);
     React.useEffect(() => {
-        if (focusedOptionId === null) return;
         const ref = flashListRef.current;
-        if (!ref || typeof ref.scrollToIndex !== 'function') return;
-        const index = props.section.options.findIndex((opt) => opt.id === focusedOptionId);
-        if (index < 0) return;
-        ref.scrollToIndex({ index, viewPosition: 0.5, animated: true });
-    }, [focusedOptionId, props.section.options]);
+        if (focusedIndex < 0 || !ref || typeof ref.scrollToIndex !== 'function') return;
+        ref.scrollToIndex({ index: focusedIndex, viewPosition: 0.5, animated: true });
+    }, [focusedOptionId, focusedIndex]);
 
     if (useVirtualization) {
         return (

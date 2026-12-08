@@ -1308,7 +1308,8 @@ const SessionItemContent = React.memo(
         // and the provider icon stands alone (unless it is hidden too, when no identity is drawn at all).
         const isProjectIconMode = resolvedSessionListIdentityDisplay === 'workspaceIcon';
         const shouldRenderSessionListIdentity = resolvedSessionListIdentityDisplay !== 'none'
-            && !(isProjectIconMode && !showProjectIcon && hideProviderIcon);
+            && !(isProjectIconMode && !showProjectIcon && hideProviderIcon)
+            && !(resolvedSessionListIdentityDisplay === 'agentLogo' && hideProviderIcon);
         const shouldRenderSelectionCheckbox = Boolean(resolvedSelectionKey)
             && (rowSelection.isSelectionMode || rowSelection.isSelected);
         const shouldRenderSessionListAvatar = resolvedSessionListIdentityDisplay === 'avatar';
