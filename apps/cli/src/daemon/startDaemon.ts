@@ -428,6 +428,7 @@ import { resolveSessionRunnerRuntimeState } from './sessionRunnerRuntime/resolve
 import { resolveSessionRunnerActivityDisabledReason as resolveSessionRunnerActivityDisabledReasonFromReaders } from './sessionRunnerRuntime/resolveActivityDisabledReason';
 import { setOpenCodeConnectedServiceInFlightTurnProvider } from './connectedServices/sessionAuthSwitch/openCodeConnectedServiceInFlightTurnRegistry';
 import { requestConnectedServiceSwitchBeforeTurnWithDeferral } from './connectedServices/sessionAuthSwitch/connectedServiceSwitchBeforeTurnDeferral';
+import { createTurnEndUsageRefreshSources } from './connectedServices/quotas/turnEndUsageRefreshSources';
 import { logConnectedServiceDaemonRestartDiagnostic } from './connectedServices/sessionAuthSwitch/logConnectedServiceDaemonRestartDiagnostic';
 import { logConnectedServiceAuthSwitchResult } from './connectedServices/sessionAuthSwitch/logConnectedServiceAuthSwitchResult';
 import { resolveSharedStateRequiredSwitchContinuity } from './connectedServices/sessionAuthSwitch/resolveSharedStateRequiredSwitchContinuity';
@@ -2064,6 +2065,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       const connectedServiceQuotaActivationAbort = new AbortController();
       void resolvesWhenShutdownRequested.then(() => connectedServiceQuotaActivationAbort.abort());
       let connectedServiceQuotasLoopHandle: ConnectedServiceQuotasLoopHandle | null = null;
+      const readTurnEndUsageRefreshSources = createTurnEndUsageRefreshSources();
       let connectedServiceMaterializedHomeCleanupLoopHandle: Readonly<{
         stop: () => void;
         trigger: () => void;
@@ -7442,6 +7444,13 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
             event: input.event,
           });
         }
+        // A finished turn is when its accounts' usage can have changed: re-check them now
+        // rather than on the provider's slower routine poll (at most once per account every five minutes).
+        const turnEndUsageSources = readTurnEndUsageRefreshSources({
+          event: input.event,
+          bindings: connectedServiceRuntimeRegistry.getBySessionId(input.sessionId)?.activeBindings ?? [],
+        });
+        if (turnEndUsageSources.length > 0) connectedServiceQuotasLoopHandle?.wake(turnEndUsageSources);
         if (trackedTurnResult.status === 'recorded') {
           await temporaryThrottleRecoveryScheduler.recordTurnLifecycle({ ...input, observedAtMs: lifecycleObservedAtMs });
         }

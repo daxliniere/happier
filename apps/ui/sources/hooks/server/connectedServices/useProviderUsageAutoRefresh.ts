@@ -6,7 +6,9 @@ import { isHostVisible, startRuntimeActiveGatedInterval } from '@/utils/runtime/
 
 import { collectAutomaticProviderUsageRefreshTargets, runProviderUsageRefresh, useProviderUsageRefreshContext, useRefreshWhenUsageLimitsLift, type ProviderUsageRefreshContext } from './useProviderUsageRefresh';
 
-const DEFAULT_AUTO_REFRESH_MINUTES = 5;
+// Each turn's account is re-checked by the daemon when the turn ends; this slow sweep only
+// catches use outside Happier, so it runs every three hours by default.
+const DEFAULT_AUTO_REFRESH_MINUTES = 180;
 /** Smallest interval honoured, so a mistyped value cannot hammer the server. */
 const MIN_AUTO_REFRESH_MINUTES = 1;
 
@@ -41,7 +43,7 @@ function syncTimer(): void {
 }
 
 /**
- * Re-queries eligible active providers on the Usage-settings interval, for as long as any surface
+ * Re-queries every configured account (except used-up ones) on the Usage-settings interval, for as long as any surface
  * using this hook is mounted; the timer stops when the last one unmounts.
  */
 export function useProviderUsageAutoRefresh(): void {

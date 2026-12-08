@@ -163,7 +163,7 @@ describe('provider ring refresh', () => {
         });
     });
 
-    it('automatic requests omit inactive configured providers and wait for an exhausted account reset', async () => {
+    it('automatic requests cover every configured account and wait for an exhausted account reset', async () => {
         vi.useFakeTimers();
         try {
             vi.setSystemTime(1_000);
@@ -173,7 +173,7 @@ describe('provider ring refresh', () => {
                 credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
                 resolveAccountMode: async () => 'plain' as const,
                 automaticTargets: [active],
-                configuredTargets: [active, { connectedProfileRef: { serviceId: 'anthropic', profileId: 'inactive' }, recordIds: ['paug_v1_ijklmnop'] }],
+                configuredTargets: [active, { connectedProfileRef: { serviceId: 'claude-subscription', profileId: 'inactive' }, recordIds: ['paug_v1_ijklmnop'] }],
             };
             writeProviderAccountUsageSnapshotToCache({ credentialScope: context.credentialScope, snapshot: ProviderAccountUsageSnapshotV1Schema.parse({
                 v: 1, recordId: active.recordIds[0], providerId: 'codex',
@@ -185,14 +185,19 @@ describe('provider ring refresh', () => {
             }) });
             runProviderUsageRefresh(context, { connectedProfileRef: null, recordIds: [] }, { automatic: true });
             await flushHookEffects();
-            expect(api.quotaPlain).not.toHaveBeenCalled();
-            expect(api.accountPlain).not.toHaveBeenCalled();
+            // An account no session is running on is still checked; the used-up one waits for its reset.
+            expect(api.quotaPlain.mock.calls.map((call) => call[1])).toEqual([{ serviceId: 'claude-subscription', profileId: 'inactive' }]);
+            expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([{ recordId: 'paug_v1_ijklmnop' }]);
+            api.quotaPlain.mockClear();
+            api.accountPlain.mockClear();
 
             vi.setSystemTime(2_000);
             runProviderUsageRefresh(context, { connectedProfileRef: null, recordIds: [] }, { automatic: true });
             await flushHookEffects();
-            expect(api.quotaPlain.mock.calls.map((call) => call[1])).toEqual([{ serviceId: 'openai-codex', profileId: 'active' }]);
-            expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([{ recordId: active.recordIds[0] }]);
+            expect(api.quotaPlain.mock.calls.map((call) => call[1])).toEqual([
+                { serviceId: 'openai-codex', profileId: 'active' }, { serviceId: 'claude-subscription', profileId: 'inactive' },
+            ]);
+            expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([{ recordId: active.recordIds[0] }, { recordId: 'paug_v1_ijklmnop' }]);
         } finally {
             vi.useRealTimers();
         }

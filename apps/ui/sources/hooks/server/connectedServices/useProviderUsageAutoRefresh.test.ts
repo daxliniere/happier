@@ -3,9 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { resolveProviderUsageAutoRefreshMs } from './useProviderUsageAutoRefresh';
 
 describe('resolveProviderUsageAutoRefreshMs', () => {
-    it('defaults to five minutes and honours a positive setting', () => {
-        expect(resolveProviderUsageAutoRefreshMs(undefined)).toBe(5 * 60_000);
-        expect(resolveProviderUsageAutoRefreshMs(0)).toBe(5 * 60_000);
+    it('defaults to three hours and honours a positive setting', () => {
+        expect(resolveProviderUsageAutoRefreshMs(undefined)).toBe(180 * 60_000);
+        expect(resolveProviderUsageAutoRefreshMs(0)).toBe(180 * 60_000);
         expect(resolveProviderUsageAutoRefreshMs(10)).toBe(10 * 60_000);
     });
 

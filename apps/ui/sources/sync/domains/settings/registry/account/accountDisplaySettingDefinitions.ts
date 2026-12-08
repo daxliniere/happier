@@ -151,7 +151,7 @@ export const ACCOUNT_DISPLAY_SETTING_DEFINITIONS = defineSettingDefinitions({
     },
     providerUsageAutoRefreshMinutes: {
         schema: z.number(),
-        default: 5,
+        default: 180,
         description: 'Minutes between automatic usage refreshes for all configured providers',
         storageScope: 'account',
         analytics: {
