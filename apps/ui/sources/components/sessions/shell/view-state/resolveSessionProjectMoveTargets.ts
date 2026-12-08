@@ -49,6 +49,7 @@ export function resolveSessionProjectMoveTargets(params: Readonly<{
             targets.set(id, { id, title: display.label ?? item.title,
                 subtitle: `${item.subtitle ?? workspace.machineId} · ${workspace.rootPath}`,
                 machineId: workspace.machineId, rootPath: workspace.rootPath,
+                serverId: params.serverId, iconPath: display.iconPath, iconUri: display.iconUri,
                 disabled: Boolean(params.currentWorkspace && compareSessionFolderWorkspaceRefs(params.currentWorkspace, workspace)),
             });
         }

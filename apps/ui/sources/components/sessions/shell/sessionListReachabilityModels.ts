@@ -5,6 +5,7 @@ import { readDisplayMachineTargetForSession } from '@/sync/ops/sessionMachineTar
 import { sessionTagKey } from './sessionTagUtils';
 import type { SessionOrganizationLabel } from '@happier-dev/protocol';
 import { resolveServerWorkspaceDisplay } from '@/sync/domains/session/organization/workspaceDisplay';
+import type { SessionProjectAssignment, SessionProjectAssignments } from '@/sync/domains/session/organization/projectAssignment';
 
 type SessionReachableDisplay = Readonly<{
     machineId: string | null;
@@ -32,6 +33,8 @@ type SessionListReachabilityCacheEntry = Readonly<{
     workspaceKey: string;
     workspaceLabel: string | null;
     workspaceIconPath: string | null;
+    /** The project the session was moved to, which decides where its row's workspace and icon come from. */
+    projectAssignmentSignature: string;
 }>;
 
 type RetainedSessionListReachabilityModels = Readonly<{
@@ -62,6 +65,20 @@ const retainedReachabilityModelsByItems = new WeakMap<
     ReadonlyArray<SessionListViewItem>,
     RetainedSessionListReachabilityModels
 >();
+
+function projectAssignmentSignature(assignment: SessionProjectAssignment | undefined): string {
+    return assignment ? `${assignment.machineId}\0${assignment.rootPath}` : '';
+}
+
+function areProjectAssignmentsEqual(
+    entries: ReadonlyMap<string, SessionListReachabilityCacheEntry>,
+    assignments: SessionProjectAssignments | undefined,
+): boolean {
+    for (const [key, entry] of entries) {
+        if (entry.projectAssignmentSignature !== projectAssignmentSignature(assignments?.[key])) return false;
+    }
+    return true;
+}
 
 function areSelectedWorkspaceLabelsEqual(
     entries: ReadonlyMap<string, SessionListReachabilityCacheEntry>,
@@ -109,6 +126,7 @@ function buildSessionReachableDisplay(input: Readonly<{
     machinesById: Readonly<Record<string, MachineDisplayRenderable>>;
     workspaceLabelsByLabelKey: Readonly<Record<string, SessionOrganizationLabel>>;
     groupGitWorktreesByRepository: boolean;
+    projectAssignment?: SessionProjectAssignment;
 }>): Readonly<{
     display: SessionReachableDisplay;
     machineKey: string;
@@ -116,11 +134,14 @@ function buildSessionReachableDisplay(input: Readonly<{
     workspaceLabel: string | null;
     workspaceIconPath: string | null;
 }> {
-    const target = readDisplayMachineTargetForSession({
-        sessionId: input.item.session.id,
-        serverId: input.item.serverId,
-        metadata: input.item.session?.metadata ?? null,
-    });
+    // A session moved to another project belongs to that project in the list, so its row must too.
+    const target = input.projectAssignment
+        ? { machineId: input.projectAssignment.machineId, basePath: input.projectAssignment.rootPath }
+        : readDisplayMachineTargetForSession({
+            sessionId: input.item.session.id,
+            serverId: input.item.serverId,
+            metadata: input.item.session?.metadata ?? null,
+        });
     const workspace = resolveSessionWorkspacePresentation({
         metadata: input.item.session?.metadata ?? null,
         machines: input.machinesById,
@@ -154,8 +175,10 @@ function canReuseReachabilityEntry(input: Readonly<{
     item: Extract<SessionListViewItem, { type: 'session' }>;
     machineDisplaySignature: string;
     workspaceLabelsByLabelKey: Readonly<Record<string, SessionOrganizationLabel>>;
+    projectAssignment?: SessionProjectAssignment;
 }>): boolean {
     return input.cached != null
+        && input.cached.projectAssignmentSignature === projectAssignmentSignature(input.projectAssignment)
         && input.cached.activeServerId === input.activeServerId
         && input.cached.groupGitWorktreesByRepository === input.groupGitWorktreesByRepository
         && input.cached.session === input.item.session
@@ -192,6 +215,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
     items: ReadonlyArray<SessionListViewItem> | null | undefined;
     machinesById: Readonly<Record<string, MachineDisplayRenderable>>;
     workspaceLabelsByLabelKey: Readonly<Record<string, SessionOrganizationLabel>>;
+    projectAssignmentsBySessionKey?: SessionProjectAssignments;
     cache?: SessionListReachabilityModelsCache;
 }>): SessionListReachabilityModels {
     const items = input.items;
@@ -214,6 +238,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
         && retained.groupGitWorktreesByRepository === groupGitWorktreesByRepository
         && retained.machineDisplaySignature === machineDisplaySignature
         && areSelectedWorkspaceLabelsEqual(retained.entriesByKey, input.workspaceLabelsByLabelKey)
+        && areProjectAssignmentsEqual(retained.entriesByKey, input.projectAssignmentsBySessionKey)
     ) {
         input.cache.entriesByKey = retained.entriesByKey;
         input.cache.previousKeys = retained.previousKeys;
@@ -229,6 +254,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
     for (const item of items) {
         if (item.type !== 'session') continue;
         const key = resolveReachableDisplayRowKey(item);
+        const projectAssignment = input.projectAssignmentsBySessionKey?.[key];
         const cached = input.cache?.entriesByKey.get(key);
         const canReuse = canReuseReachabilityEntry({
             activeServerId: input.activeServerId,
@@ -237,6 +263,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
             item,
             machineDisplaySignature,
             workspaceLabelsByLabelKey: input.workspaceLabelsByLabelKey,
+            projectAssignment,
         });
         const entry: SessionListReachabilityCacheEntry = canReuse && cached
             ? cached
@@ -246,6 +273,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
                     machinesById: input.machinesById,
                     workspaceLabelsByLabelKey: input.workspaceLabelsByLabelKey,
                     groupGitWorktreesByRepository,
+                    projectAssignment,
                 });
                 return {
                     activeServerId: input.activeServerId,
@@ -258,6 +286,7 @@ export function buildSessionListReachabilityModels(input: Readonly<{
                     workspaceKey: result.workspaceKey,
                     workspaceLabel: result.workspaceLabel,
                     workspaceIconPath: result.workspaceIconPath,
+                    projectAssignmentSignature: projectAssignmentSignature(projectAssignment),
                 } satisfies SessionListReachabilityCacheEntry;
             })();
 

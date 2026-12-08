@@ -37,6 +37,7 @@ export default React.memo(function SessionSettingsScreen() {
     const popoverBoundaryRef = React.useRef<any>(null);
     const [codingPromptBehavior, setCodingPromptBehavior] = useSettingMutable('codingPromptBehaviorV1');
     const [sessionHeaderIdentityDisplay, setSessionHeaderIdentityDisplay] = useSettingMutable('sessionHeaderIdentityDisplay');
+    const [sessionListMobileHiddenIcon, setSessionListMobileHiddenIcon] = useSettingMutable('sessionListMobileHiddenIcon');
     const [rememberLastProjectSessionSelections, setRememberLastProjectSessionSelections] = useSettingMutable('rememberLastProjectSessionSelections');
     const [rememberLastEngineSelections, setRememberLastEngineSelections] = useSettingMutable('rememberLastEngineSelectionsV1');
     const [useEnhancedSessionWizard, setUseEnhancedSessionWizard] = useSettingMutable('useEnhancedSessionWizard');
@@ -77,6 +78,7 @@ export default React.memo(function SessionSettingsScreen() {
     const [openGroupingMenu, setOpenGroupingMenu] = React.useState<null | 'active' | 'inactive'>(null);
     const [openSessionListDensityMenu, setOpenSessionListDensityMenu] = React.useState(false);
     const [openSessionListIdentityDisplayMenu, setOpenSessionListIdentityDisplayMenu] = React.useState(false);
+    const [openSessionListMobileHiddenIconMenu, setOpenSessionListMobileHiddenIconMenu] = React.useState(false);
     const [openSessionHeaderIdentityDisplayMenu, setOpenSessionHeaderIdentityDisplayMenu] = React.useState(false);
     const [openSessionListActiveColorModeMenu, setOpenSessionListActiveColorModeMenu] = React.useState(false);
     const [openSessionListAttentionPromotionModeMenu, setOpenSessionListAttentionPromotionModeMenu] = React.useState(false);
@@ -202,6 +204,20 @@ export default React.memo(function SessionSettingsScreen() {
         if (itemId !== 'avatar' && itemId !== 'agentLogo' && itemId !== 'workspaceIcon' && itemId !== 'none') return;
         setSessionListIdentityDisplay(itemId);
     }, [setSessionListIdentityDisplay]);
+
+    const sessionListMobileHiddenIconItems = React.useMemo(() => [
+        { id: 'none', title: t('settingsSession.sessionList.identityDisplayNoneTitle') },
+        { id: 'projectIcon', title: t('settingsSession.sessionList.identityDisplayWorkspaceIconTitle') },
+        { id: 'providerIcon', title: t('settingsSession.sessionList.mobileHiddenIconProviderTitle') },
+    ], []);
+    const normalizedSessionListMobileHiddenIcon =
+        sessionListMobileHiddenIcon === 'projectIcon' || sessionListMobileHiddenIcon === 'providerIcon'
+            ? sessionListMobileHiddenIcon
+            : 'none';
+    const handleSessionListMobileHiddenIconSelect = React.useCallback((itemId: string) => {
+        if (itemId !== 'none' && itemId !== 'projectIcon' && itemId !== 'providerIcon') return;
+        setSessionListMobileHiddenIcon(itemId);
+    }, [setSessionListMobileHiddenIcon]);
 
     const sessionHeaderIdentityDisplayItems = React.useMemo(() => [
         {
@@ -745,6 +761,27 @@ export default React.memo(function SessionSettingsScreen() {
                     }}
                     items={sessionListIdentityDisplayItems}
                     onSelect={handleSessionListIdentityDisplaySelect}
+                />
+                <DropdownMenu
+                    open={openSessionListMobileHiddenIconMenu}
+                    onOpenChange={setOpenSessionListMobileHiddenIconMenu}
+                    variant="selectable"
+                    search={false}
+                    selectedId={normalizedSessionListMobileHiddenIcon}
+                    showCategoryTitles={false}
+                    matchTriggerWidth={true}
+                    connectToTrigger={true}
+                    rowKind="item"
+                    popoverBoundaryRef={popoverBoundaryRef}
+                    itemTrigger={{
+                        title: t('settingsSession.sessionList.mobileHiddenIconTitle'),
+                        subtitle: t('settingsSession.sessionList.mobileHiddenIconSubtitle'),
+                        icon: <Icon name="user-circle" size={29} color={theme.colors.accent.blue} />,
+                        showSelectedSubtitle: false,
+                        itemProps: { testID: 'settings-session-sessionListMobileHiddenIcon-trigger' },
+                    }}
+                    items={sessionListMobileHiddenIconItems}
+                    onSelect={handleSessionListMobileHiddenIconSelect}
                 />
                 <DropdownMenu
                     open={openSessionHeaderIdentityDisplayMenu}

@@ -233,13 +233,6 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                 title: hasCustomIcon ? t('sessionsList.changeWorkspaceIcon') : t('sessionsList.setWorkspaceIcon'),
                 icon: <Icon name="image" size={16} color={actionIconColor} />,
             });
-            if (hasCustomIcon) {
-                items.push({
-                    id: 'reset-icon',
-                    title: t('sessionsList.resetWorkspaceIcon'),
-                    icon: <Icon name="arrow-clockwise" size={16} color={actionIconColor} />,
-                });
-            }
         }
         if (canSetColor) {
             items.push(buildSessionAppearanceColorMenuItem({
@@ -312,14 +305,6 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                     onSave: (patch: WorkspaceIconPatch) => onSetWorkspaceIcon(workspaceKey, patch, { serverId: workspaceServerId }),
                 },
             });
-            return;
-        }
-        if (itemId === 'reset-icon') {
-            try {
-                await onSetWorkspaceIcon?.(workspaceKey, { iconPath: null, iconUri: null }, { serverId: workspaceServerId });
-            } catch {
-                Modal.alert(t('common.error'), t('errors.unknownError'));
-            }
             return;
         }
         if (itemId === 'add-folder') {

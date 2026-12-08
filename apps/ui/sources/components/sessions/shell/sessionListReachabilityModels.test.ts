@@ -273,4 +273,26 @@ describe('buildSessionListReachabilityModels', () => {
             workspaceSubtitle: 'b',
         });
     });
+
+    it('resolves a row to the project it was moved to, not the folder it started in', async () => {
+        const { buildSessionListReachabilityModels } = await import('./sessionListReachabilityModels');
+        mockStorageState = { sessions: {}, machines: {}, getProjectForSession: () => null };
+        const session = {
+            id: 'session-1', active: false, updatedAt: 10,
+            metadata: { machineId: 'machine-a', path: '/Users/test/CONCIERGE', homeDir: '/Users/test', host: 'a.local' },
+        };
+        const machinesById = {
+            'machine-a': { id: 'machine-a', title: 'Machine A', subtitle: 'a.local', metadata: { host: 'a.local', displayName: 'Machine A', homeDir: '/Users/test' } } as any,
+        };
+        const build = (assignments?: Record<string, { machineId: string; rootPath: string }>) => buildSessionListReachabilityModels({
+            items: [{ type: 'session', session, serverId: 'server-a' } as any],
+            machinesById,
+            workspaceLabelsByLabelKey: {},
+            projectAssignmentsBySessionKey: assignments,
+        }).reachableSessionDisplayByKey.get('server-a:session-1');
+
+        expect(build()).toMatchObject({ workspaceRootPath: '/Users/test/CONCIERGE' });
+        const moved = build({ 'server-a:session-1': { machineId: 'machine-a', rootPath: '/Users/test/CONCIERGE/HAPPIER' } });
+        expect(moved).toMatchObject({ machineId: 'machine-a', workspaceRootPath: '/Users/test/CONCIERGE/HAPPIER', workspaceSubtitle: 'HAPPIER' });
+    });
 });

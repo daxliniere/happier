@@ -482,6 +482,7 @@ export function buildSessionListRowModel(input: BuildSessionListRowModelInput): 
         compact: settings.compact,
         compactMinimal: settings.compactMinimal,
         identityDisplay: settings.identityDisplay,
+        mobileHiddenIcon: settings.mobileHiddenIcon ?? 'none',
         activeColorMode: settings.activeColorMode,
         workingIndicatorMode: settings.workingIndicatorMode,
         updatedSessionAnimation: settings.updatedSessionAnimation ?? 'none',

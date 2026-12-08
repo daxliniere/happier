@@ -197,6 +197,7 @@ type SessionItemRenderProps = Omit<SessionItemBaseProps, 'activityTimeMode' | 's
     updatedSessionAnimation: UpdatedSessionAnimation;
     sessionListIdentityDisplay: SessionListIdentityDisplay;
     workspaceIcon?: SessionListRowModel['workspaceIcon'];
+    mobileHiddenIcon?: SessionListRowModel['mobileHiddenIcon'];
     sessionListActiveColorMode: SessionItemActiveColorMode;
     hideInactiveSessions: boolean;
 }>;
@@ -701,10 +702,8 @@ const SessionWorkspaceIcon = React.memo(function SessionWorkspaceIcon(props: Rea
     size: number;
     testID: string;
     frameStyle: StyleProp<ViewStyle>;
-    renderFallback: () => React.ReactElement;
+    onError: () => void;
 }>) {
-    const [failedUri, setFailedUri] = React.useState<string | null>(null);
-    if (failedUri === props.uri) return props.renderFallback();
     return (
         <View testID={props.testID} style={[props.frameStyle, { width: props.size, height: props.size, borderRadius: Math.max(4, Math.round(props.size / 5)) }]}>
             <Image
@@ -712,7 +711,7 @@ const SessionWorkspaceIcon = React.memo(function SessionWorkspaceIcon(props: Rea
                 style={{ width: props.size, height: props.size }}
                 contentFit="cover"
                 accessibilityIgnoresInvertColors
-                onError={() => setFailedUri(props.uri)}
+                onError={props.onError}
             />
         </View>
     );
@@ -779,6 +778,7 @@ const SessionItemContent = React.memo(
         updatedSessionAnimation,
         sessionListIdentityDisplay,
         workspaceIcon,
+        mobileHiddenIcon = 'none',
         sessionListActiveColorMode,
         hideInactiveSessions,
     }: SessionItemRenderProps) => {
@@ -1296,7 +1296,19 @@ const SessionItemContent = React.memo(
             relativePath: workspaceIcon?.relativePath ?? null,
         });
         const workspaceIconUri = uploadedWorkspaceIcon ?? workspaceFavicon?.uri;
-        const shouldRenderSessionListIdentity = resolvedSessionListIdentityDisplay !== 'none';
+        // On a mobile layout the person may drop either icon from session rows. Project headers are unaffected.
+        // An image that will not decode counts as no icon, so the row falls back to the provider icon alone.
+        const [failedWorkspaceIconUri, setFailedWorkspaceIconUri] = React.useState<string | null>(null);
+        const hasProjectIcon = showWorkspaceIcon && Boolean(workspaceIconUri) && failedWorkspaceIconUri !== workspaceIconUri;
+        const hideProjectIcon = !isTablet && mobileHiddenIcon === 'projectIcon';
+        const hideProviderIcon = !isTablet && mobileHiddenIcon === 'providerIcon';
+        const showProjectIcon = hasProjectIcon && !hideProjectIcon;
+        const showProviderBesideProjectIcon = showProjectIcon && !hideProviderIcon;
+        // Project-icon mode never invents an icon for a project without one: that slot is simply absent,
+        // and the provider icon stands alone (unless it is hidden too, when no identity is drawn at all).
+        const isProjectIconMode = resolvedSessionListIdentityDisplay === 'workspaceIcon';
+        const shouldRenderSessionListIdentity = resolvedSessionListIdentityDisplay !== 'none'
+            && !(isProjectIconMode && !showProjectIcon && hideProviderIcon);
         const shouldRenderSelectionCheckbox = Boolean(resolvedSelectionKey)
             && (rowSelection.isSelectionMode || rowSelection.isSelected);
         const shouldRenderSessionListAvatar = resolvedSessionListIdentityDisplay === 'avatar';
@@ -1480,27 +1492,28 @@ const SessionItemContent = React.memo(
                                     { opacity: identitySkeletonOpacity },
                                 ]}
                             />
-                        ) : showWorkspaceIcon && workspaceIconUri ? (
+                        ) : showProjectIcon && workspaceIconUri ? (
                             <SessionWorkspaceIcon
                                 uri={workspaceIconUri}
                                 size={avatarSize}
                                 testID={`session-list-workspace-icon-${resolvedSession.id}`}
                                 frameStyle={styles.workspaceIconFrame}
-                                renderFallback={() => (
-                                    <SessionListIdentity
-                                        session={resolvedSession}
-                                        display="avatar"
-                                        avatarSize={avatarSize}
-                                        agentLogoSize={agentLogoSize}
-                                        monochrome={shouldRenderAvatarMonochrome}
-                                        color={sessionTitleColor}
-                                    />
-                                )}
+                                onError={() => setFailedWorkspaceIconUri(workspaceIconUri)}
+                            />
+                        ) : isProjectIconMode ? (
+                            // No project icon to show (none exists, or it is hidden here): the provider icon alone.
+                            <SessionListIdentity
+                                session={resolvedSession}
+                                display="agentLogo"
+                                avatarSize={avatarSize}
+                                agentLogoSize={agentLogoSize}
+                                monochrome={shouldRenderAvatarMonochrome}
+                                color={sessionTitleColor}
                             />
                         ) : (
                             <SessionListIdentity
                                 session={resolvedSession}
-                                display={resolvedSessionListIdentityDisplay === 'workspaceIcon' ? 'avatar' : resolvedSessionListIdentityDisplay}
+                                display={resolvedSessionListIdentityDisplay}
                                 avatarSize={avatarSize}
                                 agentLogoSize={agentLogoSize}
                                 monochrome={shouldRenderAvatarMonochrome}
@@ -1519,6 +1532,27 @@ const SessionItemContent = React.memo(
                                 </Text>
                             </View>
                         ) : null}
+                    </View>
+                ) : null}
+                {showProviderBesideProjectIcon && !shouldRenderSelectionCheckbox && !isSessionIdentityLoading ? (
+                    // The provider icon keeps its usual size and sits right of the project icon.
+                    <View
+                        testID={`session-list-provider-icon-${resolvedSession.id}`}
+                        style={[
+                            styles.avatarContainer,
+                            compact ? styles.avatarContainerCompact : null,
+                            isMinimal ? styles.avatarContainerMinimal : null,
+                            useReadableNativePhoneMinimalRow ? styles.avatarContainerMinimalNativePhone : null,
+                        ]}
+                    >
+                        <SessionListIdentity
+                            session={resolvedSession}
+                            display="agentLogo"
+                            avatarSize={avatarSize}
+                            agentLogoSize={agentLogoSize}
+                            monochrome={shouldRenderAvatarMonochrome}
+                            color={sessionTitleColor}
+                        />
                     </View>
                 ) : null}
                 <View
@@ -2052,6 +2086,7 @@ function SessionItemFromRowModel(props: SessionItemProps & { rowModel: SessionLi
             updatedSessionAnimation={rowModel.updatedSessionAnimation}
             sessionListIdentityDisplay={normalizeSessionListIdentityDisplay(rowModel.identityDisplay)}
             workspaceIcon={rowModel.workspaceIcon}
+            mobileHiddenIcon={rowModel.mobileHiddenIcon}
             sessionListActiveColorMode={normalizeSessionItemActiveColorMode(rowModel.activeColorMode)}
             hideInactiveSessions={itemProps.hideInactiveSessions ?? rowModel.hideInactiveSessions}
         />

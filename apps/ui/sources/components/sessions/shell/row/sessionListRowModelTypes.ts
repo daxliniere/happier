@@ -38,6 +38,8 @@ export type SessionListRowPresentationSettings = Readonly<{
     compact: boolean;
     compactMinimal: boolean;
     identityDisplay: 'avatar' | 'agentLogo' | 'workspaceIcon' | 'none';
+    /** Which row icon the person hides on mobile layouts. */
+    mobileHiddenIcon?: 'none' | 'projectIcon' | 'providerIcon';
     activeColorMode: 'activityAndAttention' | 'attentionOnly' | 'allActive';
     workingIndicatorMode: 'spinner' | 'pulse';
     updatedSessionAnimation?: 'none' | 'fade' | 'glow' | 'sweep';
@@ -169,6 +171,8 @@ export type SessionListRowModel = Readonly<{
     compact: boolean;
     compactMinimal: boolean;
     identityDisplay: 'avatar' | 'agentLogo' | 'workspaceIcon' | 'none';
+    /** Which row icon the person hides on mobile layouts. */
+    mobileHiddenIcon?: 'none' | 'projectIcon' | 'providerIcon';
     activeColorMode: 'activityAndAttention' | 'attentionOnly' | 'allActive';
     workingIndicatorMode: 'spinner' | 'pulse';
     updatedSessionAnimation: 'none' | 'fade' | 'glow' | 'sweep';
