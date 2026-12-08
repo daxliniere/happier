@@ -90,7 +90,8 @@ function hasHealthyUsageObservation(meters: readonly ConnectedServiceQuotaMeterV
 
 function selectAutomaticTargets(context: ProviderUsageRefreshContext): readonly ProviderUsageRefreshTarget[] {
     const nowMs = nowServerMs();
-    const targets = context.automaticTargets ?? [];
+    // Every account the rings show is eligible; Session targets add their usage-limit reports.
+    const targets: readonly AutomaticRefreshTarget[] = [...(context.automaticTargets ?? []), ...(context.configuredTargets ?? [])];
     const blockedProfiles = new Set<string>();
     const blockedRecords = new Set<string>();
     for (const target of targets) {
@@ -277,7 +278,7 @@ export function useProviderUsageRefreshContext(): ProviderUsageRefreshContext | 
 export function runProviderUsageRefresh(context: ProviderUsageRefreshContext, target: ProviderUsageRefreshTarget, options?: Readonly<{ automatic: boolean }>): void {
     const profiles = new Map<string, NonNullable<ProviderUsageRefreshTarget['connectedProfileRef']>>();
     const recordIds = new Set<string>();
-    // Automatic eligibility is applied before either request route; never expand it back to configured accounts.
+    // Automatic eligibility (used-up accounts wait for their reset) is applied before either request route.
     const targets = options?.automatic ? selectAutomaticTargets(context) : [target, ...(context.configuredTargets ?? [])];
     for (const candidate of targets) {
         if (candidate.connectedProfileRef) profiles.set(connectedServiceProfileKey(candidate.connectedProfileRef), candidate.connectedProfileRef);
