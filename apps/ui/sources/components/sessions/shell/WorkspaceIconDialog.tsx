@@ -31,7 +31,7 @@ const styles = StyleSheet.create((theme) => ({
     },
     upload: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
-    previewFrame: { marginRight: 'auto', width: 56, height: 56, borderRadius: 10, overflow: 'hidden', backgroundColor: '#7d7d86', alignItems: 'center', justifyContent: 'center' },
+    previewFrame: { marginRight: 'auto', width: 56, height: 56, borderRadius: 10, overflow: 'hidden', backgroundColor: theme.colors.text.tertiary, alignItems: 'center', justifyContent: 'center' },
     previewImage: { width: 56, height: 56 },
     failed: { color: theme.colors.status.error },
     secondary: { color: theme.colors.text.secondary },
@@ -106,8 +106,8 @@ export function WorkspaceIconDialog({ initialPath, initialUpload, workspace, onS
                 });
                 if (operation.signal.aborted) return;
                 if (!fitted) {
+                    // The file itself was acceptable, so don't repeat the format and size rules.
                     setUploadFailed(true);
-                    setError(t('sessionsList.workspaceIconUploadInvalid', { size: max / 1024 }));
                     return;
                 }
                 setPath('');

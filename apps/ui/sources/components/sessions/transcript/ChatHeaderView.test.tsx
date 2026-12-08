@@ -271,6 +271,13 @@ describe('ChatHeaderView', () => {
         expect(screen.root.findAllByType('AgentIcon' as never)).toHaveLength(1);
     });
 
+    it('shows no project icon when the header identity is set to none', async () => {
+        headerMocks.identityMode = 'none';
+        const { ChatHeaderView } = await import('./ChatHeaderView');
+        const screen = await renderScreen(<ChatHeaderView title="Title" projectIconUri="data:image/png;base64,iVBORw0KGgo=" />);
+        expect(screen.root.findAll((node) => node.props?.testID === 'session-header-project-icon')).toHaveLength(0);
+    });
+
     it('leads with the title when the user picks none', async () => {
         const screen = await renderWithIdentity('none');
         expect(screen.root.findAllByType('Avatar' as never)).toHaveLength(0);

@@ -119,7 +119,7 @@ export const ChatHeaderView = React.memo(function ChatHeaderView({
     const leadingIdentity = React.useMemo(() => {
         // The project icon (the session list's "Project icon" choice) leads, with the provider icon
         // beside it, as in a session row.
-        if (projectIconUri) {
+        if (projectIconUri && identityMode !== 'none') {
             return (
                 <View style={styles.projectIdentity}>
                     <ExpoImage
