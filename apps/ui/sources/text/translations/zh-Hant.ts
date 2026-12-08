@@ -5875,6 +5875,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         filters: '篩選器',
         moveToFolder: '移動到資料夾',
         moveToProject: '移至專案…',
+        goToProject: '前往專案',
         projectMoveSearch: '搜尋專案…',
         projectMoveVisualOnly: '僅變更顯示分組，工作目錄保持不變。',
         projectMoveRestore: '還原自動專案分組',

@@ -6642,6 +6642,7 @@ export const zhHans: TranslationStructure = {
     filters: '筛选器',
     moveToFolder: '移动到文件夹',
     moveToProject: '移至项目…',
+    goToProject: '转到项目',
     projectMoveSearch: '搜索项目…',
     projectMoveVisualOnly: '仅更改显示分组，工作目录保持不变。',
     projectMoveRestore: '恢复自动项目分组',

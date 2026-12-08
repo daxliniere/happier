@@ -6479,6 +6479,7 @@ export const de: TranslationStructure = {
         filters: 'Filter',
         moveToFolder: 'In Ordner verschieben',
         moveToProject: 'In Projekt verschieben…',
+        goToProject: 'Zum Projekt springen',
         projectMoveSearch: 'Projekte suchen…',
         projectMoveVisualOnly: 'Ändert nur die visuelle Zuordnung. Das Arbeitsverzeichnis bleibt gleich.',
         projectMoveRestore: 'Automatisches Projekt wiederherstellen',

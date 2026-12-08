@@ -28,7 +28,11 @@ import { createSessionActionDropdownItem } from '@/components/sessions/actions/s
 import type { SessionActionTarget } from '@/components/sessions/actions/sessionActionTypes';
 import type { SessionReminderPresentation } from '@/sync/domains/session/organization/attentionStanding';
 
-import { buildSessionRowMoreMenuItems, SESSION_PROJECT_MOVE_MENU_ID } from './buildSessionRowActionMenuItems';
+import {
+    buildSessionRowMoreMenuItems,
+    SESSION_PROJECT_GO_MENU_ID,
+    SESSION_PROJECT_MOVE_MENU_ID,
+} from './buildSessionRowActionMenuItems';
 import type { SessionRowActionMenuState } from './sessionRowActionMenuTypes';
 import { Icon } from '@/components/ui/icons/Icon';
 import {
@@ -115,6 +119,8 @@ export function useSessionRowActionMenu(params: Readonly<{
     onTogglePinned?: (() => void) | null;
     onMoveToFolder?: () => void;
     onMoveToProject?: () => void;
+    /** Scrolls the session list to this session's project; the action is offered only when given. */
+    onGoToProject?: () => void;
     leadingMenuItems?: readonly DropdownMenuItem[];
     trailingMenuItems?: readonly DropdownMenuItem[];
     onSelectCustomMenuItem?: (itemId: string) => void | Promise<void>;
@@ -241,6 +247,7 @@ export function useSessionRowActionMenu(params: Readonly<{
             canMoveToFolder: typeof params.onMoveToFolder === 'function',
             directDeleteEnabled,
             canMoveToProject: typeof params.onMoveToProject === 'function',
+            canGoToProject: typeof params.onGoToProject === 'function',
             reminderPresets,
             reminder: params.reminder,
             reminderNowMs: Date.now(),
@@ -270,6 +277,7 @@ export function useSessionRowActionMenu(params: Readonly<{
         params.leadingMenuItems,
         params.trailingMenuItems,
         params.onEnterSelectionMode,
+        params.onGoToProject,
         params.onMoveToFolder,
         params.onMoveToProject,
         params.selectionModeActive,
@@ -287,6 +295,10 @@ export function useSessionRowActionMenu(params: Readonly<{
     const handleMoreMenuSelect = React.useCallback(async (itemId: string, selection?: DropdownMenuSelection) => {
         if (itemId === SESSION_PROJECT_MOVE_MENU_ID) {
             params.onMoveToProject?.();
+            return;
+        }
+        if (itemId === SESSION_PROJECT_GO_MENU_ID) {
+            params.onGoToProject?.();
             return;
         }
         if (itemId === 'selection.select') {
@@ -392,6 +404,7 @@ export function useSessionRowActionMenu(params: Readonly<{
         target,
         params.appearance,
         params.onEnterSelectionMode,
+        params.onGoToProject,
         params.onMoveToFolder,
         params.onMoveToProject,
         params.onSelectCustomMenuItem,

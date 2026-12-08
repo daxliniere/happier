@@ -161,6 +161,8 @@ type SessionItemBaseProps = Readonly<{
     onMoveDown?: () => void;
     onMoveToFolder?: () => void;
     onMoveToProject?: () => void;
+    /** Scrolls the session list to this session's project; the row offers the action only when given. */
+    onGoToProject?: () => void;
     onMoveToWorkspaceRoot?: () => void;
     onMoveUp?: () => void;
     forkActionContext?: Readonly<{
@@ -755,6 +757,7 @@ const SessionItemContent = React.memo(
         onMoveDown,
         onMoveToFolder,
         onMoveToProject,
+        onGoToProject,
         onMoveToWorkspaceRoot,
         onMoveUp,
         forkActionContext,
@@ -1175,6 +1178,7 @@ const SessionItemContent = React.memo(
             onTogglePinned,
             onMoveToFolder,
             onMoveToProject: appearanceMenu ? onMoveToProject : undefined,
+            onGoToProject,
             leadingMenuItems,
             trailingMenuItems,
             onSelectCustomMenuItem: handleSelectCustomMenuItem,

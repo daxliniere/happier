@@ -5766,6 +5766,7 @@ export const ru: TranslationStructure = {
     filters: 'Фильтры',
     moveToFolder: 'Переместить в папку',
     moveToProject: 'Переместить в проект…',
+    goToProject: 'Перейти к проекту',
     projectMoveSearch: 'Поиск проектов…',
     projectMoveVisualOnly: 'Меняется только визуальная группировка. Рабочая папка остаётся прежней.',
     projectMoveRestore: 'Восстановить автоматический проект',

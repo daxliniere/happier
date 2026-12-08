@@ -6480,6 +6480,7 @@ deps: {
         filters: 'Filtres',
         moveToFolder: 'Mou a carpeta',
         moveToProject: 'Mou al projecte…',
+        goToProject: 'Ves al projecte',
         projectMoveSearch: 'Cerca projectes…',
         projectMoveVisualOnly: 'Només canvia l’organització visual. El directori de treball es manté.',
         projectMoveRestore: 'Restaura el projecte automàtic',

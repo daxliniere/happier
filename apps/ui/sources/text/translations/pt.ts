@@ -6960,6 +6960,7 @@ export const pt: TranslationStructure = {
     filters: 'Filtros',
     moveToFolder: 'Mover para pasta',
     moveToProject: 'Mover para projeto…',
+    goToProject: 'Ir para o projeto',
     projectMoveSearch: 'Pesquisar projetos…',
     projectMoveVisualOnly: 'Altera apenas a organização visual. O diretório de trabalho permanece igual.',
     projectMoveRestore: 'Restaurar projeto automático',

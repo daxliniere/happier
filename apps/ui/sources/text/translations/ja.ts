@@ -7115,6 +7115,7 @@ localTailscale: {
     filters: 'フィルター',
     moveToFolder: 'フォルダーへ移動',
     moveToProject: 'プロジェクトに移動…',
+    goToProject: 'プロジェクトへ移動',
     projectMoveSearch: 'プロジェクトを検索…',
     projectMoveVisualOnly: '表示上の分類のみ変更します。作業ディレクトリは変わりません。',
     projectMoveRestore: '自動プロジェクト分類に戻す',

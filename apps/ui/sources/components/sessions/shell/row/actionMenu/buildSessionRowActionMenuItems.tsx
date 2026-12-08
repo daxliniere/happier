@@ -17,6 +17,7 @@ import { t } from '@/text';
 import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
 
 export const SESSION_PROJECT_MOVE_MENU_ID = 'session.moveToProject';
+export const SESSION_PROJECT_GO_MENU_ID = 'session.goToProject';
 
 import type { SessionRowMoreMenuBuildParams } from './sessionRowActionMenuTypes';
 import { Icon } from '@/components/ui/icons/Icon';
@@ -172,6 +173,11 @@ export function buildSessionRowMoreMenuItems(params: SessionRowMoreMenuBuildPara
                 title: t('sessionsList.moveToProject'),
                 icon: <Icon name="folder" size={16} color={params.iconColor} />,
             }] : []),
+        ...(params.canGoToProject ? [{
+            id: SESSION_PROJECT_GO_MENU_ID,
+            title: t('sessionsList.goToProject'),
+            icon: <Icon name="folder-open" size={16} color={params.iconColor} />,
+        }] : []),
         ...(params.trailingItems ?? []),
     ];
 }

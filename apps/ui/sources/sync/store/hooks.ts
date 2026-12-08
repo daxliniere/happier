@@ -1478,6 +1478,7 @@ export function buildSessionListShellViewItemSignature(item: SessionListViewItem
     item.section ?? '',
     item.groupKey ?? '',
     item.groupKind ?? '',
+    item.homeGroupKey ?? '',
     item.folderId ?? '',
     item.folderDepth ?? '',
     item.pinned === true ? '1' : '0',

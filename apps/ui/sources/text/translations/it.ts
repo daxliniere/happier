@@ -7194,6 +7194,7 @@ export const it: TranslationStructure = {
     filters: 'Filtri',
     moveToFolder: 'Sposta nella cartella',
     moveToProject: 'Sposta nel progetto…',
+    goToProject: 'Vai al progetto',
     projectMoveSearch: 'Cerca progetti…',
     projectMoveVisualOnly: 'Cambia solo l’organizzazione visiva. La directory di lavoro rimane invariata.',
     projectMoveRestore: 'Ripristina progetto automatico',
