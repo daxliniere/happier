@@ -399,6 +399,7 @@ export function SelectionList(props: SelectionListProps): React.ReactElement {
     const keyboard = useSelectionListKeyboardNav({
         flatVisibleOptionIds,
         preferredFocusedOptionId,
+        focusFirstOption: props.focusFirstOption,
         onActivate: handleActivate,
         canPopStep: stack.canPop,
         onPopStep: stack.popStep,
