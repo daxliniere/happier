@@ -39,6 +39,25 @@ export function formatElapsedDuration(elapsedMs: number): string {
     return t('session.agentActivity.time.hoursMinutes', { hours, minutes: padTwo(minutes) });
 }
 
+/**
+ * A duration that is still growing: an agent's running clock and the length of its silence.
+ *
+ * Whole minutes (`0m` … `59m`), then hours and minutes (`1h 00m` … `1h 59m`), then whole hours from
+ * two hours on (`2h`, `3h`). Long work is read for its size, so seconds would only be noise.
+ * Finished totals keep `formatElapsedDuration`, where a 40 s task must not read as `0m`.
+ */
+export function formatRunningDuration(elapsedMs: number): string {
+    const totalMinutes = Number.isFinite(elapsedMs) && elapsedMs > 0
+        ? Math.floor(elapsedMs / (MS_PER_SECOND * SECONDS_PER_MINUTE))
+        : 0;
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+
+    if (hours === 0) return t('session.agentActivity.time.minutes', { minutes });
+    if (hours === 1) return t('session.agentActivity.time.hoursMinutes', { hours, minutes: padTwo(minutes) });
+    return t('session.agentActivity.time.hours', { hours });
+}
+
 function padTwo(value: number): string {
     return value < 10 ? `0${value}` : String(value);
 }

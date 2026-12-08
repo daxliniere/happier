@@ -6358,8 +6358,7 @@ export const it: TranslationStructure = {
             },
             staleness: {
               quiet: "Nessun aggiornamento recente",
-              stale: ({ minutes }: { minutes: number }) => `Nessun aggiornamento da ${minutes} min`,
-              staleLong: ({ duration }: { duration: string }) => `Nessun aggiornamento da ${duration}`,
+              stale: ({ duration }: { duration: string }) => `Nessun aggiornamento da ${duration}`,
             },
             sessionNotice: {
               stopped: "Questa sessione si è interrotta: ciò che è mostrato potrebbe non essere più in esecuzione.",
@@ -6392,8 +6391,9 @@ export const it: TranslationStructure = {
               unknown: "Sconosciuto",
             },
             time: {
-              staleA11y: ({ duration }: { duration: string }) => `${duration} trascorsi, nessun aggiornamento recente`,
               hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} h ${minutes} min`,
+              minutes: ({ minutes }: { minutes: number }) => `${minutes} min`,
+              hours: ({ hours }: { hours: number }) => `${hours} h`,
               elapsedA11y: ({ duration }: { duration: string }) => `In esecuzione da ${duration}`,
               totalA11y: ({ duration }: { duration: string }) => `Durata ${duration}`,
             },

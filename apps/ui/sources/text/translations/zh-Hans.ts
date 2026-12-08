@@ -5822,8 +5822,7 @@ export const zhHans: TranslationStructure = {
         },
         staleness: {
           quiet: "近期无更新",
-          stale: ({ minutes }: { minutes: number }) => `${minutes} 分钟无更新`,
-          staleLong: ({ duration }: { duration: string }) => `${duration} 无更新`,
+          stale: ({ duration }: { duration: string }) => `${duration} 无更新`,
         },
         sessionNotice: {
           stopped: "此会话已停止，显示的内容可能已不再运行。",
@@ -5856,8 +5855,9 @@ export const zhHans: TranslationStructure = {
           unknown: "未知",
         },
         time: {
-          staleA11y: ({ duration }: { duration: string }) => `已用时 ${duration}，近期无更新`,
           hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} 小时 ${minutes} 分`,
+          minutes: ({ minutes }: { minutes: number }) => `${minutes} 分`,
+          hours: ({ hours }: { hours: number }) => `${hours} 小时`,
           elapsedA11y: ({ duration }: { duration: string }) => `已运行 ${duration}`,
           totalA11y: ({ duration }: { duration: string }) => `用时 ${duration}`,
         },

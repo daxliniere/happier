@@ -60,7 +60,7 @@ describe('resolveAgentActivityMetaLine', () => {
         expect(resolveAgentActivityMetaLine(entry({ status: 'running', metaDetail: 'Reading logs' }), 'quiet'))
             .toBe('No recent update · Reading logs');
         expect(resolveAgentActivityMetaLine(entry({ status: 'running', metaDetail: 'Reading logs' }), 'stale', 25))
-            .toBe('No update for 25 min · Reading logs');
+            .toBe('No update for 25m · Reading logs');
         // And it is the only thing staleness adds — the status word still leads.
         expect(resolveAgentActivityMetaLine(entry({ status: 'starting' }), 'stale', 65))
             .toBe(`${resolveAgentActivityStatusWord('starting')} · No update for 1h 05m`);

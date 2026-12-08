@@ -305,7 +305,7 @@ describe('AgentActivityList migration choreography', () => {
         const roster = [alpha, entry({ id: 'beta', status: 'running', startedAtMs: T0 + 1 })];
         const screen = await renderScreen(<AgentActivityList testID="roster" entries={roster} />);
         const working = layoutSignature(screen);
-        expect(elapsedText(screen, 'beta')).toBe('0:41');
+        expect(elapsedText(screen, 'beta')).toBe('0m');
 
         await screen.update(
             <AgentActivityList testID="roster" entries={[finished(alpha, Date.now()), roster[1]!]} />,
@@ -322,7 +322,7 @@ describe('AgentActivityList migration choreography', () => {
         // The still-running agent's clock never stopped — reduced motion drops it to the calmer
         // 60 s cadence rather than freezing it, which is what keeps the row from going quiet.
         await advance(60_000);
-        expect(elapsedText(screen, 'beta')).toMatch(/^1:\d{2}$/);
+        expect(elapsedText(screen, 'beta')).toMatch(/^1m$/);
 
         await screen.unmount();
     });

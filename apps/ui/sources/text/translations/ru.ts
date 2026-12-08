@@ -6585,8 +6585,7 @@ export const ru: TranslationStructure = {
           },
           staleness: {
             quiet: "Нет недавних обновлений",
-            stale: ({ minutes }: { minutes: number }) => `Нет обновлений ${minutes} мин`,
-            staleLong: ({ duration }: { duration: string }) => `Нет обновлений ${duration}`,
+            stale: ({ duration }: { duration: string }) => `Нет обновлений ${duration}`,
           },
           sessionNotice: {
             stopped: "Эта сессия остановлена — показанное может уже не выполняться.",
@@ -6619,8 +6618,9 @@ export const ru: TranslationStructure = {
             unknown: "Неизвестно",
           },
           time: {
-            staleA11y: ({ duration }: { duration: string }) => `Прошло ${duration}, нет недавних обновлений`,
             hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} ч ${minutes} мин`,
+            minutes: ({ minutes }: { minutes: number }) => `${minutes} мин`,
+            hours: ({ hours }: { hours: number }) => `${hours} ч`,
             elapsedA11y: ({ duration }: { duration: string }) => `Выполняется ${duration}`,
             totalA11y: ({ duration }: { duration: string }) => `Заняло ${duration}`,
           },

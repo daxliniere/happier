@@ -31,7 +31,7 @@ describe('agent activity staleness', () => {
     });
 
     it('makes no claim when nothing has told us when the entry last did anything', async () => {
-        const { resolveAgentActivityStaleness, resolveAgentActivityElapsedFreezeAtMs } = await import('./agentActivityStaleness');
+        const { resolveAgentActivityStaleness } = await import('./agentActivityStaleness');
         const silentForADay = { status: 'running' as const, nowMs: START + 86_400_000 };
 
         // A roster that has not hydrated a sidechain knows only that it has not looked. Saying
@@ -39,7 +39,6 @@ describe('agent activity staleness', () => {
         expect(resolveAgentActivityStaleness({ ...silentForADay, updatedAtMs: null })).toBe('fresh');
         expect(resolveAgentActivityStaleness({ ...silentForADay, updatedAtMs: undefined })).toBe('fresh');
         expect(resolveAgentActivityStaleness({ ...silentForADay, updatedAtMs: Number.NaN })).toBe('fresh');
-        expect(resolveAgentActivityElapsedFreezeAtMs({ status: 'running', updatedAtMs: null })).toBeNull();
     });
 
     it('never notices the silence of an entry that is silent by definition', async () => {
@@ -57,7 +56,7 @@ describe('agent activity staleness', () => {
     });
 
     it('never turns silence into an outcome, for any status in the vocabulary', async () => {
-        const { resolveAgentActivityStaleness, resolveAgentActivityElapsedFreezeAtMs } = await import('./agentActivityStaleness');
+        const { resolveAgentActivityStaleness } = await import('./agentActivityStaleness');
 
         for (const status of AGENT_ACTIVITY_STATUSES_V1 as readonly AgentActivityStatusV1[]) {
             const staleness = resolveAgentActivityStaleness({
@@ -71,29 +70,13 @@ describe('agent activity staleness', () => {
             expect(AGENT_ACTIVITY_STATUSES_V1 as readonly string[]).not.toContain(staleness);
         }
 
-        // A finished entry is not "silent"; it is done. Neither the note nor the freeze applies.
+        // A finished entry is not "silent"; it is done. The note does not apply.
         expect(resolveAgentActivityStaleness({
             status: 'running',
             updatedAtMs: START,
             endedAtMs: START + 5_000,
             nowMs: START + 86_400_000,
         })).toBe('fresh');
-        expect(resolveAgentActivityElapsedFreezeAtMs({
-            status: 'running',
-            updatedAtMs: START,
-            endedAtMs: START + 5_000,
-        })).toBeNull();
-    });
-
-    it('freezes the clock exactly on the threshold, from the same rule as the note', async () => {
-        const { AGENT_ACTIVITY_STALE_AFTER_MS, resolveAgentActivityElapsedFreezeAtMs } = await import('./agentActivityStaleness');
-
-        // Derived from the silence rule, not from a resolved staleness value: the clock ticks every
-        // second and the note every 30, so a clock waiting for the note would overshoot and then
-        // jump backwards.
-        expect(resolveAgentActivityElapsedFreezeAtMs({ status: 'running', updatedAtMs: START }))
-            .toBe(START + AGENT_ACTIVITY_STALE_AFTER_MS);
-        expect(resolveAgentActivityElapsedFreezeAtMs({ status: 'waiting', updatedAtMs: START })).toBeNull();
     });
 
     it('carries the state in a word, and states an observation rather than a conclusion', async () => {
@@ -102,11 +85,9 @@ describe('agent activity staleness', () => {
         expect(resolveAgentActivityStalenessNote('fresh')).toBeNull();
         expect(resolveAgentActivityStalenessNote('quiet')).toBe('session.agentActivity.staleness.quiet');
         // The copy states how long the silence has actually lasted, not the threshold it crossed.
-        expect(resolveAgentActivityStalenessNote('stale', 42)).toBe('session.agentActivity.staleness.stale:{"minutes":42}');
-        // From an hour on, minutes alone stop being readable, so the shared hour format takes over.
-        expect(resolveAgentActivityStalenessNote('stale', 125)).toBe(
-            'session.agentActivity.staleness.staleLong:'
-            + JSON.stringify({ duration: 'session.agentActivity.time.hoursMinutes:{"hours":2,"minutes":"05"}' }),
+        expect(resolveAgentActivityStalenessNote('stale', 42)).toBe(
+            'session.agentActivity.staleness.stale:'
+            + JSON.stringify({ duration: 'session.agentActivity.time.minutes:{"minutes":42}' }),
         );
     });
 

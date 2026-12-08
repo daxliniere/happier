@@ -19,7 +19,6 @@ export {
 export {
     AGENT_ACTIVITY_QUIET_AFTER_MS,
     AGENT_ACTIVITY_STALE_AFTER_MS,
-    resolveAgentActivityElapsedFreezeAtMs,
     resolveAgentActivityStaleness,
     resolveAgentActivityStalenessNote,
     type AgentActivityStaleness,

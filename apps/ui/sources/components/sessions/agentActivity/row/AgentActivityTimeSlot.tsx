@@ -7,7 +7,7 @@ import { Typography } from '@/constants/Typography';
 import { useNowMs } from '@/hooks/time/useNowMs';
 import { t } from '@/text';
 
-import { formatElapsedDuration } from '../presentation/formatElapsedDuration';
+import { formatElapsedDuration, formatRunningDuration } from '../presentation/formatElapsedDuration';
 import { AGENT_TIME_SLOT_MIN_PX } from './agentRowMetrics';
 
 /**
@@ -35,14 +35,6 @@ export type AgentActivityTimeSlotProps = Readonly<{
     startedAtMs?: number | null;
     /** Epoch ms. Present means the work is over and the value is a fixed total. */
     endedAtMs?: number | null;
-    /**
-     * Epoch ms at which a still-running entry stops counting because it has gone silent (4.10).
-     *
-     * The clock clamps itself to this rather than being told "you are stale now": the note that
-     * says so is recomputed every 30 s, and a clock that waited for it would count past the
-     * threshold and then jump backwards.
-     */
-    freezeAtMs?: number | null;
     testID?: string;
 }>;
 
@@ -66,14 +58,12 @@ export function AgentActivityTimeSlot(props: AgentActivityTimeSlotProps) {
         <LiveElapsedText
             testID={props.testID}
             startedAtMs={startedAtMs}
-            freezeAtMs={readTimestamp(props.freezeAtMs)}
         />
     );
 }
 
 function LiveElapsedText(props: Readonly<{
     startedAtMs: number;
-    freezeAtMs: number | null;
     testID?: string;
 }>) {
     const cadence = resolveElapsedTickCadence();
@@ -81,19 +71,13 @@ function LiveElapsedText(props: Readonly<{
         reducedMotionIntervalMs: cadence.reducedMotionIntervalMs,
     });
 
-    const { freezeAtMs } = props;
-    const frozen = freezeAtMs != null && nowMs >= freezeAtMs;
-    const elapsed = formatElapsedDuration((frozen ? freezeAtMs : nowMs) - props.startedAtMs);
+    const elapsed = formatRunningDuration(nowMs - props.startedAtMs);
 
     return (
         <ElapsedText
             testID={props.testID}
             value={elapsed}
-            // A frozen value announced as "Running for 10:00" would be the clock lying with its
-            // own label. The number stays; the claim about it changes.
-            accessibilityLabel={frozen
-                ? t('session.agentActivity.time.staleA11y', { duration: elapsed })
-                : t('session.agentActivity.time.elapsedA11y', { duration: elapsed })}
+            accessibilityLabel={t('session.agentActivity.time.elapsedA11y', { duration: elapsed })}
         />
     );
 }
