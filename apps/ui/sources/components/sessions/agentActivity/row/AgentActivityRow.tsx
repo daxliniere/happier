@@ -14,7 +14,6 @@ import { t } from '@/text';
 
 import type { AgentActivityRowActionId, AgentActivityRowEntry } from '../agentActivityRowEntry';
 import {
-    resolveAgentActivityElapsedFreezeAtMs,
     resolveAgentActivityStalenessTone,
     type AgentActivityStaleness,
 } from '../presentation/agentActivityStaleness';
@@ -106,7 +105,7 @@ export type AgentActivityRowProps = Readonly<{
      *
      * A prop rather than a subscription: the row is memoized so a ticking roster costs one text
      * node per second, and a clock in here would re-render every row instead. It is presentation
-     * only — it adds a word, tints that word, and stops the elapsed value. It never changes the
+     * only — it adds a word, tints that word, and stills the spinner. It never changes the
      * status, and a silent entry never becomes a finished one (4.9.3).
      */
     staleness?: AgentActivityStaleness;
@@ -159,9 +158,8 @@ export const AgentActivityRow = React.memo((props: AgentActivityRowProps) => {
             status={status}
             isActive={entry.isActive}
             size={AGENT_STATUS_GLYPH_PX[density]}
-            // A stale row stops claiming liveness with everything it has, not just its clock: a
-            // spinner turning next to a frozen number reads as a broken clock rather than as an
-            // agent that has gone quiet. Silence is the ONLY thing that freezes a row's spinner —
+            // The elapsed value keeps counting, but a turning spinner would suggest the agent is
+            // still being heard from. Silence is the ONLY thing that freezes a row's spinner —
             // there is no host switch above this one (W30).
             animationEnabled={staleness !== 'stale'}
             testID={testID ? `${testID}:status` : undefined}
@@ -176,9 +174,6 @@ export const AgentActivityRow = React.memo((props: AgentActivityRowProps) => {
                 // the column renders nothing rather than a number (D-8).
                 startedAtMs={resolveAgentActivityElapsedStartMs(entry)}
                 endedAtMs={entry.endedAtMs}
-                // Derived here, from the same silence rule the note uses, so the clock stops on the
-                // threshold instead of waiting for the host's slower recomputation.
-                freezeAtMs={resolveAgentActivityElapsedFreezeAtMs(entry)}
                 testID={testID ? `${testID}:elapsed` : undefined}
             />
             {hasOverflow ? (

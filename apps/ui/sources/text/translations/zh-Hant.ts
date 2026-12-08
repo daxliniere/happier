@@ -5319,8 +5319,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 },
                 staleness: {
                     quiet: "近期無更新",
-                    stale: ({ minutes }: { minutes: number }) => `${minutes} 分鐘無更新`,
-                    staleLong: ({ duration }: { duration: string }) => `${duration} 無更新`,
+                    stale: ({ duration }: { duration: string }) => `${duration} 無更新`,
                 },
                 sessionNotice: {
                     stopped: "此工作階段已停止，顯示的內容可能已不再執行。",
@@ -5353,8 +5352,9 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                     unknown: "未知",
                 },
                 time: {
-                    staleA11y: ({ duration }: { duration: string }) => `已用時 ${duration}，近期無更新`,
                     hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} 小時 ${minutes} 分`,
+                    minutes: ({ minutes }: { minutes: number }) => `${minutes} 分`,
+                    hours: ({ hours }: { hours: number }) => `${hours} 小時`,
                     elapsedA11y: ({ duration }: { duration: string }) => `已執行 ${duration}`,
                     totalA11y: ({ duration }: { duration: string }) => `耗時 ${duration}`,
                 },

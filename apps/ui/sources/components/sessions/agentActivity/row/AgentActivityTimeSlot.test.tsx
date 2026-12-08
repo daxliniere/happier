@@ -50,9 +50,9 @@ describe('AgentActivityTimeSlot', () => {
             <AgentActivityTimeSlot startedAtMs={START_MS} testID="time" />,
         );
 
-        expect(screen.getTextContent()).toContain('0:42');
-        await advance(3_000);
-        expect(screen.getTextContent()).toContain('0:45');
+        expect(screen.getTextContent()).toContain('0m');
+        await advance(60_000);
+        expect(screen.getTextContent()).toContain('1m');
 
         await screen.unmount();
     });
@@ -89,13 +89,12 @@ describe('AgentActivityTimeSlot', () => {
             <AgentActivityTimeSlot startedAtMs={START_MS} testID="time" />,
         );
 
-        expect(screen.getTextContent()).toContain('0:42');
-        // Three seconds in, a one-second consumer would already read 0:45.
+        expect(screen.getTextContent()).toContain('0m');
         await advance(3_000);
-        expect(screen.getTextContent()).toContain('0:42');
-        // The minute bucket fires at t=60s, so the value jumps a whole minute at once.
+        expect(screen.getTextContent()).toContain('0m');
+        // The minute bucket fires at t=60s.
         await advance(57_000);
-        expect(screen.getTextContent()).toContain('1:42');
+        expect(screen.getTextContent()).toContain('1m');
 
         await screen.unmount();
     });
@@ -105,7 +104,7 @@ describe('AgentActivityTimeSlot', () => {
         const live = await renderScreen(<AgentActivityTimeSlot startedAtMs={START_MS} testID="time" />);
 
         const label = String(live.findByTestId('time')?.props.accessibilityLabel ?? '');
-        expect(label).toContain('0:42');
+        expect(label).toContain('0m');
         // A label that re-announces on every tick is worse than no label; the slot is not a live
         // region, and `WorkflowRunHeader` already sets this precedent for the same reason.
         expect(live.findByTestId('time')?.props.accessibilityLiveRegion).toBe('none');

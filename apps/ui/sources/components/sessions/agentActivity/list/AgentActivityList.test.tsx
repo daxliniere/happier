@@ -189,12 +189,12 @@ describe('AgentActivityList', () => {
         );
 
         expect(rowRenders.count).toBe(3);
-        expect(screen.getTextContent()).toContain('0:42');
+        expect(screen.getTextContent()).toContain('0m');
 
         rowRenders.count = 0;
-        await advance(3_000);
+        await advance(21_000);
         // The clock lives in the leaf time slot, below the memo boundary.
-        expect(screen.getTextContent()).toContain('0:45');
+        expect(screen.getTextContent()).toContain('1m');
         expect(rowRenders.count).toBe(0);
 
         // A fresh array holding the SAME entry objects is what a derivation produces on every

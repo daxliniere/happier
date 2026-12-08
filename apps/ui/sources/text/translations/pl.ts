@@ -6027,8 +6027,7 @@ export const pl: TranslationStructure = {
           },
           staleness: {
             quiet: "Brak niedawnych aktualizacji",
-            stale: ({ minutes }: { minutes: number }) => `Brak aktualizacji od ${minutes} min`,
-            staleLong: ({ duration }: { duration: string }) => `Brak aktualizacji od ${duration}`,
+            stale: ({ duration }: { duration: string }) => `Brak aktualizacji od ${duration}`,
           },
           sessionNotice: {
             stopped: "Ta sesja została zatrzymana — to, co widzisz, może już nie działać.",
@@ -6061,8 +6060,9 @@ export const pl: TranslationStructure = {
             unknown: "Nieznany",
           },
           time: {
-            staleA11y: ({ duration }: { duration: string }) => `Upłynęło ${duration}, brak niedawnych aktualizacji`,
             hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} godz. ${minutes} min`,
+            minutes: ({ minutes }: { minutes: number }) => `${minutes} min`,
+            hours: ({ hours }: { hours: number }) => `${hours} godz.`,
             elapsedA11y: ({ duration }: { duration: string }) => `Działa od ${duration}`,
             totalA11y: ({ duration }: { duration: string }) => `Czas: ${duration}`,
           },

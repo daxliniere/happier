@@ -2,7 +2,7 @@ import type { AgentActivityStatusV1, AgentActivityToneV1 } from '@happier-dev/pr
 
 import { t } from '@/text';
 
-import { formatElapsedDuration } from './formatElapsedDuration';
+import { formatRunningDuration } from './formatElapsedDuration';
 
 /**
  * How long an entry has been silent, expressed as presentation and nothing else.
@@ -13,8 +13,8 @@ import { formatElapsedDuration } from './formatElapsedDuration';
  * `timedOut`. D-1 already shipped one version of that lie (a `timeout` run painted green
  * `succeeded`); inferring completion from a quiet clock would industrialise it across every kind.
  *
- * So this module returns a *freshness note*, and the two things it changes are a word and whether
- * the clock keeps counting. Nothing here touches status, tone-by-status, section membership or the
+ * So this module returns a *freshness note*, and what it changes is a word and that
+ * word's colour; the elapsed clock keeps counting. Nothing here touches status, tone-by-status, section membership or the
  * glyph.
  *
  * **No claim without evidence.** `updatedAtMs` is "the last moment we actually saw this entry do
@@ -117,19 +117,6 @@ export function resolveAgentActivityStalenessTone(
 }
 
 /**
- * The instant an entry's elapsed clock stops counting, or `null` when it never does.
- *
- * Derived from the same silence rule rather than from a `staleness` value the caller already
- * resolved, and deliberately so: the clock ticks once a second while the note is recomputed on a
- * much calmer cadence, and a clock that waited for that slower signal would run past the threshold
- * and then jump *backwards* to the frozen value.
- */
-export function resolveAgentActivityElapsedFreezeAtMs(params: StalenessInput): number | null {
-    const since = readSilenceStartMs(params);
-    return since == null ? null : since + AGENT_ACTIVITY_STALE_AFTER_MS;
-}
-
-/**
  * The word that carries the state, because colour never carries it alone (R-12).
  *
  * Both strings are observations, never conclusions: "no update" says what we saw, where "stalled"
@@ -144,10 +131,9 @@ export function resolveAgentActivityStalenessNote(
 
     // Without a measured duration the threshold is the one thing known to be true.
     const minutes = silentMinutes ?? AGENT_ACTIVITY_STALE_AFTER_MS / MS_PER_MINUTE;
-    const silentForMs = minutes * MS_PER_MINUTE;
-    return silentForMs >= AGENT_ACTIVITY_OVERDUE_AFTER_MS
-        ? t('session.agentActivity.staleness.staleLong', { duration: formatElapsedDuration(silentForMs) })
-        : t('session.agentActivity.staleness.stale', { minutes });
+    return t('session.agentActivity.staleness.stale', {
+        duration: formatRunningDuration(minutes * MS_PER_MINUTE),
+    });
 }
 
 function readTimestamp(value: number | null | undefined): number | null {
