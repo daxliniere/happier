@@ -42,6 +42,7 @@ describe('HUD usage ring arrangement', () => {
 
         const toggle = screen.root.findAll((node) => node.props.testID === 'settings-usage-hud-ring:codex:shown'
             && typeof node.props.onValueChange === 'function')[0]!;
+        expect(toggle.props.accessibilityLabel).toBe('Show Codex in the header');
         act(() => toggle.props.onValueChange(false));
         expect(onChangeHiddenKeys).toHaveBeenCalledWith(['gone', 'codex']);
 

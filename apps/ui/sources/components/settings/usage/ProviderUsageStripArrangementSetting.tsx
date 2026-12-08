@@ -49,7 +49,12 @@ export function ProviderUsageStripArrangementContent(props: Readonly<{
                 icon={<AgentIcon agentId={item.agentId} size={24} />}
                 rightElement={(
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-                        <Switch testID={`settings-usage-hud-ring:${item.key}:shown`} value={shown} onValueChange={toggle} />
+                        <Switch
+                            testID={`settings-usage-hud-ring:${item.key}:shown`}
+                            accessibilityLabel={t('settingsSession.providerUsageGauge.hudRingsShowA11y', { name: item.label })}
+                            value={shown}
+                            onValueChange={toggle}
+                        />
                         {renderDragHandle({
                             testID: `settings-usage-hud-ring:${item.key}:drag`,
                             accessibilityLabel: t('settingsSession.providerUsageGauge.hudRingsReorderA11y', { name: item.label }),
