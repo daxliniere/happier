@@ -12,6 +12,8 @@ export type SessionRowMoreMenuBuildParams = Readonly<{
     canMoveToFolder?: boolean;
     directDeleteEnabled?: boolean;
     canMoveToProject?: boolean;
+    /** The list can scroll to the session's project; absent where the row has no list to navigate. */
+    canGoToProject?: boolean;
     reminderPresets?: readonly SessionReminderPresetV1[];
     reminder?: SessionReminderPresentation | null;
     reminderNowMs?: number;

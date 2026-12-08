@@ -6499,6 +6499,7 @@ export const en = {
         filters: 'Filters',
         moveToFolder: 'Move to folder',
         moveToProject: 'Move to project…',
+        goToProject: 'Go to project',
         projectMoveSearch: 'Search projects…',
         projectMoveVisualOnly: 'Changes visual organisation only. Working directory stays the same.',
         projectMoveRestore: 'Restore automatic project',
