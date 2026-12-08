@@ -582,6 +582,11 @@ outside Happier; change this under **Settings → Usage → Usage auto-refresh (
 account is not re-checked until its reset time. Tapping the usage rings re-checks
 every account at once.
 
+If the latest check of an account fails, for example because the provider is
+rate-limiting usage requests, its ring is drawn faded and keeps the last good
+figures. The usage popup says the check failed and when that reading was taken.
+The ring returns to normal after the next successful check.
+
 ### Composer gauges in development builds
 
 Choose **Gauge windows** under **Settings → Connected services → Provider usage**

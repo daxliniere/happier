@@ -7060,6 +7060,8 @@ export const zhHans: TranslationStructure = {
       title: "提供商使用量",
       titleForProvider: ({ provider }: { provider: string }) => `${provider} 使用量`,
       activeAccount: ({ account }: { account: string }) => `账号：${account}`,
+      outOfDate: ({ time }: { time: string }) => `最近一次用量检查失败。显示的是 ${time} 的读数。`,
+      outOfDateAccessibility: '用量可能已过时',
       accessibilityLabel: ({ value }: { value: string }) =>
         `提供商使用量：${value}`,
       remaining: ({ percent }: { percent: string }) => `剩余 ${percent}`,

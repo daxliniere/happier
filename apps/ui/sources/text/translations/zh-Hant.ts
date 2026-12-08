@@ -6212,6 +6212,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             title: '提供者使用量',
             titleForProvider: ({ provider }: { provider: string }) => `${provider} 使用量`,
             activeAccount: ({ account }: { account: string }) => `帳號：${account}`,
+            outOfDate: ({ time }: { time: string }) => `最近一次用量檢查失敗。顯示的是 ${time} 的讀數。`,
+            outOfDateAccessibility: '用量可能已過時',
             accessibilityLabel: ({ value }: { value: string }) => `提供者使用量：${value}`,
             remaining: ({ percent }: { percent: string }) => `剩餘 ${percent}`,
             remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) => `剩餘 ${percent} · ${reset} 後重設`,
