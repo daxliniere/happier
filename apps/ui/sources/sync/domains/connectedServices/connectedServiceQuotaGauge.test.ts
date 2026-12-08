@@ -77,6 +77,18 @@ describe('combineConnectedServicePoolRingGauges', () => {
     });
 });
 
+describe('buildConnectedServiceQuotaGaugeMeterRows used line', () => {
+    it('adds no used line when the provider reports its percentage as used of 100, keeping real counts', () => {
+        const rows = buildConnectedServiceQuotaGaugeMeterRows([
+            // Devin and OpenCode report a percentage this way; the remaining label already says it.
+            meter({ meterId: 'weekly', label: 'Weekly', used: 24, limit: 100, unit: 'unknown', utilizationPct: 24 }),
+            meter({ meterId: 'requests', label: 'Requests', used: 24, limit: 100, unit: 'requests' }),
+        ], 2_000, formatter);
+        expect(rows.find((row) => row.meterId === 'weekly')).toMatchObject({ remainingPct: 76, usedLimitLabel: null });
+        expect(rows.find((row) => row.meterId === 'requests')?.usedLimitLabel).toBe('24/100 used');
+    });
+});
+
 describe('computeConnectedServiceQuotaGaugeViewModel', () => {
     it('selects the center number independently of the drawn windows, retaining zero and a missing-window fallback', () => {
         const input = {

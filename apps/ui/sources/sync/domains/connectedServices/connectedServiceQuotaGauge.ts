@@ -445,6 +445,10 @@ function buildMeterRow(
     const { usedPct, remainingPct, used, limit } = deriveQuotaMeterValues(meter);
     const resetAtMs = meter.resetAtMs ?? meter.resetsAt;
     const resetLabel = resolveMeterResetLabel(nowMs, resetAtMs, formatter);
+    // Some providers (Devin, OpenCode) report a percentage as "used of 100" with no unit; the
+    // remaining label already says it, so only a real amount gets its own used line.
+    const hasUsedAmount = typeof used === 'number' && typeof limit === 'number'
+        && !(meter.unit === 'unknown' && limit === 100);
     return {
         meterId: meter.meterId,
         label: meter.label,
@@ -456,10 +460,8 @@ function buildMeterRow(
         usedPct,
         detailRightSemantics: 'remaining',
         detailRightLabel: composeMeterDetailRightLabel(remainingPct, resetLabel, formatter),
-        usedLimitSemantics: typeof used === 'number' && typeof limit === 'number'
-            ? 'used'
-            : null,
-        usedLimitLabel: typeof used === 'number' && typeof limit === 'number'
+        usedLimitSemantics: hasUsedAmount ? 'used' : null,
+        usedLimitLabel: hasUsedAmount
             ? formatter.used({ used: formatNumber(used), limit: formatNumber(limit) })
             : null,
         resetAtMs,
