@@ -35,13 +35,14 @@ export function createTurnEndUsageRefreshSources(options: Readonly<{
       const account = `${binding.serviceId}\u0000${binding.profileId}`;
       if (lastRefreshAtByAccount.has(account)) continue;
       lastRefreshAtByAccount.set(account, nowMs);
-      sources.push(binding.groupId
+      // The quota loop drops a pool source without a generation, so re-check that member as its own account.
+      sources.push(binding.groupId && binding.generation != null
         ? {
           serviceId: binding.serviceId,
           profileId: binding.profileId,
           bindingKind: 'group_member',
           groupId: binding.groupId,
-          ...(binding.generation != null ? { groupGeneration: binding.generation } : {}),
+          groupGeneration: binding.generation,
         }
         : { serviceId: binding.serviceId, profileId: binding.profileId, bindingKind: 'profile' });
     }
