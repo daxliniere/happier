@@ -1394,7 +1394,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
             for (;;) {
                 if (isCancelled()) return false;
                 if (options?.stopWhen?.()) break;
-                const result = await loadOlder({ showLoadingIndicator: false });
+                const result = await loadOlder({ showLoadingIndicator: false, reportInFlight: true });
                 if (isCancelled()) return false;
                 if (!result || result.status === 'not_ready') return false;
                 if (result.status === 'in_flight') {
