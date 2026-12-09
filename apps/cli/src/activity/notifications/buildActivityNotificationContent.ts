@@ -70,7 +70,7 @@ function sanitizeNotificationAction(
 
 function buildSwitchReasonSentence(reason: string, serviceDisplayName: string): string {
   if (reason === 'soft_threshold') {
-    return `Happier switched ${serviceDisplayName} accounts preventively because the previous account was near the configured soft limit.`;
+    return `Happier switched ${serviceDisplayName} accounts preventively, either because the previous account was near the configured soft limit or to use another account's quota before it resets.`;
   }
   if (reason === 'usage_limit' || reason === 'rate_limit') {
     return `The provider reported a usage or quota issue, so Happier switched ${serviceDisplayName} accounts.`;

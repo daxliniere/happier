@@ -49,7 +49,9 @@ function buildProviderAccountUsageSnapshot(input: Readonly<{
   profileId: string;
   now: number;
   remainingPct: number;
+  resetInMs?: number;
 }>): ProviderAccountUsageSnapshotV1 {
+  const resetAtMs = input.now + (input.resetInMs ?? 600_000);
   const recordKey: ProviderAccountUsageRecordKeyV1 = {
     providerId: 'codex',
     accountSubjectId: `acct_${input.profileId}`,
@@ -76,8 +78,8 @@ function buildProviderAccountUsageSnapshot(input: Readonly<{
       unit: 'unknown',
       utilizationPct: 100 - input.remainingPct,
       remainingPct: input.remainingPct,
-      resetsAt: input.now + 600_000,
-      resetAtMs: input.now + 600_000,
+      resetsAt: resetAtMs,
+      resetAtMs,
       status: 'ok',
       limitScope: 'account',
       confidence: 'exact',
@@ -293,5 +295,95 @@ describe('ConnectedServiceQuotasCoordinator PAU-only invariant guard', () => {
         candidates: expect.arrayContaining([expect.objectContaining({ profileId: 'primary', decision: 'selected' })]),
       },
     });
+  });
+
+  it('lets the canonical selector move an expiry-first pool to a sooner-resetting member while the active one is healthy', async () => {
+    const now = 1_000_000;
+    const accountUsageStore = createProviderAccountUsageStore();
+    for (const [profileId, remainingPct, resetInMs] of [['active', 43, 5 * 86_400_000], ['backup', 12, 12 * 3_600_000]] as const) {
+      accountUsageStore.recordSnapshot(buildProviderAccountUsageSnapshot({ profileId, now, remainingPct, resetInMs }), {
+        sources: [{
+          serviceId: 'openai-codex',
+          profileId,
+          bindingKind: 'group_member',
+          groupId: 'team',
+          groupGeneration: 1,
+        }],
+      });
+    }
+    const group = buildGroup();
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api: {
+        getConnectedServiceAuthGroup: vi.fn(async () => ({
+          ...group,
+          policy: { ...group.policy, strategy: 'expiry_first', softSwitchRemainingPercent: 0 },
+        })),
+      } as unknown as QuotaApi,
+      credentials: {
+        token: 'happy-token',
+        encryption: { type: 'legacy', secret: randomBytes(32) },
+      },
+      quotaFetchers: [],
+      accountUsageStore,
+      now: () => now,
+      randomBytes,
+      discoveryEnabled: false,
+    });
+    const resolveGroupSwitchTargetEligibility = (coordinator as unknown as {
+      resolveGroupSwitchTargetEligibility(input: Readonly<{
+        serviceId: 'openai-codex';
+        groupId: string;
+      }>): Promise<Readonly<{ status: string; sourceProfileId?: string; selectedProfileId?: string }>>;
+    }).resolveGroupSwitchTargetEligibility.bind(coordinator);
+
+    await expect(resolveGroupSwitchTargetEligibility({
+      serviceId: 'openai-codex',
+      groupId: 'team',
+    })).resolves.toMatchObject({ status: 'eligible', sourceProfileId: 'active', selectedProfileId: 'backup' });
+  });
+
+  it('keeps an expiry-first pool on a healthy active member that already resets first', async () => {
+    const now = 1_000_000;
+    const accountUsageStore = createProviderAccountUsageStore();
+    for (const [profileId, remainingPct, resetInMs] of [['active', 12, 12 * 3_600_000], ['backup', 43, 5 * 86_400_000]] as const) {
+      accountUsageStore.recordSnapshot(buildProviderAccountUsageSnapshot({ profileId, now, remainingPct, resetInMs }), {
+        sources: [{
+          serviceId: 'openai-codex',
+          profileId,
+          bindingKind: 'group_member',
+          groupId: 'team',
+          groupGeneration: 1,
+        }],
+      });
+    }
+    const group = buildGroup();
+    const coordinator = new ConnectedServiceQuotasCoordinator({
+      api: {
+        getConnectedServiceAuthGroup: vi.fn(async () => ({
+          ...group,
+          policy: { ...group.policy, strategy: 'expiry_first', softSwitchRemainingPercent: 0 },
+        })),
+      } as unknown as QuotaApi,
+      credentials: {
+        token: 'happy-token',
+        encryption: { type: 'legacy', secret: randomBytes(32) },
+      },
+      quotaFetchers: [],
+      accountUsageStore,
+      now: () => now,
+      randomBytes,
+      discoveryEnabled: false,
+    });
+    const resolveGroupSwitchTargetEligibility = (coordinator as unknown as {
+      resolveGroupSwitchTargetEligibility(input: Readonly<{
+        serviceId: 'openai-codex';
+        groupId: string;
+      }>): Promise<Readonly<{ status: string }>>;
+    }).resolveGroupSwitchTargetEligibility.bind(coordinator);
+
+    await expect(resolveGroupSwitchTargetEligibility({
+      serviceId: 'openai-codex',
+      groupId: 'team',
+    })).resolves.toMatchObject({ status: 'no_meaningfully_better_target' });
   });
 });

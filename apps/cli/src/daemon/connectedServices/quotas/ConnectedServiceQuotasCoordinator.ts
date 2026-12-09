@@ -1647,6 +1647,31 @@ export class ConnectedServiceQuotasCoordinator {
           },
         };
       }
+      if (switchState.policy.strategy === 'expiry_first') {
+        // An above-threshold member normally keeps the pool, but expiry-first may move it to a member
+        // whose allowance resets sooner. The canonical selector owns that rebalance decision when
+        // the active member is allowed to stay.
+        const rebalance = selectConnectedServiceAuthGroupCandidate({
+          ...switchState,
+          nowMs: now,
+          quotaFreshnessMs: this.quotaLifecycleFreshnessMs,
+          switchReason: 'soft_threshold',
+          requiredModelIds: this.resolveRequiredModelIdsForGroup?.(input),
+          allowCurrentProfileRetry: true,
+        });
+        if (rebalance.selected && rebalance.selected.profileId !== activeProfileId) {
+          return {
+            status: 'eligible',
+            sourceProfileId: activeProfileId,
+            sourceRemainingPercent: sourceEvidence.remainingPercent,
+            sourceThresholdPercent: sourceEvidence.thresholdPercent,
+            sourceProjected: false,
+            selectedProfileId: rebalance.selected.profileId,
+            selectedRemainingPercent: rebalance.selected.leastLimitedScore,
+            decisionTrace: rebalance.decisionTrace,
+          };
+        }
+      }
       return {
         status: 'no_meaningfully_better_target',
         retryAfterMs: null,
