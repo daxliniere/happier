@@ -28,6 +28,7 @@ function groupSwitchState(input: Readonly<{
           [input.exhaustedProfileId, {
             quotaExhaustedUntilMs: 10_000,
             providerResetsAtMs: 10_000,
+            providerLimitResetAtMs: 10_000,
           }],
         ])
       : new Map(),

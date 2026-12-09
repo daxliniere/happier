@@ -1234,6 +1234,7 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
         memberStatesByProfileId: new Map([
           ['backup', {
             providerResetsAtMs: 5_000,
+            providerLimitResetAtMs: 5_000,
             quotaSnapshot: {
               capturedAtMs: 900,
               exhausted: true,
@@ -2703,6 +2704,7 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       memberStatesByProfileId: new Map([
         ['backup', {
           providerResetsAtMs: 5_000,
+          providerLimitResetAtMs: 5_000,
           quotaSnapshot: {
             capturedAtMs: 900,
             exhausted: true,

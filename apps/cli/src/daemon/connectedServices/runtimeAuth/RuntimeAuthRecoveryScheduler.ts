@@ -1125,6 +1125,24 @@ function mergeRuntimeAuthWakeNextRetryAtMs(
   return Math.min(current.nextRetryAtMs, next.nextRetryAtMs);
 }
 
+function mergeRuntimeAuthWakeEffectiveResetAtMs(
+  current: RuntimeAuthRecoveryIntent,
+  base: RuntimeAuthRecoveryIntent,
+  next: RuntimeAuthRecoveryIntent,
+): number | null | undefined {
+  const currentHasReset = 'effectiveResetAtMs' in current;
+  const baseHasReset = 'effectiveResetAtMs' in base;
+  if (
+    currentHasReset
+    && (!baseHasReset || current.effectiveResetAtMs !== base.effectiveResetAtMs)
+  ) {
+    return current.effectiveResetAtMs ?? null;
+  }
+  if ('effectiveResetAtMs' in next) return next.effectiveResetAtMs ?? null;
+  if (currentHasReset) return current.effectiveResetAtMs ?? null;
+  return undefined;
+}
+
 function mergeRuntimeAuthRecoveryWakeWrite(input: Readonly<{
   current: RuntimeAuthRecoveryIntent | null;
   base: RuntimeAuthRecoveryIntent;
@@ -1140,6 +1158,7 @@ function mergeRuntimeAuthRecoveryWakeWrite(input: Readonly<{
   }
   if (hasSameRuntimeAuthFailureFields(input.current, input.base)) return input.next;
   const keepLatestFailureMessage = input.reason === 'waiting' || input.reason === 'delayed';
+  const effectiveResetAtMs = mergeRuntimeAuthWakeEffectiveResetAtMs(input.current, input.base, input.next);
   return {
     ...input.next,
     switchesThisTurn: input.current.switchesThisTurn,
@@ -1151,11 +1170,7 @@ function mergeRuntimeAuthRecoveryWakeWrite(input: Readonly<{
     attemptCount: Math.max(input.current.attemptCount, input.next.attemptCount),
     maxAttempts: Math.min(input.current.maxAttempts, input.next.maxAttempts),
     nextRetryAtMs: mergeRuntimeAuthWakeNextRetryAtMs(input.current, input.next),
-    ...('effectiveResetAtMs' in input.current
-      ? { effectiveResetAtMs: input.current.effectiveResetAtMs ?? null }
-      : 'effectiveResetAtMs' in input.next
-        ? { effectiveResetAtMs: input.next.effectiveResetAtMs ?? null }
-        : {}),
+    ...(effectiveResetAtMs === undefined ? {} : { effectiveResetAtMs }),
     pendingTargetProfileId: input.next.pendingTargetProfileId ?? input.current.pendingTargetProfileId ?? null,
     pendingTargetGeneration: input.next.pendingTargetGeneration ?? input.current.pendingTargetGeneration ?? null,
   };

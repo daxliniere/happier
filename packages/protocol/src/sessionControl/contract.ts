@@ -113,7 +113,6 @@ export {
   SessionUsageLimitRecoveryV1Schema,
   resolveSessionUsageLimitRecoveryResumePromptModeV1,
   buildUsageLimitIssueFingerprint,
-  usageLimitIssueFingerprintHasUnknownReset,
   isSessionUsageLimitRecoveryForIssue,
   isSessionUsageLimitRecoveryStoppedByPolicy,
   readSessionUsageLimitRecoveryForIssue,

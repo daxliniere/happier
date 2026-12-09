@@ -50,23 +50,25 @@ export function mergePersistedMemberRuntimeState(
   const parsed = ConnectedServiceAuthGroupMemberStateV1Schema.safeParse(record);
   const persistedLastFailureKind = readString(record.lastFailureKind);
   const persistedProviderResetsAtMs = readNonNegativeNumber(record.providerResetsAtMs);
+  const persistedProviderLimitResetAtMs = readNonNegativeNumber(record.providerLimitResetAtMs);
   const runtimeProviderResetsAtMs = readNonNegativeNumber(runtimeState?.providerResetsAtMs);
-  const persistedResetDescribesLimiterFailure = persistedProviderResetsAtMs !== null && (
-    persistedLastFailureKind === 'usage_limit'
+  const runtimeProviderLimitResetAtMs = readNonNegativeNumber(runtimeState?.providerLimitResetAtMs);
+  const persistedHasLimiterFailure = persistedLastFailureKind === 'usage_limit'
     || persistedLastFailureKind === 'rate_limit'
     || persistedLastFailureKind === 'capacity'
     || readNonNegativeNumber(record.exhaustedUntilMs) !== null
     || readNonNegativeNumber(record.quotaExhaustedUntilMs) !== null
     || readNonNegativeNumber(record.rateLimitedUntilMs) !== null
     || readNonNegativeNumber(record.capacityLimitedUntilMs) !== null
-    || readNonNegativeNumber(record.cooldownUntilMs) !== null
-  );
+    || readNonNegativeNumber(record.cooldownUntilMs) !== null;
+  const persistedResetDescribesLimiterFailure = persistedProviderResetsAtMs !== null && persistedHasLimiterFailure;
   const providerResetsAtMs = persistedResetDescribesLimiterFailure
     ? persistedProviderResetsAtMs
     : persistedProviderResetsAtMs !== null
       && (runtimeProviderResetsAtMs === null || persistedProviderResetsAtMs > runtimeProviderResetsAtMs)
       ? persistedProviderResetsAtMs
       : runtimeProviderResetsAtMs;
+  const providerLimitResetAtMs = persistedProviderLimitResetAtMs ?? runtimeProviderLimitResetAtMs;
   return {
     ...(runtimeState ?? {}),
     ...(readCredentialHealthStatus(record.credentialHealthStatus) ? { credentialHealthStatus: readCredentialHealthStatus(record.credentialHealthStatus) } : {}),
@@ -85,6 +87,7 @@ export function mergePersistedMemberRuntimeState(
     lastFailureProviderLimitId: readString(record.lastFailureProviderLimitId),
     validationBlockedUntilMs: readNonNegativeNumber(record.validationBlockedUntilMs),
     providerResetsAtMs,
+    providerLimitResetAtMs,
     lastFailureKind: persistedLastFailureKind,
     lastObservedAtMs: readNonNegativeNumber(record.lastObservedAtMs),
   };

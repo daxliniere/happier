@@ -2146,8 +2146,11 @@ and quota probe owner to recheck that member. Fresh exhaustion waits for that me
 reset; a different failed member's classification reset cannot govern this wait.
 For a fully exhausted pool, eligibility retry timing and the displayed provider reset
 are separate facts. The selector carries exact exhausted-member quota resets as
-`quotaResetAtMs` even when cooldown or backoff chooses a different `retryAtMs`; the
-runtime-auth scheduler persists the earliest future exact reset across those members
+`quotaResetAtMs` even when cooldown or backoff chooses a different `retryAtMs`.
+That exact evidence comes from an exhausted meter or the separate failure-associated
+`providerLimitResetAtMs`; a healthy allowance's ordinary `providerResetsAtMs` window
+remains eligibility/recovery evidence but is not presented as the blocking limit's
+reset. The runtime-auth scheduler persists the earliest future exact reset across those members
 and the applicable failed-member classification as `effectiveResetAtMs`. Session
 metadata projects that value as the recovery reset. A backoff-only wait projects no
 reset instead of presenting retry timing as provider reset evidence, and a proof wait

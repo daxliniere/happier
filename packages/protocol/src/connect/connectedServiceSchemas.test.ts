@@ -746,6 +746,7 @@ describe('connectedServiceSchemas', () => {
             lastObservedPlanType: 'team',
             lastObservedAtMs: 50,
             providerResetsAtMs: 60,
+            providerLimitResetAtMs: 55,
             credentialHealthStatus: 'connected',
         });
 
@@ -762,6 +763,7 @@ describe('connectedServiceSchemas', () => {
             lastObservedPlanType: 'team',
             lastObservedAtMs: 50,
             providerResetsAtMs: 60,
+            providerLimitResetAtMs: 55,
             credentialHealthStatus: 'connected',
         });
         expect(ConnectedServiceAuthGroupMemberStateV1Schema.safeParse({

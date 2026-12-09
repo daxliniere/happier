@@ -647,7 +647,12 @@ an identity that was already recorded incorrectly.
 
 Member runtime state adds optional `lastFailureProviderLimitId` so fresh positive
 quota evidence can be matched to the failed allowance. Absence retains the
-conservative account-level rule. Existing freshness and policy cooldown govern
+conservative account-level rule. It also adds optional `providerLimitResetAtMs`
+for a provider-declared reset of the blocking limit, separate from the ordinary
+allowance-window `providerResetsAtMs` recovery signal. New writers preserve both
+facts; new readers use only the failure-associated value as exact reset evidence.
+When the new field is absent, the dual-use legacy `providerResetsAtMs` window
+remains non-exact. Existing freshness and policy cooldown govern
 clearing failure-derived blockers; the soft-switch freshness gate is unchanged.
 These are additive daemon/member-state facts, with no new server operation or
 recovery event version.

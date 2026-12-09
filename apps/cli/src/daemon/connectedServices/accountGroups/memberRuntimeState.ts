@@ -336,6 +336,7 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
   if (quotaUsable && (numberOrNull(state.quotaExhaustedUntilMs) !== null || state.lastFailureKind === 'usage_limit')) {
     delete next.quotaExhaustedUntilMs;
     delete next.providerResetsAtMs;
+    delete next.providerLimitResetAtMs;
     if (state.lastFailureKind === 'usage_limit') {
       delete next.lastFailureKind;
       delete next.lastFailureProviderLimitId;
@@ -352,6 +353,7 @@ function reconcileMemberRuntimeStateWithQuotaEvidence(params: Readonly<{
   if (rateUsable && (numberOrNull(state.rateLimitedUntilMs) !== null || state.lastFailureKind === 'rate_limit')) {
     delete next.rateLimitedUntilMs;
     delete next.providerResetsAtMs;
+    delete next.providerLimitResetAtMs;
     if (state.lastFailureKind === 'rate_limit') {
       delete next.lastFailureKind;
       delete next.lastFailureProviderLimitId;
@@ -419,6 +421,7 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
     ...(existing.exhaustedUntilMs === undefined ? {} : { exhaustedUntilMs: existing.exhaustedUntilMs }),
     ...(existing.quotaExhaustedUntilMs === undefined ? {} : { quotaExhaustedUntilMs: existing.quotaExhaustedUntilMs }),
     ...(existing.providerResetsAtMs === undefined ? {} : { providerResetsAtMs: existing.providerResetsAtMs }),
+    ...(existing.providerLimitResetAtMs === undefined ? {} : { providerLimitResetAtMs: existing.providerLimitResetAtMs }),
     ...(existing.rateLimitedUntilMs === undefined ? {} : { rateLimitedUntilMs: existing.rateLimitedUntilMs }),
     ...(existing.capacityLimitedUntilMs === undefined ? {} : { capacityLimitedUntilMs: existing.capacityLimitedUntilMs }),
     ...(existing.authInvalidUntilMs === undefined ? {} : { authInvalidUntilMs: existing.authInvalidUntilMs }),
@@ -461,19 +464,23 @@ export function buildObservedFailureMemberRuntimeState(input: Readonly<{
     case 'usage_limit': {
       const quotaExhaustedUntilMs = resolveLimiterRetryAtMs(input.retryAtMs, numberOrNull(existing.quotaExhaustedUntilMs));
       const providerResetsAtMs = resolveProviderResetAtMs({ resetAtMs: input.providerResetsAtMs, existingResetAtMs: numberOrNull(existing.providerResetsAtMs) });
+      const providerLimitResetAtMs = resolveProviderResetAtMs({ resetAtMs: input.providerResetsAtMs, existingResetAtMs: numberOrNull(existing.providerLimitResetAtMs) });
       return {
         ...state,
         ...(quotaExhaustedUntilMs === null ? {} : { quotaExhaustedUntilMs }),
         ...(providerResetsAtMs === null ? {} : { providerResetsAtMs }),
+        ...(providerLimitResetAtMs === null ? {} : { providerLimitResetAtMs }),
       };
     }
     case 'rate_limit': {
       const rateLimitedUntilMs = resolveLimiterRetryAtMs(input.retryAtMs, numberOrNull(existing.rateLimitedUntilMs));
       const providerResetsAtMs = resolveProviderResetAtMs({ resetAtMs: input.providerResetsAtMs, existingResetAtMs: numberOrNull(existing.providerResetsAtMs) });
+      const providerLimitResetAtMs = resolveProviderResetAtMs({ resetAtMs: input.providerResetsAtMs, existingResetAtMs: numberOrNull(existing.providerLimitResetAtMs) });
       return {
         ...state,
         ...(rateLimitedUntilMs === null ? {} : { rateLimitedUntilMs }),
         ...(providerResetsAtMs === null ? {} : { providerResetsAtMs }),
+        ...(providerLimitResetAtMs === null ? {} : { providerLimitResetAtMs }),
       };
     }
     case 'capacity':

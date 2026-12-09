@@ -48,6 +48,34 @@ describe('buildObservedFailureMemberRuntimeState', () => {
       lastFailureKind: 'usage_limit',
     });
   });
+  it('keeps failure reset evidence separate from an inherited healthy allowance reset', () => {
+    const withoutFailureReset = buildObservedFailureMemberRuntimeState({
+      existing: { providerResetsAtMs: 50_000 },
+      policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+      reason: 'rate_limit',
+      retryAtMs: 30_000,
+      providerResetsAtMs: null,
+      planType: null,
+      observedAtMs: 2_000,
+    });
+    expect(withoutFailureReset).toMatchObject({ providerResetsAtMs: 50_000 });
+    expect(withoutFailureReset).not.toHaveProperty('providerLimitResetAtMs');
+
+    const withFailureReset = buildObservedFailureMemberRuntimeState({
+      existing: { providerResetsAtMs: 50_000 },
+      policy: DEFAULT_CONNECTED_SERVICE_AUTH_GROUP_POLICY_V1,
+      reason: 'rate_limit',
+      retryAtMs: 60_000,
+      providerResetsAtMs: 60_000,
+      planType: null,
+      observedAtMs: 2_000,
+    });
+    expect(withFailureReset).toMatchObject({
+      providerResetsAtMs: 60_000,
+      providerLimitResetAtMs: 60_000,
+    });
+  });
+
   it('cools down an unsupported ChatGPT model for 24 hours without blocking other models', () => {
     expect(buildObservedFailureMemberRuntimeState({
       existing: null,

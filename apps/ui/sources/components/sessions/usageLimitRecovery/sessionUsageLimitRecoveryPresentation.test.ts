@@ -114,6 +114,50 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
             .toBe('session.usageLimitRecovery.statusAccountRotationPending');
     });
 
+    it('does not restore an enriched member reset for active group recovery', () => {
+        const first = usageIssue('claude', null, {
+            connectedService: { serviceId: 'claude-subscription', groupId: 'claude-pool', profileId: 'primary' },
+        });
+        const issue = {
+            ...usageIssue('claude', 5_000, {
+                connectedService: { serviceId: 'claude-subscription', groupId: 'claude-pool', profileId: 'primary' },
+            }),
+            occurredAt: 2,
+        };
+        const recovery: SessionUsageLimitRecoveryV1 = {
+            v: 1, status: 'waiting', issueFingerprint: buildUsageLimitIssueFingerprint(first),
+            runtimeAuthRecoveryAttemptId: 'pool-wait', armedAtMs: 100,
+            resetAtMs: null, nextCheckAtMs: null, attemptCount: 1, maxAttempts: 3,
+            lastProbeError: 'no_eligible_member', resumePromptMode: 'standard',
+            selectedAuth: { kind: 'group', serviceId: 'claude-subscription', groupId: 'claude-pool', profileId: 'primary' },
+        };
+        const input = { featureEnabled: true, latestTurnStatus: 'failed', issue, recovery,
+            rememberedMode: 'ask', checkNowSupported: true, translate: (key: string) => key, formatTime: String } as const;
+
+        expect(buildSessionUsageLimitRecoveryPresentation(input)?.banner.body).toBe('session.usageLimitRecovery.genericBody');
+        expect(buildSessionUsageLimitStatusBadgePresentation(input)?.label)
+            .toBe('session.usageLimitRecovery.statusAccountRotationPending');
+    });
+
+    it('does not treat an elapsed pool display reset as group readiness', () => {
+        const issue = usageIssue('claude', null, {
+            connectedService: { serviceId: 'claude-subscription', groupId: 'claude-pool', profileId: 'primary' },
+        });
+        const recovery: SessionUsageLimitRecoveryV1 = {
+            v: 1, status: 'waiting', issueFingerprint: buildUsageLimitIssueFingerprint(issue),
+            runtimeAuthRecoveryAttemptId: 'pool-wait', armedAtMs: 100,
+            resetAtMs: 40_000, nextCheckAtMs: 60_000, attemptCount: 1, maxAttempts: 3,
+            lastProbeError: 'no_eligible_member', resumePromptMode: 'standard',
+            selectedAuth: { kind: 'group', serviceId: 'claude-subscription', groupId: 'claude-pool', profileId: 'primary' },
+        };
+        const input = { featureEnabled: true, latestTurnStatus: 'failed', issue, recovery,
+            rememberedMode: 'ask', checkNowSupported: true, nowMs: 40_000, hasInterruptedWorkToResume: true,
+            translate: (key: string) => key, formatTime: String } as const;
+
+        expect(buildSessionUsageLimitRecoveryPresentation(input)?.banner.primaryAction.kind).toBe('cancel');
+        expect(buildSessionUsageLimitStatusBadgePresentation(input)?.label).not.toBe('session.usageLimitRecovery.statusReady');
+    });
+
     it('keeps enriched same-account reset evidence for a native recovery', () => {
         const issue = usageIssue('claude', 5_000);
         const recovery: SessionUsageLimitRecoveryV1 = {

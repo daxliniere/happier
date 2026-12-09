@@ -80,6 +80,7 @@ export type ConnectedServiceAuthGroupMemberRuntimeState = Readonly<{
   modelUnavailableUntilMsByModelId?: Readonly<Record<string, number>>;
   validationBlockedUntilMs?: number | null;
   providerResetsAtMs?: number | null;
+  providerLimitResetAtMs?: number | null;
   lastFailureKind?: string | null;
   lastFailureCode?: string | null;
   lastFailureProviderLimitId?: string | null;
@@ -344,17 +345,25 @@ export function resolveConnectedServiceAuthGroupQuotaResetCandidates(
   }));
 }
 
+function resolveExhaustedMeterResetAtMs(
+  snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null,
+  nowMs: number,
+): number | null {
+  return (snapshot?.meters ?? [])
+    .filter((meter) => (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter))
+    .map((meter) => numberOrNull(meter.resetAtMs))
+    .filter((value): value is number => value !== null && value > nowMs)
+    .sort((left, right) => left - right)[0] ?? null;
+}
+
 function resolveExactProviderQuotaResetAtMs(
   snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null,
   state: ConnectedServiceAuthGroupMemberRuntimeState | null,
   nowMs: number,
 ): number | null {
-  const meterResetAtMs = (snapshot?.meters ?? [])
-    .filter((meter) => (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter))
-    .map((meter) => numberOrNull(meter.resetAtMs))
-    .filter((value): value is number => value !== null && value > nowMs)
-    .sort((left, right) => left - right)[0] ?? null;
-  return meterResetAtMs ?? numberOrNull(state?.providerResetsAtMs);
+  const providerLimitResetAtMs = numberOrNull(state?.providerLimitResetAtMs);
+  return resolveExhaustedMeterResetAtMs(snapshot, nowMs)
+    ?? (providerLimitResetAtMs !== null && providerLimitResetAtMs > nowMs ? providerLimitResetAtMs : null);
 }
 
 function resolveQuotaSnapshotExhaustionRetryAtMs(
@@ -362,7 +371,7 @@ function resolveQuotaSnapshotExhaustionRetryAtMs(
   state: ConnectedServiceAuthGroupMemberRuntimeState | null,
   nowMs: number,
 ): number | null {
-  return resolveExactProviderQuotaResetAtMs(snapshot, state, nowMs);
+  return resolveExhaustedMeterResetAtMs(snapshot, nowMs) ?? numberOrNull(state?.providerResetsAtMs);
 }
 
 function resolveLeastLimitedScore(snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null): number | null {

@@ -46,6 +46,7 @@ describe('connectedServiceAuthGroupMemberRuntimeStatePolicy', () => {
             planUnavailableUntilMs: 8_000,
             validationBlockedUntilMs: 9_000,
             providerResetsAtMs: 10_000,
+            providerLimitResetAtMs: 10_000,
             credentialHealthStatus: 'needs_reauth',
             lastFailureKind: 'auth_failed',
             lastFailureProviderLimitId: 'five_hour',

@@ -1846,7 +1846,6 @@ export {
   type SessionUsageLimitRecoveryOperationResultV1,
   type SessionUsageLimitRecoveryV1,
   buildUsageLimitIssueFingerprint,
-  usageLimitIssueFingerprintHasUnknownReset,
   isSessionUsageLimitRecoveryForIssue,
   isSessionUsageLimitRecoveryStoppedByPolicy,
   readSessionUsageLimitRecoveryForIssue,

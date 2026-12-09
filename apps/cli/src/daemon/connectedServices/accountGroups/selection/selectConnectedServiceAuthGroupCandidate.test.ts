@@ -108,7 +108,7 @@ describe('selectConnectedServiceAuthGroupCandidate', () => {
       policy: { ...basePolicy, strategy: 'priority' },
       members: [member('primary', 0, 0), member('backup', 1, 1)],
       memberStatesByProfileId: new Map<string, ConnectedServiceAuthGroupMemberRuntimeState>([
-        ['primary', { lastFailureKind: 'usage_limit', lastObservedAtMs: 999, providerResetsAtMs: 20_000 }],
+        ['primary', { lastFailureKind: 'usage_limit', lastObservedAtMs: 999, providerLimitResetAtMs: 20_000 }],
         ['backup', { quotaSnapshot: { capturedAtMs: 900, effectiveRemainingPercent: 0, meters: [
           { meterId: 'weekly', providerLimitId: 'seven_day', limitCategory: 'usage_limit', remainingPct: 0, resetAtMs: 50_000 },
         ] } }],
@@ -121,6 +121,31 @@ describe('selectConnectedServiceAuthGroupCandidate', () => {
     expect(result.excluded).toContainEqual(expect.objectContaining({
       profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 50_000, quotaResetAtMs: 50_000,
     }));
+  });
+
+  it('does not treat a healthy allowance reset as the blocking limiter reset', () => {
+    const result = selectConnectedServiceAuthGroupCandidate({
+      nowMs: 1_000,
+      quotaFreshnessMs: 60_000,
+      activeProfileId: null,
+      switchReason: 'usage_limit',
+      policy: { ...basePolicy, strategy: 'priority' },
+      members: [member('backup', 0, 0)],
+      memberStatesByProfileId: new Map<string, ConnectedServiceAuthGroupMemberRuntimeState>([
+        ['backup', {
+          lastFailureKind: 'rate_limit',
+          lastObservedAtMs: 999,
+          providerResetsAtMs: 50_000,
+          quotaSnapshot: { capturedAtMs: 900, effectiveRemainingPercent: 80 },
+        }],
+      ]),
+    });
+
+    expect(result.excluded).toContainEqual(expect.objectContaining({
+      profileId: 'backup',
+      reason: 'quota_exhausted',
+    }));
+    expect(result.excluded.find((entry) => entry.profileId === 'backup')).not.toHaveProperty('quotaResetAtMs');
   });
 
   it.each(['usage_limit', 'manual_adoption'] as const)('ages only elapsed exhausted allowances to unknown for %s', (reason) => {
@@ -822,7 +847,7 @@ describe('selectConnectedServiceAuthGroupCandidate', () => {
       ],
       memberStatesByProfileId: new Map([
         ['active', { quotaSnapshot: { capturedAtMs: 900, effectiveMeterId: 'daily', effectiveRemainingPercent: 10 } }],
-        ['backup', { quotaSnapshot: { capturedAtMs: 900, exhausted: true }, providerResetsAtMs: 5_000 }],
+        ['backup', { quotaSnapshot: { capturedAtMs: 900, exhausted: true }, providerResetsAtMs: 5_000, providerLimitResetAtMs: 5_000 }],
       ]),
     });
 

@@ -671,6 +671,7 @@ export const ConnectedServiceAuthGroupMemberStateV1Schema = lazySchema(() => z
         lastObservedPlanType: z.string().trim().min(1).nullable().optional(),
         lastObservedAtMs: z.number().int().nonnegative().nullable().optional(),
         providerResetsAtMs: z.number().int().nonnegative().nullable().optional(),
+        providerLimitResetAtMs: z.number().int().nonnegative().nullable().optional(),
         credentialHealthStatus: ConnectedServiceCredentialHealthStatusV1Schema.nullable().optional(),
     })
     .passthrough()
