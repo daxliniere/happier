@@ -291,7 +291,7 @@ export async function prepareDevinMcpProcessLaunch(params: Readonly<{
       env: {
         [configEnvironmentKey]: overlayRoot,
         // gh inherits Devin's XDG override when invoked from its terminal.
-        ...(platform === 'linux' && !params.processEnv.GH_CONFIG_DIR
+        ...(platform !== 'win32' && !params.processEnv.GH_CONFIG_DIR
           ? { GH_CONFIG_DIR: join(sourcePaths.configRoot, 'gh') }
           : {}),
       },
