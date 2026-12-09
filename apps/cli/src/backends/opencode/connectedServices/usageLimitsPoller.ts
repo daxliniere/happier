@@ -21,10 +21,21 @@ export function createOpenCodeUsageLimitsPoller(params: Readonly<{
   const fetchSnapshot = params.fetchSnapshot ?? fetchCurrentOpenCodeUsageSnapshot;
   const lastAttemptAt = new Map<string, number>();
   const inFlight = new Map<string, Promise<void>>();
+  const publishedRecordIdBySessionId = new Map<string, string>();
+  const publishRecordId: typeof params.publishRecordId = async (input) => {
+    if (publishedRecordIdBySessionId.get(input.sessionId) === input.recordId) return;
+    await params.publishRecordId(input);
+    publishedRecordIdBySessionId.set(input.sessionId, input.recordId);
+  };
 
   return async () => {
     const currentTime = now();
-    await Promise.all(params.getSessions().map(async (session) => {
+    const sessions = params.getSessions();
+    const activeSessionIds = new Set(sessions.map((session) => session.sessionId.trim()));
+    for (const sessionId of publishedRecordIdBySessionId.keys()) {
+      if (!activeSessionIds.has(sessionId)) publishedRecordIdBySessionId.delete(sessionId);
+    }
+    await Promise.all(sessions.map(async (session) => {
       const sessionId = session.sessionId.trim();
       const directory = session.directory.trim();
       if (!sessionId || !directory || currentTime - (lastAttemptAt.get(sessionId) ?? 0) < POLL_INTERVAL_MS) return;
@@ -42,7 +53,7 @@ export function createOpenCodeUsageLimitsPoller(params: Readonly<{
           getChildren: params.getChildren,
           store: params.store,
           persistence: params.persistence,
-          publishRecordId: params.publishRecordId,
+          publishRecordId,
           sourceProviderAccountId: snapshot.recordKey.accountSubjectId,
           sessionId,
           snapshot,
