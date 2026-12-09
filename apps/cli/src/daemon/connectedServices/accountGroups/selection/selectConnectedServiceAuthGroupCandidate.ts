@@ -274,6 +274,27 @@ function isQuotaSnapshotWithinFreshnessWindow(
   });
 }
 
+/**
+ * A proactive soft switch may rely on the last reading when its effective window has not reset yet.
+ * Provider usage endpoints rate-limit probes, so fresh evidence is often unavailable; within the
+ * same window the reading is still the account's own, and a candidate that ran dry since is
+ * recovered by the normal usage-limit switch. A window that has reset (or no known reset) is unknown.
+ */
+function resolveCurrentWindowLastKnownQuotaSnapshot(
+  snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null | undefined,
+  nowMs: number,
+): ConnectedServiceAuthGroupQuotaSnapshot | null {
+  if (!snapshot) return null;
+  const effectiveMeterId = snapshot.effectiveMeterId?.trim() ?? '';
+  const effectiveMeter = effectiveMeterId
+    ? snapshot.meters?.find((meter) => meter.meterId === effectiveMeterId) ?? null
+    : null;
+  const resetAtMs = numberOrNull(effectiveMeter?.resetAtMs);
+  const capturedAtMs = numberOrNull(snapshot.capturedAtMs);
+  if (resetAtMs === null || resetAtMs <= nowMs || capturedAtMs === null || capturedAtMs > nowMs) return null;
+  return snapshot;
+}
+
 function elapsedExhaustedMeters(
   snapshot: ConnectedServiceAuthGroupQuotaSnapshot,
   nowMs: number,
@@ -402,7 +423,9 @@ export function hasConnectedServiceAuthGroupCandidateEvidenceForSwitchReason(
   const state = params.memberStatesByProfileId.get(params.profileId) ?? null;
   const quotaSnapshot = isFreshQuotaSnapshot(state?.quotaSnapshot, params.nowMs, params.quotaFreshnessMs)
     ? state?.quotaSnapshot ?? null
-    : null;
+    : params.reason === 'soft_threshold'
+      ? resolveCurrentWindowLastKnownQuotaSnapshot(state?.quotaSnapshot, params.nowMs)
+      : null;
   if (!quotaSnapshot) return allowsUnknownQuotaEvidenceForSwitchReason(params.reason);
   if (quotaSnapshot.planUnavailable && !allowsUnknownQuotaEvidenceForSwitchReason(params.reason)) return false;
   if (resolveConnectedServiceAuthGroupSnapshotEligibilityBlocker(quotaSnapshot, params.nowMs)) return false;
@@ -478,9 +501,9 @@ export function resolveConnectedServiceAuthGroupSoftSwitchSourceEvidence(input: 
     input.quotaFreshnessMs,
   );
   if (!fresh) {
-    // Source and candidate evidence are intentionally asymmetric. A measured low source remains a
-    // safe reason to leave that source until its exact quota window resets; a candidate must still
-    // be fresh before we move work onto it. Unknown or elapsed reset boundaries fail closed.
+    // A measured low source remains a safe reason to leave that source until its exact quota window
+    // resets. A soft-switch candidate may likewise use a last-known reading from its current window
+    // (see resolveCurrentWindowLastKnownQuotaSnapshot). Unknown or elapsed reset boundaries fail closed.
     const effectiveMeterId = quotaSnapshot.effectiveMeterId?.trim() ?? '';
     const effectiveMeter = effectiveMeterId
       ? quotaSnapshot.meters?.find((meter) => meter.meterId === effectiveMeterId) ?? null
@@ -678,7 +701,14 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     const freshQuotaSnapshot = isFreshQuotaSnapshot(state?.quotaSnapshot, params.nowMs, params.quotaFreshnessMs)
       ? state?.quotaSnapshot ?? null
       : null;
-    const observedQuotaSnapshot = freshQuotaSnapshot ?? (acceptLastKnownQuota ? state?.quotaSnapshot ?? null : null);
+    const softSwitchEvidence = !acceptLastKnownQuota && params.switchReason === 'soft_threshold';
+    const currentWindowLastKnownSnapshot = !freshQuotaSnapshot && softSwitchEvidence
+      ? resolveCurrentWindowLastKnownQuotaSnapshot(state?.quotaSnapshot, params.nowMs)
+      : null;
+    const observedQuotaSnapshot = freshQuotaSnapshot
+      ?? (acceptLastKnownQuota ? state?.quotaSnapshot ?? null : currentWindowLastKnownSnapshot);
+    // A deferred probe does not withhold evidence a soft switch can already use, fresh or not.
+    const hasSoftSwitchEvidence = softSwitchEvidence && observedQuotaSnapshot !== null;
     const quotaSnapshot = acceptLastKnownQuota
       ? ageElapsedExhaustedAllowances(observedQuotaSnapshot, params.nowMs) : observedQuotaSnapshot;
     const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
@@ -700,7 +730,8 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       continue;
     }
     const probeRetryAtMs = params.quotaProbeDeferredUntilMsByProfileId?.get(member.profileId);
-    if (!acceptLastKnownQuota && probeRetryAtMs !== undefined && probeRetryAtMs > params.nowMs) {
+    if (!acceptLastKnownQuota && !hasSoftSwitchEvidence
+      && probeRetryAtMs !== undefined && probeRetryAtMs > params.nowMs) {
       excluded.push({ profileId: member.profileId, reason: 'quota_probe_deferred', retryAtMs: probeRetryAtMs });
       decisionTraceCandidates.push({ profileId: member.profileId, decision: 'excluded',
         exclusionReason: 'quota_probe_deferred', retryAtMs: probeRetryAtMs, quotaEvidence });

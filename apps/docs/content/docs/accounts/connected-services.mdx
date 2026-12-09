@@ -543,7 +543,9 @@ you write, or nothing at all.
 Quota snapshots older than **five minutes** are re-probed before a turn. By
 default Happier probes only when the snapshot is stale, checking the current
 account first and candidates after — you can make it probe every turn, or never,
-and reverse that order.
+and reverse that order. Providers rate-limit these reads, so a candidate whose
+probe is held back can still be chosen for a low-quota switch from its last
+reading, as long as that reading's usage window has not reset since.
 
 <Callout type="info">
   Every switch appears as an event in the session transcript, saying which
