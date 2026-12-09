@@ -84,10 +84,16 @@ export function isSessionUsageLimitRecoveryStoppedByPolicy(
     : recovery.status === 'cancelled' && recovery.lastProbeError === SESSION_USAGE_LIMIT_RECOVERY_STOPPED_PROBE_ERROR;
 }
 
+const USAGE_LIMIT_ISSUE_FINGERPRINT_PATTERN = /^usage-limit:([^:]+):(.+):(\d+):(no-reset|\d+)$/;
+
 /** Stable issue identity shared by recovery producers, controls, and presentation. */
 export function buildUsageLimitIssueFingerprint(issue: SessionRuntimeIssueV1, fallbackProviderId = 'unknown-provider'): string {
   return ['usage-limit', issue.provider ?? fallbackProviderId, issue.providerTurnId ?? 'unknown-turn',
     String(issue.occurredAt), String(issue.usageLimit?.resetAtMs ?? 'no-reset')].join(':');
+}
+
+export function usageLimitIssueFingerprintHasUnknownReset(fingerprint: string): boolean {
+  return USAGE_LIMIT_ISSUE_FINGERPRINT_PATTERN.exec(fingerprint)?.[4] === 'no-reset';
 }
 
 export function isSessionUsageLimitRecoveryForIssue(
@@ -105,7 +111,7 @@ export function isSessionUsageLimitRecoveryForIssue(
     || recovery.armedAtMs === undefined || issue.occurredAt > recovery.armedAtMs
     || issue.source !== 'usage_limit' || !issue.usageLimit) return false;
   // Turn ids may contain colons. Only the occurrence/reset suffix is numeric.
-  const original = /^usage-limit:([^:]+):(.+):(\d+):(no-reset|\d+)$/.exec(recovery.issueFingerprint);
+  const original = USAGE_LIMIT_ISSUE_FINGERPRINT_PATTERN.exec(recovery.issueFingerprint);
   if (!original || original[1] !== (issue.provider ?? fallbackProviderId ?? 'unknown-provider')
     || Number(original[3]) > recovery.armedAtMs
     || (original[2] !== 'unknown-turn' && original[2] !== issue.providerTurnId)) return false;

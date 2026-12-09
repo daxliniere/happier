@@ -2,6 +2,7 @@ import {
     buildUsageLimitIssueFingerprint,
     isSessionUsageLimitRecoveryForIssue,
     isSessionUsageLimitRecoveryStoppedByPolicy,
+    usageLimitIssueFingerprintHasUnknownReset,
     type ConnectedServiceQuotaRecoveryCreditsV1,
     type PrimaryTurnStatusV1,
     type SessionRuntimeIssueV1,
@@ -272,6 +273,12 @@ function readResetAtMs(
     recovery: SessionUsageLimitRecoveryV1 | null | undefined,
 ): number | null {
     if (typeof recovery?.resetAtMs === 'number') return recovery.resetAtMs;
+    if (
+        recovery
+        && isActiveRecovery(recovery)
+        && recovery.selectedAuth.kind === 'group'
+        && !usageLimitIssueFingerprintHasUnknownReset(recovery.issueFingerprint)
+    ) return null;
     const resetAtMs = issue.usageLimit?.resetAtMs;
     return typeof resetAtMs === 'number' ? resetAtMs : null;
 }

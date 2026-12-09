@@ -95,6 +95,43 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         })?.banner.primaryAction.kind).toBe('enable');
     });
 
+    it('does not fall back to the failed member reset when recovery explicitly has no exact pool reset', () => {
+        const issue = usageIssue('claude', 5_000);
+        const recovery: SessionUsageLimitRecoveryV1 = {
+            v: 1, status: 'waiting', issueFingerprint: buildUsageLimitIssueFingerprint(issue),
+            runtimeAuthRecoveryAttemptId: 'pool-wait', armedAtMs: 100,
+            resetAtMs: null, nextCheckAtMs: null, attemptCount: 1, maxAttempts: 3,
+            lastProbeError: 'no_eligible_member', resumePromptMode: 'standard',
+            selectedAuth: { kind: 'group', serviceId: 'claude-subscription', groupId: 'claude-pool', profileId: 'primary' },
+        };
+        const input = { featureEnabled: true, latestTurnStatus: 'failed', issue, recovery,
+            rememberedMode: 'ask', checkNowSupported: true, translate: (key: string) => key, formatTime: String } as const;
+
+        const presentation = buildSessionUsageLimitRecoveryPresentation(input);
+        expect(presentation?.banner.body).toBe('session.usageLimitRecovery.genericBody');
+        expect(presentation?.banner).not.toHaveProperty('resetCountdown');
+        expect(buildSessionUsageLimitStatusBadgePresentation(input)?.label)
+            .toBe('session.usageLimitRecovery.statusAccountRotationPending');
+    });
+
+    it('keeps enriched same-account reset evidence for a native recovery', () => {
+        const issue = usageIssue('claude', 5_000);
+        const recovery: SessionUsageLimitRecoveryV1 = {
+            v: 1, status: 'waiting', issueFingerprint: buildUsageLimitIssueFingerprint(issue),
+            runtimeAuthRecoveryAttemptId: 'native-wait', armedAtMs: 100,
+            resetAtMs: null, nextCheckAtMs: null, attemptCount: 1, maxAttempts: 3,
+            lastProbeError: null, resumePromptMode: 'standard', selectedAuth: { kind: 'native' },
+        };
+        const input = { featureEnabled: true, latestTurnStatus: 'failed', issue, recovery,
+            rememberedMode: 'ask', checkNowSupported: true, translate: (key: string) => key, formatTime: String } as const;
+
+        expect(buildSessionUsageLimitRecoveryPresentation(input)?.banner.resetCountdown).toEqual({
+            deadlineMs: 5_000, timeLabel: '5000',
+        });
+        expect(buildSessionUsageLimitStatusBadgePresentation(input)?.label)
+            .toBe('session.usageLimitRecovery.statusWaitingResetUntil');
+    });
+
     it('does not bind an opaque legacy runtime attempt to a current issue', () => {
         const issue = usageIssue('claude', 5_000);
         const recovery: SessionUsageLimitRecoveryV1 = {
