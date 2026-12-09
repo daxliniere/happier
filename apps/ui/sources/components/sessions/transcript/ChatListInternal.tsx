@@ -2205,6 +2205,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         observeCommittedProjectionLayoutRef.current();
     }, [sessionOpenLatch]);
     const jumpHost = useTranscriptJumpHost({
+        listOrientation,
         activeTargetWindowTargetRef,
         applyExplicitJumpTakeoverApplyEffects,
         beginExplicitJumpWriteBarrier,
@@ -2285,6 +2286,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         jumpToTop,
         jumpToTopAffordance,
         jumpToTopLoading,
+        jumpToMessageLoading,
         jumpToTranscriptTarget,
         loadEntireTranscript,
         observeWebGenuineScrollMovement,
@@ -2574,14 +2576,15 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         <JumpToBottomButton
             testID="transcript-jump-to-message"
             count={0}
-            busy={jumpToTopLoading}
             direction="message"
+            busy={jumpToMessageLoading}
             tooltip={t('settingsSession.transcript.jumpToMessageButtonTooltip')}
             onPress={() => { fireAndForget(jumpToNextUserMessage(), { tag: 'ChatListInternal.jumpToNextUserMessage' }); }}
         />
     );
-    // Web stacks the up pills above the live-tail pill; native keeps them under the top edge.
-    const jumpBottomStackOffset = jumpToBottomAffordance.isVisible ? 52 : 0;
+    // Web stacks the up pills above the live-tail slot. That slot is reserved whether or not the
+    // live-tail pill is showing, so the up pills never shift when it appears (or disappears).
+    const jumpStackStepPx = 52;
     return (
         <SessionTranscriptAgentAttributionProvider value={agentAttributionIndex}>
         <TranscriptMotionProvider sessionKey={props.sessionId} config={motionConfig}>
@@ -2653,14 +2656,14 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
                         <>
                             <ComposerKeyboardFloatingInset
                                 testID="transcript-jump-to-message-keyboard-offset"
-                                baseBottom={jumpControlBaseBottom + jumpBottomStackOffset}
+                                baseBottom={jumpControlBaseBottom + jumpStackStepPx}
                                 style={{ position: 'absolute', right: 12 }}
                             >
                                 {jumpToMessageButton}
                             </ComposerKeyboardFloatingInset>
                             <ComposerKeyboardFloatingInset
                                 testID="transcript-jump-to-top-keyboard-offset"
-                                baseBottom={jumpControlBaseBottom + jumpBottomStackOffset + 52}
+                                baseBottom={jumpControlBaseBottom + jumpStackStepPx * 2}
                                 style={{ position: 'absolute', right: 12 }}
                             >
                                 {jumpToTopButton}
