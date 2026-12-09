@@ -39,6 +39,7 @@ export function measureNativeLayout(root: ReactTestInstance, width: number, text
         if (typeof style.minHeight === 'number') node.setMinHeight(style.minHeight);
         if (typeof style.width === 'number' || style.width === '100%') node.setWidth(style.width);
         if (typeof style.height === 'number') node.setHeight(style.height);
+        if (typeof style.maxHeight === 'number') node.setMaxHeight(style.maxHeight);
         if (typeof style.maxWidth === 'number') node.setMaxWidth(style.maxWidth);
         if (typeof style.maxWidth === 'string' && /^\d+(\.\d+)?%$/.test(style.maxWidth)) {
             node.setMaxWidth(style.maxWidth as `${number}%`);
