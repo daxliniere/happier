@@ -6123,7 +6123,7 @@ export const pt: TranslationStructure = {
           },
           staleness: {
             quiet: "Sem atualizações recentes",
-            stale: ({ minutes }: { minutes: number }) => `Sem atualizações há mais de ${minutes} min`,
+            stale: ({ duration }: { duration: string }) => `Sem atualizações há ${duration}`,
           },
           sessionNotice: {
             stopped: "Esta sessão parou — o que continua visível pode já não estar em execução.",
@@ -6156,8 +6156,9 @@ export const pt: TranslationStructure = {
             unknown: "Desconhecido",
           },
           time: {
-            staleA11y: ({ duration }: { duration: string }) => `${duration} decorridos, sem atualizações recentes`,
             hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} h ${minutes} min`,
+            minutes: ({ minutes }: { minutes: number }) => `${minutes} min`,
+            hours: ({ hours }: { hours: number }) => `${hours} h`,
             elapsedA11y: ({ duration }: { duration: string }) => `Em execução há ${duration}`,
             totalA11y: ({ duration }: { duration: string }) => `Levou ${duration}`,
           },

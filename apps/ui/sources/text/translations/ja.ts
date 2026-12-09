@@ -6286,7 +6286,7 @@ localTailscale: {
           },
           staleness: {
             quiet: "最近の更新なし",
-            stale: ({ minutes }: { minutes: number }) => `${minutes}分以上更新なし`,
+            stale: ({ duration }: { duration: string }) => `更新なし（${duration}）`,
           },
           sessionNotice: {
             stopped: "このセッションは停止しました。表示中の項目はすでに実行されていない可能性があります。",
@@ -6319,8 +6319,9 @@ localTailscale: {
             unknown: "不明",
           },
           time: {
-            staleA11y: ({ duration }: { duration: string }) => `経過 ${duration}、最近の更新なし`,
             hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours}時間${minutes}分`,
+            minutes: ({ minutes }: { minutes: number }) => `${minutes}分`,
+            hours: ({ hours }: { hours: number }) => `${hours}時間`,
             elapsedA11y: ({ duration }: { duration: string }) => `${duration} 実行中`,
             totalA11y: ({ duration }: { duration: string }) => `所要時間 ${duration}`,
           },

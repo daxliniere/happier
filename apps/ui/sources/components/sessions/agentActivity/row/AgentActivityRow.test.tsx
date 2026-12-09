@@ -178,8 +178,8 @@ describe('AgentActivityRow', () => {
         const item = findItemProps(screen);
         // The elapsed value is on screen, but interpolating it here would make VoiceOver
         // re-announce the focused row once a second.
-        expect(screen.getTextContent()).toContain('0:42');
-        expect(String(item.accessibilityLabel)).not.toContain('0:42');
+        expect(screen.getTextContent()).toContain('0m');
+        expect(String(item.accessibilityLabel)).not.toContain('0m');
         expect(item.accessibilityState).toMatchObject({ busy: true });
 
         await screen.unmount();
@@ -409,15 +409,15 @@ describe('AgentActivityRow', () => {
         const screen = await renderScreen(<Roster items={entries} />);
         const rendersAfterMount = titleRenders.count;
         expect(rendersAfterMount).toBe(entries.length);
-        expect(screen.getTextContent()).toContain('0:42');
+        expect(screen.getTextContent()).toContain('0m');
 
         await act(async () => {
-            vi.advanceTimersByTime(3_000);
+            vi.advanceTimersByTime(21_000);
         });
 
         // The clock moved and the rows did not: the subscription lives in the time slot, below the
         // memo boundary. If it lived in the row, this would be 3 more renders every second, forever.
-        expect(screen.getTextContent()).toContain('0:45');
+        expect(screen.getTextContent()).toContain('1m');
         expect(titleRenders.count).toBe(rendersAfterMount);
 
         await screen.update(<Roster items={entries} />);

@@ -5685,7 +5685,7 @@ export const en = {
             },
             staleness: {
                 quiet: 'No recent update',
-                stale: ({ minutes }: { minutes: number }) => `No update for over ${minutes} min`,
+                stale: ({ duration }: { duration: string }) => `No update for ${duration}`,
             },
             // The session fact, stated ONCE beside the work rather than rewritten into every row
             // (RULING-16). Each line reports what the runtime told us and hedges only the part we
@@ -5721,8 +5721,9 @@ export const en = {
                 unknown: 'Unknown',
             },
             time: {
-                staleA11y: ({ duration }: { duration: string }) => `${duration} elapsed, no recent update`,
                 hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours}h ${minutes}m`,
+                minutes: ({ minutes }: { minutes: number }) => `${minutes}m`,
+                hours: ({ hours }: { hours: number }) => `${hours}h`,
                 elapsedA11y: ({ duration }: { duration: string }) => `Running for ${duration}`,
                 totalA11y: ({ duration }: { duration: string }) => `Took ${duration}`,
             },

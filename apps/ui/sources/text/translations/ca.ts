@@ -5667,7 +5667,7 @@ deps: {
                     },
                     staleness: {
                         quiet: "Sense actualitzacions recents",
-                        stale: ({ minutes }: { minutes: number }) => `Sense actualitzacions des de fa més de ${minutes} min`,
+                        stale: ({ duration }: { duration: string }) => `Sense actualitzacions des de fa ${duration}`,
                     },
                     sessionNotice: {
                         stopped: "Aquesta sessió s'ha aturat: és possible que el que es mostra ja no s'estigui executant.",
@@ -5700,8 +5700,9 @@ deps: {
                         unknown: "Desconegut",
                     },
                     time: {
-                        staleA11y: ({ duration }: { duration: string }) => `${duration} transcorreguts, sense actualitzacions recents`,
                         hoursMinutes: ({ hours, minutes }: { hours: number; minutes: string }) => `${hours} h ${minutes} min`,
+                        minutes: ({ minutes }: { minutes: number }) => `${minutes} min`,
+                        hours: ({ hours }: { hours: number }) => `${hours} h`,
                         elapsedA11y: ({ duration }: { duration: string }) => `En execució des de fa ${duration}`,
                         totalA11y: ({ duration }: { duration: string }) => `Ha trigat ${duration}`,
                     },

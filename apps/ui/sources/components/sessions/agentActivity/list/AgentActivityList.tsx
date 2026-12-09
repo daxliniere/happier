@@ -238,7 +238,7 @@ export const AgentActivityList = React.memo((props: AgentActivityListProps) => {
                     onAction={onAction}
                     metaPlacement={metaPlacement}
                     density={density}
-                    staleness={resolveStaleness(item.entry)}
+                    {...resolveStaleness(item.entry)}
                     showDivider={!item.isLastInSection}
                     testID={testID ? `${testID}:row:${item.entry.id}` : undefined}
                 />
@@ -253,7 +253,7 @@ export const AgentActivityList = React.memo((props: AgentActivityListProps) => {
                 onAction={onAction}
                 metaPlacement={metaPlacement}
                 density={density}
-                staleness={resolveStaleness(item.entry)}
+                {...resolveStaleness(item.entry)}
                 // The hairline stops at the section edge, so the headings read as breaks rather
                 // than as rows that happen to have bold text.
                 showDivider={!item.isLastInSection}

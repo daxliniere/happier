@@ -36,3 +36,17 @@ describe('formatElapsedDuration', () => {
         expect(formatElapsedDuration(Number.POSITIVE_INFINITY)).toBe('0:00');
     });
 });
+
+describe('formatRunningDuration', () => {
+    it('counts minutes, then hours and minutes, then whole hours from two hours on', async () => {
+        const { formatRunningDuration } = await import('./formatElapsedDuration');
+        const minute = 60_000;
+
+        expect(formatRunningDuration(59_999)).toBe('0m');
+        expect(formatRunningDuration(59 * minute)).toBe('59m');
+        expect(formatRunningDuration(60 * minute)).toBe('1h 00m');
+        expect(formatRunningDuration(119 * minute)).toBe('1h 59m');
+        expect(formatRunningDuration(120 * minute)).toBe('2h');
+        expect(formatRunningDuration(239 * minute)).toBe('3h');
+    });
+});

@@ -35,6 +35,7 @@ export type WorkflowAgentActivityRowProps = Readonly<{
      * instead of the few whose note actually changed.
      */
     staleness?: AgentActivityStaleness;
+    silentMinutes?: number;
     /**
      * The host's bounded transcript preview for this agent, when it has one.
      *
@@ -61,6 +62,7 @@ export const WorkflowAgentActivityRow = React.memo<WorkflowAgentActivityRowProps
                 density={WORKFLOW_AGENT_ROW_DENSITY}
                 metaPlacement="inline"
                 staleness={props.staleness}
+                silentMinutes={props.silentMinutes}
                 showDivider={props.showDivider}
                 testID={props.testID}
                 {...(props.preview

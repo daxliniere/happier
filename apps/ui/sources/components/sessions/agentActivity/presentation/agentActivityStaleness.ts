@@ -1,6 +1,8 @@
-import type { AgentActivityStatusV1 } from '@happier-dev/protocol';
+import type { AgentActivityStatusV1, AgentActivityToneV1 } from '@happier-dev/protocol';
 
 import { t } from '@/text';
+
+import { formatRunningDuration } from './formatElapsedDuration';
 
 /**
  * How long an entry has been silent, expressed as presentation and nothing else.
@@ -11,8 +13,8 @@ import { t } from '@/text';
  * `timedOut`. D-1 already shipped one version of that lie (a `timeout` run painted green
  * `succeeded`); inferring completion from a quiet clock would industrialise it across every kind.
  *
- * So this module returns a *freshness note*, and the two things it changes are a word and whether
- * the clock keeps counting. Nothing here touches status, tone-by-status, section membership or the
+ * So this module returns a *freshness note*, and what it changes is a word and that
+ * word's colour; the elapsed clock keeps counting. Nothing here touches status, tone-by-status, section membership or the
  * glyph.
  *
  * **No claim without evidence.** `updatedAtMs` is "the last moment we actually saw this entry do
@@ -30,8 +32,24 @@ import { t } from '@/text';
 /** 4.10 / ruling C7. One pair, one owner, every kind. */
 export const AGENT_ACTIVITY_QUIET_AFTER_MS = 90_000;
 export const AGENT_ACTIVITY_STALE_AFTER_MS = 600_000;
+/** A stale note turns from attention to danger once the silence has lasted this long. */
+export const AGENT_ACTIVITY_OVERDUE_AFTER_MS = 3_600_000;
+
+const MS_PER_MINUTE = 60_000;
 
 export type AgentActivityStaleness = 'fresh' | 'quiet' | 'stale';
+
+/**
+ * The two row props that describe silence, shaped so a host can spread them straight onto a row.
+ *
+ * Both are primitives, and `silentMinutes` exists only once stale, so a memoized row re-renders at
+ * most once a minute and only while it is actually showing a duration.
+ */
+export type AgentActivitySilence = Readonly<{
+    staleness: AgentActivityStaleness;
+    /** Whole minutes since the last observed update. */
+    silentMinutes?: number;
+}>;
 
 /**
  * The statuses that *claim ongoing progress*, and therefore the only ones silence can contradict.
@@ -80,17 +98,22 @@ export function resolveAgentActivityStaleness(
     return 'fresh';
 }
 
-/**
- * The instant an entry's elapsed clock stops counting, or `null` when it never does.
- *
- * Derived from the same silence rule rather than from a `staleness` value the caller already
- * resolved, and deliberately so: the clock ticks once a second while the note is recomputed on a
- * much calmer cadence, and a clock that waited for that slower signal would run past the threshold
- * and then jump *backwards* to the frozen value.
- */
-export function resolveAgentActivityElapsedFreezeAtMs(params: StalenessInput): number | null {
+export function resolveAgentActivitySilence(
+    params: StalenessInput & Readonly<{ nowMs: number }>,
+): AgentActivitySilence {
+    const staleness = resolveAgentActivityStaleness(params);
     const since = readSilenceStartMs(params);
-    return since == null ? null : since + AGENT_ACTIVITY_STALE_AFTER_MS;
+    if (staleness !== 'stale' || since == null) return { staleness };
+    return { staleness, silentMinutes: Math.floor((params.nowMs - since) / MS_PER_MINUTE) };
+}
+
+/** The ink tone for the note, or `null` when silence does not change the row's colour. */
+export function resolveAgentActivityStalenessTone(
+    staleness: AgentActivityStaleness,
+    silentMinutes?: number,
+): Extract<AgentActivityToneV1, 'attention' | 'danger'> | null {
+    if (staleness !== 'stale') return null;
+    return (silentMinutes ?? 0) * MS_PER_MINUTE >= AGENT_ACTIVITY_OVERDUE_AFTER_MS ? 'danger' : 'attention';
 }
 
 /**
@@ -99,14 +122,18 @@ export function resolveAgentActivityElapsedFreezeAtMs(params: StalenessInput): n
  * Both strings are observations, never conclusions: "no update" says what we saw, where "stalled"
  * or "not responding" would assert something about the agent that nothing has told us.
  */
-export function resolveAgentActivityStalenessNote(staleness: AgentActivityStaleness): string | null {
+export function resolveAgentActivityStalenessNote(
+    staleness: AgentActivityStaleness,
+    silentMinutes?: number,
+): string | null {
     if (staleness === 'quiet') return t('session.agentActivity.staleness.quiet');
-    if (staleness === 'stale') {
-        return t('session.agentActivity.staleness.stale', {
-            minutes: Math.round(AGENT_ACTIVITY_STALE_AFTER_MS / 60_000),
-        });
-    }
-    return null;
+    if (staleness !== 'stale') return null;
+
+    // Without a measured duration the threshold is the one thing known to be true.
+    const minutes = silentMinutes ?? AGENT_ACTIVITY_STALE_AFTER_MS / MS_PER_MINUTE;
+    return t('session.agentActivity.staleness.stale', {
+        duration: formatRunningDuration(minutes * MS_PER_MINUTE),
+    });
 }
 
 function readTimestamp(value: number | null | undefined): number | null {

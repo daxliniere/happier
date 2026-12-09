@@ -13,7 +13,7 @@ import { AgentActivityList } from './AgentActivityList';
  * This runs through the real chain (list -> staleness resolver -> row -> meta line -> time slot)
  * rather than testing the resolver twice, because the two things 4.10 actually promises are
  * observable only when they are composed: the note appears while the clock is still counting, and
- * later the clock stops while the status stays exactly what it was.
+ * later the spinner stops while the clock counts on and the status stays what it was.
  */
 
 vi.mock('react-native', async () => {
@@ -107,7 +107,7 @@ describe('AgentActivityList (quiet and stale rows)', () => {
         const screen = await renderScreen(<AgentActivityList entries={[liveEntry()]} />);
 
         expect(findRowProps(screen).subtitle).toBeNull();
-        expect(screen.getTextContent()).toContain('0:42');
+        expect(screen.getTextContent()).toContain('0m');
 
         await screen.unmount();
     });
@@ -119,33 +119,63 @@ describe('AgentActivityList (quiet and stale rows)', () => {
         await advanceTo(120_000);
 
         expect(String(findRowProps(screen).subtitle)).toContain('No recent update');
-        expect(screen.getTextContent()).toContain('2:00');
+        expect(screen.getTextContent()).toContain('2m');
 
         // Quiet is a note, not a stop: the clock is the remaining evidence that this is still live.
-        await advanceTo(123_000);
-        expect(screen.getTextContent()).toContain('2:03');
+        await advanceTo(183_000);
+        expect(screen.getTextContent()).toContain('3m');
 
         await screen.unmount();
     });
 
-    it('freezes the clock at 10 minutes so the row stops claiming liveness', async () => {
+    it('stills the spinner at 10 minutes of silence while the clock keeps counting', async () => {
         const entries = [liveEntry()] as const;
-        const screen = await renderScreen(<AgentActivityList entries={entries} />);
+        const screen = await renderScreen(<AgentActivityList testID="roster" entries={entries} />);
 
         await advanceTo(630_000);
 
-        expect(String(findRowProps(screen).subtitle)).toContain('No update for over 10 min');
-        // Frozen exactly on the threshold, not at the current 10:30 — and it does not jump
-        // backwards to get there, because the clock clamps itself rather than waiting for the note.
-        expect(screen.getTextContent()).toContain('10:00');
-        expect(screen.getTextContent()).not.toContain('10:30');
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 10m');
+        expect(screen.findByTestId('roster:row:agent-1:elapsed')?.props.children).toBe('10m');
 
-        await advanceTo(900_000);
-        expect(screen.getTextContent()).toContain('10:00');
-        expect(screen.getTextContent()).not.toContain('15:00');
+        // The note is re-checked every 30 s, so it is read just after a minute has surely passed.
+        await advanceTo(930_000);
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 15m');
+        expect(screen.findByTestId('roster:row:agent-1:elapsed')?.props.children).toBe('15m');
 
         // Nothing is left claiming that work is happening right now.
         expect(spinnerAnimating(screen)).toBe(false);
+
+        await screen.unmount();
+    });
+
+    it('turns the note from yellow to red once the silence reaches an hour', async () => {
+        const entries = [liveEntry()] as const;
+        const screen = await renderScreen(<AgentActivityList entries={entries} />);
+        const inkOf = () => (findRowProps(screen).subtitleStyle as { color?: string } | undefined)?.color;
+
+        await advanceTo(630_000);
+        const attentionInk = inkOf();
+        expect(attentionInk).toBeDefined();
+
+        await advanceTo(3_570_000);
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 59m');
+        expect(inkOf()).toBe(attentionInk);
+
+        await advanceTo(3_930_000);
+        expect(String(findRowProps(screen).subtitle)).toContain('No update for 1h 05m');
+        expect(inkOf()).toBeDefined();
+        expect(inkOf()).not.toBe(attentionInk);
+
+        await screen.unmount();
+    });
+
+    it('says nothing about the silence of a run that is idle', async () => {
+        const entries = [liveEntry({ isActive: false })] as const;
+        const screen = await renderScreen(<AgentActivityList entries={entries} />);
+
+        await advanceTo(3_900_000);
+
+        expect(String(findRowProps(screen).subtitle)).not.toContain('No update');
 
         await screen.unmount();
     });
@@ -177,7 +207,7 @@ describe('AgentActivityList (quiet and stale rows)', () => {
         await advanceTo(86_400_000);
 
         expect(findRowProps(screen).subtitle).toBeNull();
-        expect(screen.getTextContent()).toContain('24h 00m');
+        expect(screen.getTextContent()).toContain('24h');
         expect(spinnerAnimating(screen)).toBe(true);
 
         await screen.unmount();
@@ -192,7 +222,7 @@ describe('AgentActivityList (quiet and stale rows)', () => {
         await advanceTo(630_000);
 
         expect(String(findRowProps(screen).subtitle)).not.toContain('No update');
-        expect(screen.getTextContent()).toContain('10:30');
+        expect(screen.getTextContent()).toContain('10m');
 
         await screen.unmount();
     });
