@@ -461,8 +461,13 @@ The expiry-first choice requires a server advertising `connectedServices.poolExp
 It is the default for new pools in development builds; existing saved strategies
 are preserved. It prefers accounts above the pool's low-quota threshold before
 comparing dates, using the longest selected usage window rather than an incidental
-short reset. Missing or stale dates are neutral. It chooses on the next needed
-switch, without adding scheduled swaps or restarting the agent.
+short reset. Missing or stale dates are neutral. With automatic switching and
+its **usage limit** trigger on (both described under *When it switches*), a
+pool whose active account still has headroom also moves to a member whose
+allowance resets strictly sooner and is above the low-quota threshold, so quota
+about to reset is used before it expires. Equal or unknown dates keep the active
+account. It moves at the next quota check or turn, without adding scheduled swaps
+or restarting the agent.
 
 Reorder members to set the fallback order, and enable or disable individual
 accounts without removing them.

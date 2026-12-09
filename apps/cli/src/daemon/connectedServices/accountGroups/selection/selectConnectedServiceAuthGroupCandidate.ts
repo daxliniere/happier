@@ -598,6 +598,34 @@ function resolveSoftSwitchPreferredCandidate(params: Readonly<{
   return betterCandidate ?? current;
 }
 
+/**
+ * Expiry-first is meant to spend the allowance that resets soonest. The soft switch only rescues a
+ * nearly empty account, so without this a healthy active member would keep the pool until it ran
+ * low while another member's allowance expired unused. Move only for a strictly earlier known
+ * deadline with headroom above the threshold; equal or unknown deadlines keep the current member.
+ */
+function resolveExpiryFirstRebalancePreferredCandidate(params: Readonly<{
+  candidates: ReadonlyArray<ConnectedServiceAuthGroupCandidate>;
+  activeProfileId: string | null;
+  policy: ConnectedServiceAuthGroupPolicyV1;
+  allowCurrentProfileRetry?: boolean;
+}>): ConnectedServiceAuthGroupCandidate | null {
+  if (params.policy.strategy !== 'expiry_first' || !params.allowCurrentProfileRetry) return null;
+  const current = resolveCurrentCandidate(params.candidates, params.activeProfileId);
+  const target = params.candidates[0] ?? null;
+  if (!current || !target || target.profileId === current.profileId || target.creditsOnly) return null;
+  const threshold = resolveSoftSwitchRemainingPercent(params.policy);
+  if (threshold === null) return null;
+  const hasHeadroom = (candidate: ConnectedServiceAuthGroupCandidate) => (
+    candidate.leastLimitedScore !== null && candidate.leastLimitedScore > threshold
+  );
+  if (!hasHeadroom(current) || !hasHeadroom(target)) return null;
+  const currentDeadline = numberOrNull(current.preferenceDeadlineMs);
+  const targetDeadline = numberOrNull(target.preferenceDeadlineMs);
+  if (currentDeadline === null || targetDeadline === null || targetDeadline >= currentDeadline) return null;
+  return target;
+}
+
 function compareLeastLimited(left: ConnectedServiceAuthGroupCandidate, right: ConnectedServiceAuthGroupCandidate): number {
   const leftScore = left.leastLimitedScore;
   const rightScore = right.leastLimitedScore;
@@ -922,7 +950,14 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     allowCurrentProfileRetry: params.allowCurrentProfileRetry,
   });
 
-  const selected = priorityRestorePreferred ?? softSwitchPreferred ?? candidates[0] ?? null;
+  const expiryFirstRebalancePreferred = resolveExpiryFirstRebalancePreferredCandidate({
+    candidates,
+    activeProfileId: params.activeProfileId,
+    policy: params.policy,
+    allowCurrentProfileRetry: params.allowCurrentProfileRetry,
+  });
+
+  const selected = priorityRestorePreferred ?? expiryFirstRebalancePreferred ?? softSwitchPreferred ?? candidates[0] ?? null;
   const reason = selected ? 'selected' : 'no_eligible_members';
   if (selected) {
     const selectedTraceCandidate = decisionTraceCandidates.find((candidate) => candidate.profileId === selected.profileId);
