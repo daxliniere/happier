@@ -12,7 +12,8 @@ import type { Message } from '@/sync/domains/messages/messageTypes';
 import { buildSessionMessageRouteId } from '@/sync/domains/messages/messageRouteIds';
 import { resolveJumpToBottomAffordanceState } from '@/components/sessions/transcript/scroll/jumpToBottomAffordanceState';
 import { resolveJumpToTopAffordanceState } from '@/components/sessions/transcript/scroll/jumpToTopAffordanceState';
-import { resolveNextUserMessageSourceIndex } from '@/components/sessions/transcript/scroll/nextUserMessageTarget';
+import type { TranscriptListOrientation } from '@/components/sessions/transcript/listOrientation';
+import { resolvePreviousUserMessageSeq, resolveViewportTopSeq } from '@/components/sessions/transcript/scroll/nextUserMessageTarget';
 import { resolveNextJumpToBottomDistanceVisibilityState } from '@/components/sessions/transcript/scroll/jumpToBottomVisibilityDistanceState';
 import { settingsDefaults } from '@/sync/domains/settings/settings';
 import {
@@ -240,6 +241,8 @@ export function useTranscriptJumpTargetWindowActiveBridge(params: Readonly<{
     ]);
 }
 
+type LoadBusyKind = 'all' | 'message';
+
 export type TranscriptJumpHostDeps = Readonly<{
     activeTargetWindowTargetRef: MutableRef<TranscriptJumpTarget | null>;
     applyExplicitJumpTakeoverApplyEffects(effects: ExplicitJumpTakeoverEffects): void;
@@ -279,6 +282,8 @@ export type TranscriptJumpHostDeps = Readonly<{
     listRef: MutableRef<ScrollableChatListRef | null>;
     loadOlder(options?: TranscriptPrependOlderLoadOptions): Promise<TranscriptPrependOlderLoadResult | null>;
     itemsRef: MutableRef<readonly ChatTranscriptListItem[]>;
+    /** Orientation of `listData`: native lists are inverted (newest-first). */
+    listOrientation: TranscriptListOrientation;
     messagesById: Readonly<Record<string, Message>>;
     onJumpLanded?: (result: Extract<TranscriptJumpResult, { status: 'scrolled' | 'window-rendered' }>) => void;
     onRouteJumpSettled(sessionId: string): void;
@@ -335,11 +340,14 @@ export type TranscriptJumpHost = Readonly<{
     /** Loads every older page, then lands on the first row. Pressing again while loading cancels. */
     jumpToTop(): Promise<void>;
     jumpToTopAffordance: ReturnType<typeof resolveJumpToTopAffordanceState>;
+    /** Spinner for "Jump to top" (and Find's expand): only the load that button started. */
     jumpToTopLoading: boolean;
+    /** Spinner for "Jump to message": only the load that button started. */
+    jumpToMessageLoading: boolean;
     /** Loads every older page (shared with Jump to top; calling again while loading cancels). */
     loadEntireTranscript(
         land?: () => Promise<unknown>,
-        options?: Readonly<{ stopWhen?: () => boolean }>,
+        options?: Readonly<{ stopWhen?: () => boolean; busyKind?: LoadBusyKind }>,
     ): Promise<boolean>;
     /** Lands on the nearest user message above the viewport, paging older history in if needed. */
     jumpToNextUserMessage(): Promise<void>;
@@ -440,6 +448,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         waitForNextVisualUpdate,
         webDomObservation,
         wantsPinnedRef,
+        listOrientation,
     } = deps;
 
     const [jumpToBottomDistanceFromBottom, setJumpToBottomDistanceFromBottom] = React.useState(0);
@@ -448,7 +457,9 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
     const inFlightRouteJumpRef = React.useRef<RouteJumpOperation | null>(null);
     const currentExplicitJumpOperationRef = React.useRef<ActiveExplicitJumpOperation | null>(null);
     const jumpToTopOperationRef = React.useRef<{ cancelled: boolean } | null>(null);
-    const [jumpToTopLoading, setJumpToTopLoading] = React.useState(false);
+    const [loadBusyKind, setLoadBusyKind] = React.useState<LoadBusyKind | null>(null);
+    const jumpToTopLoading = loadBusyKind === 'all';
+    const jumpToMessageLoading = loadBusyKind === 'message';
     const resolveSeqForMessageIdRef = React.useRef(resolveSeqForMessageId);
     useCommittedTranscriptRef(
         resolveSeqForMessageIdRef,
@@ -1366,7 +1377,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
     // Resolves true once the whole history is loaded and committed, after `land` (if any) ran.
     const loadEntireTranscript = React.useCallback(async (
         land?: () => Promise<unknown>,
-        options?: Readonly<{ stopWhen?: () => boolean }>,
+        options?: Readonly<{ stopWhen?: () => boolean; busyKind?: LoadBusyKind }>,
     ): Promise<boolean> => {
         const active = jumpToTopOperationRef.current;
         if (active) {
@@ -1375,7 +1386,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         }
         const operation = { cancelled: false };
         jumpToTopOperationRef.current = operation;
-        setJumpToTopLoading(true);
+        setLoadBusyKind(options?.busyKind ?? 'all');
         const isCancelled = (): boolean => operation.cancelled || currentSessionIdRef.current !== sessionId;
         try {
             // Older history pages in lazily: walk every page first so the landing is the true
@@ -1400,7 +1411,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         } finally {
             if (jumpToTopOperationRef.current === operation) {
                 jumpToTopOperationRef.current = null;
-                setJumpToTopLoading(false);
+                setLoadBusyKind(null);
             }
         }
     }, [
@@ -1430,30 +1441,51 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         resolveTargetWindowItemSeq,
     ]);
 
-    const resolveNextUserMessageSeqAbove = React.useCallback((): number | null => {
-        const range = readRendererVisibleSourceIndexRange(listRef.current);
-        if (!range) return null;
-        const sourceIndex = resolveNextUserMessageSourceIndex({
-            anchors: transcriptNavigationRuntimeAnchorsRef.current,
-            firstVisibleSourceIndex: Math.trunc(Math.min(range.startIndex, range.endIndex)),
-        });
-        if (sourceIndex === null) return null;
-        const item = itemsRef.current[sourceIndex];
-        if (item === undefined) return null;
-        return resolveTargetWindowItemSeq(item) ?? null;
-    }, [itemsRef, listRef, resolveTargetWindowItemSeq, transcriptNavigationRuntimeAnchorsRef]);
+    const resolveUserMessageSeqForItem = React.useCallback((item: ChatTranscriptListItem): number | null => {
+        const isUserRow = collectTranscriptNavigationMessageIdsForItem(item)
+            .some((messageId) => messagesById[messageId]?.kind === 'user-text');
+        // The row-seq owner already excludes fork ancestor rows, which count on another seq axis.
+        return isUserRow ? resolveTargetWindowItemSeq(item) ?? null : null;
+    }, [messagesById, resolveTargetWindowItemSeq]);
 
-    // Same loader as Jump to top, but it stops as soon as a user message sits above the viewport.
+    // The reading position is taken ONCE, as a seq, so pages prepending underneath (which shift
+    // row indices) cannot move it. The search then runs over every loaded row, not just the
+    // rendered window. Pages older history in only until a user message older than that exists.
     const jumpToNextUserMessage = React.useCallback(async (): Promise<void> => {
+        const visibleRange = readRendererVisibleSourceIndexRange(listRef.current);
+        const topSeq = visibleRange
+            ? resolveViewportTopSeq({
+                rows: listDataRef.current,
+                visibleRange,
+                orientation: listOrientation,
+                seqOf: (item) => resolveTargetWindowItemSeq(item) ?? null,
+            })
+            : null;
+        // Without a position there is nothing to search from; do not page in the whole history.
+        // Pressing while a load runs must still reach the loader, which treats it as cancel.
+        if (topSeq === null && !jumpToTopOperationRef.current) return;
+        const findTarget = (): number | null => (topSeq === null ? null : resolvePreviousUserMessageSeq({
+            rows: itemsRef.current,
+            beforeSeq: topSeq,
+            userSeqOf: resolveUserMessageSeqForItem,
+        }));
         await loadEntireTranscript(async () => {
-            const seq = resolveNextUserMessageSeqAbove();
+            const seq = findTarget();
             if (seq === null) return;
             await jumpToTranscriptTarget(
                 { kind: 'seq', seq },
                 { align: { kind: 'top-with-item-offset', itemOffsetPx: 0 } },
             );
-        }, { stopWhen: () => resolveNextUserMessageSeqAbove() !== null });
-    }, [jumpToTranscriptTarget, loadEntireTranscript, resolveNextUserMessageSeqAbove]);
+        }, { stopWhen: () => findTarget() !== null, busyKind: 'message' });
+    }, [
+        itemsRef,
+        jumpToTranscriptTarget,
+        listOrientation,
+        listRef,
+        loadEntireTranscript,
+        resolveTargetWindowItemSeq,
+        resolveUserMessageSeqForItem,
+    ]);
 
     const isTranscriptNavigationTargetInRenderedWindow = React.useCallback((target: TranscriptJumpTarget): boolean => {
         return resolveTranscriptNavigationTargetInRenderedWindow({
@@ -1623,6 +1655,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         jumpToTop,
         jumpToTopAffordance,
         jumpToTopLoading,
+        jumpToMessageLoading,
         jumpToNextUserMessage,
         jumpToTranscriptTarget,
         loadEntireTranscript,
@@ -1643,6 +1676,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         jumpToTop,
         jumpToTopAffordance,
         jumpToTopLoading,
+        jumpToMessageLoading,
         jumpToNextUserMessage,
         jumpToTranscriptTarget,
         loadEntireTranscript,

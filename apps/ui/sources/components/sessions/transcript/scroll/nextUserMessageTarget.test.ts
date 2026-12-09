@@ -1,35 +1,63 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveNextUserMessageSourceIndex } from './nextUserMessageTarget';
+import { resolvePreviousUserMessageSeq, resolveViewportTopSeq } from './nextUserMessageTarget';
 
-const anchor = (id: string, kind: 'user-turn' | 'pinned-assistant', sourceIndex: number) => ({
-    id,
-    kind,
-    sourceIndex,
+type Row = Readonly<{ seq: number | null; user?: boolean }>;
+const seqOf = (row: Row) => row.seq;
+const userSeqOf = (row: Row) => (row.user ? row.seq : null);
+
+const chronological: readonly Row[] = [
+    { seq: 1, user: true },
+    { seq: 2 },
+    { seq: 3, user: true },
+    { seq: 4 },
+    { seq: 5, user: true },
+    { seq: 6 },
+];
+
+describe('resolveViewportTopSeq', () => {
+    it('reads the visually top row of an oldest-first list from the low end of the window', () => {
+        expect(resolveViewportTopSeq({
+            rows: chronological,
+            visibleRange: { startIndex: 3, endIndex: 5 },
+            orientation: 'standard',
+            seqOf,
+        })).toBe(4);
+    });
+
+    it('reads the visually top row of an inverted (newest-first) list from the high end', () => {
+        expect(resolveViewportTopSeq({
+            rows: [...chronological].reverse(),
+            visibleRange: { startIndex: 0, endIndex: 2 },
+            orientation: 'inverted',
+            seqOf,
+        })).toBe(4);
+    });
+
+    it('steps past a top row that has no sequence number, such as a gap row', () => {
+        expect(resolveViewportTopSeq({
+            rows: [{ seq: null }, ...chronological],
+            visibleRange: { startIndex: 0, endIndex: 2 },
+            orientation: 'standard',
+            seqOf,
+        })).toBe(1);
+    });
 });
 
-describe('resolveNextUserMessageSourceIndex', () => {
-    it('returns the nearest user turn strictly above the first visible row', () => {
-        const anchors = [anchor('u1', 'user-turn', 0), anchor('u2', 'user-turn', 4), anchor('u3', 'user-turn', 9)];
-        expect(resolveNextUserMessageSourceIndex({ anchors, firstVisibleSourceIndex: 6 })).toBe(4);
+describe('resolvePreviousUserMessageSeq', () => {
+    it('finds the newest user message strictly before the given position', () => {
+        expect(resolvePreviousUserMessageSeq({ rows: chronological, beforeSeq: 5, userSeqOf })).toBe(3);
     });
 
-    it('skips a user turn that is the first visible row, so the jump goes to the one before it', () => {
-        const anchors = [anchor('u1', 'user-turn', 0), anchor('u2', 'user-turn', 4)];
-        expect(resolveNextUserMessageSourceIndex({ anchors, firstVisibleSourceIndex: 4 })).toBe(0);
+    it('does not depend on the order of the rows', () => {
+        expect(resolvePreviousUserMessageSeq({
+            rows: [...chronological].reverse(),
+            beforeSeq: 6,
+            userSeqOf,
+        })).toBe(5);
     });
 
-    it('returns null when no loaded user turn sits above the viewport', () => {
-        const anchors = [anchor('u1', 'user-turn', 3)];
-        expect(resolveNextUserMessageSourceIndex({ anchors, firstVisibleSourceIndex: 3 })).toBeNull();
-    });
-
-    it('ignores anchors that are not user turns', () => {
-        const anchors = [anchor('u1', 'user-turn', 1), anchor('a1', 'pinned-assistant', 5)];
-        expect(resolveNextUserMessageSourceIndex({ anchors, firstVisibleSourceIndex: 8 })).toBe(1);
-    });
-
-    it('returns null for an empty anchor list', () => {
-        expect(resolveNextUserMessageSourceIndex({ anchors: [], firstVisibleSourceIndex: 10 })).toBeNull();
+    it('returns null when no older user message is loaded', () => {
+        expect(resolvePreviousUserMessageSeq({ rows: chronological, beforeSeq: 1, userSeqOf })).toBeNull();
     });
 });

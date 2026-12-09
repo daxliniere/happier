@@ -245,3 +245,108 @@ describe('useTranscriptJumpHost jumpToTop', () => {
         await hook.unmount();
     });
 });
+
+type MessageRow = ReturnType<typeof messageRow>;
+
+function messageRow(seq: number) {
+    return { kind: 'message' as const, id: `row-${seq}`, messageId: `m${seq}`, createdAt: seq, seq };
+}
+
+// Odd seqs below are user messages, even seqs are agent replies.
+function setupUserMessageJump(params: Readonly<{
+    loadedSeqs: readonly number[];
+    orientation?: 'standard' | 'inverted';
+    leadingGapRow?: boolean;
+    visibleRange: { startIndex: number; endIndex: number };
+    loadOlder?: (rows: { current: MessageRow[] }) => Promise<OlderResult>;
+}>) {
+    const members = createStableMembers();
+    const items = createRef<MessageRow[]>(params.loadedSeqs.map(messageRow));
+    members.itemsRef = items as never;
+    members.messagesById = Object.fromEntries([1, 2, 3, 4, 5, 6].map((seq) => (
+        [`m${seq}`, { kind: seq % 2 === 1 ? 'user-text' : 'agent-text', id: `m${seq}`, seq }]
+    )));
+    members.resolveTargetWindowItemSeq = vi.fn((item: { seq?: number }) => item.seq ?? null) as never;
+    // The landing resolves its target against the whole window, including pages loaded mid-press.
+    Object.defineProperty(members.canonicalWindowedItemsRef, 'current', { get: () => items.current });
+    members.resolveSeqForMessageId = ((messageId: string) => Number(messageId.slice(1))) as never;
+    const oriented = params.orientation === 'inverted' ? [...items.current].reverse() : items.current;
+    const listData = params.leadingGapRow ? [{ kind: 'window-gap', id: 'gap' }, ...oriented] : oriented;
+    members.listRef.current = {
+        readVisibleSourceIndexRange: () => params.visibleRange,
+    } as unknown as ScrollableChatListRef;
+    const loadOlder = vi.fn(async () => (
+        params.loadOlder?.(items) ?? { loaded: 0, hasMore: false, status: 'no_more' as const }
+    ));
+    const deps = {
+        ...buildDeps(members),
+        hasMoreOlder: true,
+        listData,
+        listOrientation: params.orientation ?? 'standard',
+        loadOlder,
+    } as unknown as JumpHostDeps;
+    return { members, deps, loadOlder };
+}
+
+async function pressJumpToMessage(deps: JumpHostDeps) {
+    const hook = await renderHook((next: JumpHostDeps) => useTranscriptJumpHost(next), { initialProps: deps });
+    await act(async () => { await hook.getCurrent().jumpToNextUserMessage(); });
+    await hook.unmount();
+}
+
+describe('useTranscriptJumpHost jumpToNextUserMessage', () => {
+    it('lands on the previous user message without loading history', async () => {
+        const { members, deps, loadOlder } = setupUserMessageJump({
+            loadedSeqs: [1, 2, 3, 4, 5, 6],
+            visibleRange: { startIndex: 4, endIndex: 5 },
+        });
+
+        await pressJumpToMessage(deps);
+
+        expect(landedSeqs(members)).toEqual([3]);
+        expect(loadOlder).not.toHaveBeenCalled();
+    });
+
+    it('searches toward older messages on an inverted (newest-first) list', async () => {
+        const { members, deps, loadOlder } = setupUserMessageJump({
+            loadedSeqs: [1, 2, 3, 4, 5, 6],
+            orientation: 'inverted',
+            // Rendered order is 6..1, so this window shows seqs 6 and 5.
+            visibleRange: { startIndex: 0, endIndex: 1 },
+        });
+
+        await pressJumpToMessage(deps);
+
+        expect(landedSeqs(members)).toEqual([3]);
+        expect(loadOlder).not.toHaveBeenCalled();
+    });
+
+    it('is not thrown off by a rendered row that the loaded items do not have', async () => {
+        const { members, deps } = setupUserMessageJump({
+            loadedSeqs: [1, 2, 3, 4, 5, 6],
+            leadingGapRow: true,
+            // The gap row shifts rendered indices by one: index 5 is seq 5.
+            visibleRange: { startIndex: 5, endIndex: 6 },
+        });
+
+        await pressJumpToMessage(deps);
+
+        expect(landedSeqs(members)).toEqual([3]);
+    });
+
+    it('pages older history only until a user message appears', async () => {
+        const { members, deps, loadOlder } = setupUserMessageJump({
+            loadedSeqs: [4, 5, 6],
+            visibleRange: { startIndex: 0, endIndex: 2 },
+            loadOlder: async (items) => {
+                items.current = [messageRow(3), ...items.current];
+                return { loaded: 1, hasMore: true, status: 'loaded' };
+            },
+        });
+
+        await pressJumpToMessage(deps);
+
+        expect(loadOlder).toHaveBeenCalledTimes(1);
+        expect(landedSeqs(members)).toEqual([3]);
+    });
+});
