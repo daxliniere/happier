@@ -2161,8 +2161,10 @@ excludes deferred members while using other members' evidence. A genuine
 incomplete probe, including deadline
 expiry, returns `quota_proof_unavailable` when fresh evidence is required. Hard
 usage-limit replacement selection instead reloads the latest member state and
-logs `hard_limit_last_known_quota`; soft switches retain fresh, meaningfully better
-quota admission. Resuming the same failed member still requires fresh usable
+logs `hard_limit_last_known_quota`; soft switches admit a meaningfully better
+candidate on fresh evidence or on its last-known reading while that reading's
+effective window has not reset, even when its probe is deferred by provider backoff.
+A reset or unknown window remains unknown and excluded. Resuming the same failed member still requires fresh usable
 proof. Interrupted turns without an eligible replacement retain durable recovery
 at the existing unknown-quota backoff or a later provider boundary. New spawns retain their existing retryable launch
 rejection for hard-limit uncertainty; predictive soft switching keeps the current

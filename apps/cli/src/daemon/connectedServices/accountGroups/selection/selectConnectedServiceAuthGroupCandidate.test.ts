@@ -1602,3 +1602,55 @@ describe('provider credits keep spent accounts usable', () => {
     expect(selection.excluded).toContainEqual(expect.objectContaining({ profileId: 'credits-only', reason: 'quota_exhausted' }));
   });
 });
+
+describe('soft-threshold candidates with last-known quota from the current window', () => {
+  const HOUR = 3_600_000;
+  const nowMs = 1_000_000_000;
+  const weekly = (remainingPct: number, capturedAgoMs: number, resetInMs: number): ConnectedServiceAuthGroupMemberRuntimeState => ({
+    quotaSnapshot: {
+      capturedAtMs: nowMs - capturedAgoMs,
+      effectiveMeterId: 'weekly',
+      effectiveRemainingPercent: remainingPct,
+      meters: [{
+        meterId: 'weekly', limitCategory: 'usage_limit', remainingPct,
+        resetAtMs: nowMs + resetInMs, windowDurationMs: 7 * 24 * HOUR, providerLimitId: null,
+      }],
+    },
+  });
+  const select = (other: ConnectedServiceAuthGroupMemberRuntimeState, extra: Partial<Parameters<typeof selectConnectedServiceAuthGroupCandidate>[0]> = {}) =>
+    selectConnectedServiceAuthGroupCandidate({
+      nowMs,
+      quotaFreshnessMs: 60_000,
+      activeProfileId: 'active',
+      switchReason: 'soft_threshold',
+      policy: { ...basePolicy, strategy: 'expiry_first', softSwitchRemainingPercent: 0 },
+      members: [member('active', 1, 1), member('other', 2, 2)],
+      memberStatesByProfileId: new Map([['active', weekly(43, 1_000, 5 * 24 * HOUR)], ['other', other]]),
+      ...extra,
+    });
+
+  it('treats a stale reading whose window has not reset as usable evidence', () => {
+    const result = select(weekly(12, HOUR, 12 * HOUR));
+    expect(result.selected?.profileId).toBe('other');
+    expect(result.decisionTrace.candidates).toContainEqual(expect.objectContaining({
+      profileId: 'other', decision: 'selected', quotaEvidence: expect.objectContaining({ status: 'last_known', remainingPercent: 12 }),
+    }));
+  });
+
+  it('still uses the last-known reading while quota probes are deferred by provider backoff', () => {
+    const result = select(weekly(12, HOUR, 12 * HOUR), {
+      quotaProbeDeferredUntilMsByProfileId: new Map([['other', nowMs + 15 * 60_000]]),
+    });
+    expect(result.selected?.profileId).toBe('other');
+  });
+
+  it('rejects a stale reading from a window that has already reset', () => {
+    const result = select(weekly(12, 2 * HOUR, -HOUR));
+    expect(result.selected).toBeNull();
+    expect(result.excluded).toContainEqual(expect.objectContaining({ profileId: 'other', reason: 'quota_evidence_unavailable' }));
+  });
+
+  it('rejects a stale reading that already showed the account exhausted', () => {
+    expect(select(weekly(0, HOUR, 12 * HOUR)).selected).toBeNull();
+  });
+});
