@@ -130,17 +130,17 @@ describe('AgentActivityList (quiet and stale rows)', () => {
 
     it('stills the spinner at 10 minutes of silence while the clock keeps counting', async () => {
         const entries = [liveEntry()] as const;
-        const screen = await renderScreen(<AgentActivityList entries={entries} />);
+        const screen = await renderScreen(<AgentActivityList testID="roster" entries={entries} />);
 
         await advanceTo(630_000);
 
         expect(String(findRowProps(screen).subtitle)).toContain('No update for 10m');
-        expect(screen.getTextContent()).toContain('10m');
+        expect(screen.findByTestId('roster:row:agent-1:elapsed')?.props.children).toBe('10m');
 
         // The note is re-checked every 30 s, so it is read just after a minute has surely passed.
         await advanceTo(930_000);
         expect(String(findRowProps(screen).subtitle)).toContain('No update for 15m');
-        expect(screen.getTextContent()).toContain('15m');
+        expect(screen.findByTestId('roster:row:agent-1:elapsed')?.props.children).toBe('15m');
 
         // Nothing is left claiming that work is happening right now.
         expect(spinnerAnimating(screen)).toBe(false);

@@ -6286,7 +6286,7 @@ localTailscale: {
           },
           staleness: {
             quiet: "最近の更新なし",
-            stale: ({ duration }: { duration: string }) => `${duration}間更新なし`,
+            stale: ({ duration }: { duration: string }) => `更新なし（${duration}）`,
           },
           sessionNotice: {
             stopped: "このセッションは停止しました。表示中の項目はすでに実行されていない可能性があります。",
