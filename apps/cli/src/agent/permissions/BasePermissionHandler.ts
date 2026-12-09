@@ -241,7 +241,11 @@ export abstract class BasePermissionHandler {
             decision: result.decision,
             ...(typeof derivedAllowTools !== 'undefined' ? { allowedTools: derivedAllowTools } : {}),
             ...(typeof updatedPermissions !== 'undefined' ? { updatedPermissions } : {}),
-            ...(result.answers ? { extraCompletedFields: { structuredAnswersV1: result.answers } } : {}),
+            // The decision came from the person looking at the prompt, as opposed to a mode or rule.
+            extraCompletedFields: {
+                decidedBy: 'user',
+                ...(result.answers ? { structuredAnswersV1: result.answers } : {}),
+            },
         };
     }
 
@@ -483,6 +487,7 @@ export abstract class BasePermissionHandler {
             status: decision === 'denied' || decision === 'abort' ? 'denied' : 'approved',
             decision,
             allowedTools,
+            extraCompletedFields: { decidedBy: 'automatic' },
         });
     }
 
@@ -559,6 +564,8 @@ export abstract class BasePermissionHandler {
             completedRequest ?? {
                 status: result.decision === 'denied' || result.decision === 'abort' ? 'denied' : 'approved',
                 decision: result.decision,
+                // Settled by a session allowance or a mode change, not by an answer to the prompt.
+                extraCompletedFields: { decidedBy: 'automatic' },
             },
         );
     }

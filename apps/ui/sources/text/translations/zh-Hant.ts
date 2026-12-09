@@ -6354,6 +6354,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
 
     toolView: {
         open: '開啟詳細資料',
+        userGranted: '使用者已允許',
+        userDenied: '使用者已拒絕',
         expand: '展開/摺疊',
         input: '輸入',
         output: '輸出',

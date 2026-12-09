@@ -7496,6 +7496,8 @@ export const ru: TranslationStructure = {
 
   toolView: {
     open: "Открыть детали",
+    userGranted: "Разрешено пользователем",
+    userDenied: "Отклонено пользователем",
     expand: "Развернуть/свернуть",
     input: "Входные данные",
     output: "Результат",

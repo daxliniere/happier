@@ -7773,6 +7773,8 @@ localTailscale: {
 
   toolView: {
     open: "詳細を開く",
+    userGranted: "ユーザーが許可",
+    userDenied: "ユーザーが拒否",
     expand: "展開/折りたたみ",
     input: "入力",
     output: "出力",

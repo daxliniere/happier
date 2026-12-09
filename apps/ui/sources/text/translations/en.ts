@@ -7124,6 +7124,8 @@ export const en = {
 
     toolView: {
         open: 'Open details',
+        userGranted: 'User granted',
+        userDenied: 'User denied',
         expand: 'Expand/collapse',
         input: 'Input',
         output: 'Output',

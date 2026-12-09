@@ -13,6 +13,7 @@ import {
 } from '@/components/sessions/transcript/messageCopyVisibility';
 import { ToolTimelineIconFrame } from './ToolTimelineIconFrame';
 import { ICON_SIZE, Icon, type IconName } from '@/components/ui/icons/Icon';
+import type { ToolPermissionOutcome } from '../../presentation/resolveToolPermissionDecisionLabel';
 
 export const TOOL_TIMELINE_ROW_REVEAL_SLOT_TEST_ID = 'tool-timeline-row-reveal-slot';
 export const TOOL_TIMELINE_ROW_PIN_SLOT_TEST_ID = 'tool-timeline-row-pin-slot';
@@ -36,6 +37,8 @@ export const ToolTimelineRowHeader = React.memo(function ToolTimelineRowHeader(p
     title: string;
     subtitle?: string | null;
     statusText?: string | null;
+    /** Set when the person answered a prompt for this call: a green `[User granted]` or red `[User denied]` prefix. */
+    permissionOutcome?: ToolPermissionOutcome | null;
     onPress?: (() => void) | null;
     canOpen?: boolean;
     onOpen?: (() => void) | null;
@@ -136,6 +139,15 @@ export const ToolTimelineRowHeader = React.memo(function ToolTimelineRowHeader(p
                     )}
                 </View>
                 <View style={styles.text}>
+                    {props.permissionOutcome ? (
+                        <Text
+                            testID={`tool-permission-outcome-${props.permissionOutcome}`}
+                            style={[styles.outcome, props.permissionOutcome === 'granted' ? styles.outcomeGranted : styles.outcomeDenied]}
+                            numberOfLines={1}
+                        >
+                            {`[${props.permissionOutcome === 'granted' ? t('toolView.userGranted') : t('toolView.userDenied')}] `}
+                        </Text>
+                    ) : null}
                     <Text
                         style={[styles.title, props.density === 'compact' ? styles.titleCompact : null]}
                         numberOfLines={1}
@@ -261,6 +273,18 @@ const styles = StyleSheet.create((theme, _runtime) => ({
         ...Typography.default('semiBold'),
         color: theme.colors.text.primary,
         flexShrink: 0,
+    },
+    outcome: {
+        fontSize: 13,
+        lineHeight: 20,
+        flexShrink: 0,
+        ...Typography.default('semiBold'),
+    },
+    outcomeGranted: {
+        color: theme.colors.state.success.foreground,
+    },
+    outcomeDenied: {
+        color: theme.colors.state.danger.foreground,
     },
     titleCompact: {
         fontSize: 13,

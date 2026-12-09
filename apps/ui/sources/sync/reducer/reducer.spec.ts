@@ -944,6 +944,41 @@ describe('reducer', () => {
             expect(toolMessage?.tool?.permission?.status).toBe('approved');
         });
 
+        it('carries who settled a permission request onto the tool call, whichever arrives first', () => {
+            const ids = ['by-user', 'by-mode', 'by-user-denied', 'older'] as const;
+            const toolCalls = () => ids.map((id) => ({
+                id: `msg-${id}`, localId: null, createdAt: 1000, role: 'agent' as const, isSidechain: false,
+                content: [{ type: 'tool-call' as const, id, name: 'Bash', input: { command: id }, description: null, uuid: `uuid-${id}`, parentUUID: null }],
+            }));
+            const settled = (id: string, status: 'approved' | 'denied', decidedBy?: 'user' | 'automatic') => ({
+                tool: 'Bash', arguments: { command: id }, createdAt: 1000, completedAt: 1200, status, ...(decidedBy ? { decidedBy } : {}),
+            });
+            const agentState = () => ({
+                completedRequests: {
+                    'by-user': settled('by-user', 'approved', 'user'),
+                    'by-mode': settled('by-mode', 'approved', 'automatic'),
+                    'by-user-denied': settled('by-user-denied', 'denied', 'user'),
+                    'older': settled('older', 'approved'),
+                },
+            });
+            const expectDecisions = (state: ReturnType<typeof createReducer>) => {
+                const permissionOf = (id: string) => state.messages.get(state.toolIdToMessageId.get(id)!)?.tool?.permission;
+                expect(permissionOf('by-user')?.decidedBy).toBe('user');
+                expect(permissionOf('by-user-denied')?.decidedBy).toBe('user');
+                expect(permissionOf('by-mode')?.decidedBy).toBe('automatic');
+                expect(permissionOf('older')?.decidedBy).toBeUndefined();
+            };
+
+            const toolFirst = createReducer();
+            reducer(toolFirst, toolCalls());
+            reducer(toolFirst, [], agentState());
+            expectDecisions(toolFirst);
+
+            const together = createReducer();
+            reducer(together, toolCalls(), agentState());
+            expectDecisions(together);
+        });
+
         it('does not cancel pending permission gates on ready events', () => {
             const state = createReducer();
 

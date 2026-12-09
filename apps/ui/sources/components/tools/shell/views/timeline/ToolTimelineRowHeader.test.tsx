@@ -27,6 +27,7 @@ installToolShellCommonModuleMocks({
                     textSecondary: '#777',
                     surfacePressedOverlay: '#333',
                     text: '#111',
+                    state: { success: { foreground: '#0a7d2c' }, danger: { foreground: '#c0262d' } },
                 },
             },
         });
@@ -98,6 +99,35 @@ describe('ToolTimelineRowHeader', () => {
     afterEach(() => {
         standardCleanup();
         ioniconPropsState.length = 0;
+    });
+
+    it('prefixes the title with a green [User granted] or red [User denied] when the person decided', async () => {
+        const { ToolTimelineRowHeader } = await import('./ToolTimelineRowHeader');
+        const colourOf = (style: unknown) => ([] as any[]).concat(style).flat(Infinity).map((entry) => entry?.color).filter(Boolean).pop();
+
+        const granted = await renderScreen(
+            <ToolTimelineRowHeader density="compact" icon={React.createElement('Text', null, 'ICON')} title="Terminal(cmd: git)" permissionOutcome="granted" />,
+        );
+        const grantedLabel = granted.findByTestId('tool-permission-outcome-granted');
+        expect(grantedLabel).toBeTruthy();
+        expect(([] as any[]).concat(grantedLabel!.props.children).join('')).toBe('[toolView.userGranted] ');
+        expect(colourOf(grantedLabel!.props.style)).toBe('#0a7d2c');
+
+        const denied = await renderScreen(
+            <ToolTimelineRowHeader density="compact" icon={React.createElement('Text', null, 'ICON')} title="Terminal(cmd: rm)" permissionOutcome="denied" />,
+        );
+        const deniedLabel = denied.findByTestId('tool-permission-outcome-denied');
+        expect(([] as any[]).concat(deniedLabel!.props.children).join('')).toBe('[toolView.userDenied] ');
+        expect(colourOf(deniedLabel!.props.style)).toBe('#c0262d');
+    });
+
+    it('adds no prefix when nobody was asked', async () => {
+        const { ToolTimelineRowHeader } = await import('./ToolTimelineRowHeader');
+        const none = await renderScreen(
+            <ToolTimelineRowHeader density="compact" icon={React.createElement('Text', null, 'ICON')} title="Terminal(cmd: ls)" permissionOutcome={null} />,
+        );
+        expect(none.findByTestId('tool-permission-outcome-granted')).toBeFalsy();
+        expect(none.findByTestId('tool-permission-outcome-denied')).toBeFalsy();
     });
 
     it('shows an open action button with arrow-square-out icon when canOpen is true', async () => {

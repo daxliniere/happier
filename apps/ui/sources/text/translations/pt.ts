@@ -7624,6 +7624,8 @@ export const pt: TranslationStructure = {
 
   toolView: {
     open: "Abrir detalhes",
+    userGranted: "Concedido pelo usuário",
+    userDenied: "Negado pelo usuário",
     expand: "Expandir/recolher",
     input: "Entrada",
     output: "Saída",

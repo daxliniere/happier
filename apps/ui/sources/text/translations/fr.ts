@@ -7079,6 +7079,8 @@ export const fr: TranslationStructure = {
 
     toolView: {
         open: 'Voir les détails',
+        userGranted: 'Accordé par l\'utilisateur',
+        userDenied: 'Refusé par l\'utilisateur',
         expand: 'Développer/réduire',
         input: 'Entrée',
         output: 'Sortie',

@@ -372,6 +372,8 @@ const AgentStateObjectSchema = z.object({
             .nullish()
             .catch(undefined),
         updatedPermissions: z.any().optional(),
+        // Written by newer agents; an unknown value is ignored so older history and clients keep working.
+        decidedBy: z.enum(['user', 'automatic']).optional().catch(undefined),
     }).passthrough()).nullish(),
     /**
      * Optional agent capabilities negotiated via agentState.
