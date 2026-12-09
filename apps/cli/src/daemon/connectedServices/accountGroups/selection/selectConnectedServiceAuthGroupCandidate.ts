@@ -701,11 +701,14 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     const freshQuotaSnapshot = isFreshQuotaSnapshot(state?.quotaSnapshot, params.nowMs, params.quotaFreshnessMs)
       ? state?.quotaSnapshot ?? null
       : null;
-    const currentWindowLastKnownSnapshot = !freshQuotaSnapshot && !acceptLastKnownQuota && params.switchReason === 'soft_threshold'
+    const softSwitchEvidence = !acceptLastKnownQuota && params.switchReason === 'soft_threshold';
+    const currentWindowLastKnownSnapshot = !freshQuotaSnapshot && softSwitchEvidence
       ? resolveCurrentWindowLastKnownQuotaSnapshot(state?.quotaSnapshot, params.nowMs)
       : null;
     const observedQuotaSnapshot = freshQuotaSnapshot
       ?? (acceptLastKnownQuota ? state?.quotaSnapshot ?? null : currentWindowLastKnownSnapshot);
+    // A deferred probe does not withhold evidence a soft switch can already use, fresh or not.
+    const hasSoftSwitchEvidence = softSwitchEvidence && observedQuotaSnapshot !== null;
     const quotaSnapshot = acceptLastKnownQuota
       ? ageElapsedExhaustedAllowances(observedQuotaSnapshot, params.nowMs) : observedQuotaSnapshot;
     const effectiveState = reconcileMemberRuntimeStateWithFreshQuotaEvidence({
@@ -727,7 +730,7 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       continue;
     }
     const probeRetryAtMs = params.quotaProbeDeferredUntilMsByProfileId?.get(member.profileId);
-    if (!acceptLastKnownQuota && !currentWindowLastKnownSnapshot
+    if (!acceptLastKnownQuota && !hasSoftSwitchEvidence
       && probeRetryAtMs !== undefined && probeRetryAtMs > params.nowMs) {
       excluded.push({ profileId: member.profileId, reason: 'quota_probe_deferred', retryAtMs: probeRetryAtMs });
       decisionTraceCandidates.push({ profileId: member.profileId, decision: 'excluded',

@@ -1644,6 +1644,13 @@ describe('soft-threshold candidates with last-known quota from the current windo
     expect(result.selected?.profileId).toBe('other');
   });
 
+  it('does not exclude a fresh reading that would be admitted once stale, while probes are deferred', () => {
+    const result = select(weekly(12, 1_000, 12 * HOUR), {
+      quotaProbeDeferredUntilMsByProfileId: new Map([['other', nowMs + 15 * 60_000]]),
+    });
+    expect(result.selected?.profileId).toBe('other');
+  });
+
   it('rejects a stale reading from a window that has already reset', () => {
     const result = select(weekly(12, 2 * HOUR, -HOUR));
     expect(result.selected).toBeNull();
