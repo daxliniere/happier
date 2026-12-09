@@ -272,6 +272,7 @@ function readResetAtMs(
     recovery: SessionUsageLimitRecoveryV1 | null | undefined,
 ): number | null {
     if (typeof recovery?.resetAtMs === 'number') return recovery.resetAtMs;
+    if (recovery && isActiveRecovery(recovery) && recovery.selectedAuth.kind === 'group') return null;
     const resetAtMs = issue.usageLimit?.resetAtMs;
     return typeof resetAtMs === 'number' ? resetAtMs : null;
 }
@@ -507,10 +508,11 @@ export function buildSessionUsageLimitRecoveryPresentation(
     }
 
     const resetAtMs = readResetAtMs(params.issue, params.recovery);
+    const readinessResetAtMs = params.recovery?.selectedAuth.kind === 'group' ? null : resetAtMs;
     const switchedAccountReady = params.selectedAccountClearsLimit === true;
     const ready = switchedAccountReady || isReadyForResume({
         operationStatus: params.operationStatus,
-        resetAtMs,
+        resetAtMs: readinessResetAtMs,
         nowMs: params.nowMs,
         hasInterruptedWorkToResume: params.hasInterruptedWorkToResume,
     });
@@ -611,9 +613,10 @@ export function buildSessionUsageLimitStatusBadgePresentation(
         operationStatus: params.operationStatus,
         recoveryStatus: params.recovery?.status,
     });
+    const readinessResetAtMs = params.recovery?.selectedAuth.kind === 'group' ? null : resetAtMs;
     const label = params.selectedAccountClearsLimit === true || isReadyForResume({
         operationStatus: params.operationStatus,
-        resetAtMs,
+        resetAtMs: readinessResetAtMs,
         nowMs: params.nowMs,
         hasInterruptedWorkToResume: params.hasInterruptedWorkToResume,
     })

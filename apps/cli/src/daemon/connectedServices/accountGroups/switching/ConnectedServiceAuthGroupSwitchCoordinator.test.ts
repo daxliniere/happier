@@ -1234,6 +1234,7 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
         memberStatesByProfileId: new Map([
           ['backup', {
             providerResetsAtMs: 5_000,
+            providerLimitResetAtMs: 5_000,
             quotaSnapshot: {
               capturedAtMs: 900,
               exhausted: true,
@@ -1256,7 +1257,7 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       retryAtMs: 5_000,
       excluded: [
         { profileId: 'primary', reason: 'current_active' },
-        { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 5_000 },
+        { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 5_000, quotaResetAtMs: 5_000 },
       ],
       diagnostics: {
         decisionTrace: {
@@ -2703,6 +2704,7 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       memberStatesByProfileId: new Map([
         ['backup', {
           providerResetsAtMs: 5_000,
+          providerLimitResetAtMs: 5_000,
           quotaSnapshot: {
             capturedAtMs: 900,
             exhausted: true,
@@ -2746,7 +2748,7 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       retryAtMs: 5_000,
       excluded: [
         { profileId: 'primary', reason: 'current_active' },
-        { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 5_000 },
+        { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 5_000, quotaResetAtMs: 5_000 },
       ],
       diagnostics: {
         decisionTrace: expect.objectContaining({
@@ -2775,7 +2777,7 @@ describe('ConnectedServiceAuthGroupSwitchCoordinator', () => {
       retryAtMs: 5_000,
       excluded: [
         { profileId: 'primary', reason: 'current_active' },
-        { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 5_000 },
+        { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 5_000, quotaResetAtMs: 5_000 },
       ],
       diagnostics: {
         decisionTrace: expect.objectContaining({

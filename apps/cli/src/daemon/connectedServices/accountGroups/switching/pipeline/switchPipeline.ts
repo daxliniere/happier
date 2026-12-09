@@ -242,6 +242,7 @@ export type ConnectedServiceAuthGroupSwitchResult =
         profileId: string;
         reason: string;
         retryAtMs?: number | null;
+        quotaResetAtMs?: number | null;
       }>>;
       diagnostics?: ConnectedServiceAuthGroupSwitchDecisionDiagnostics;
     }>

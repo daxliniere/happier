@@ -80,6 +80,7 @@ export type RuntimeAuthRecoveryIntent = Readonly<{
   status: RuntimeAuthRecoveryIntentStatus;
   armedAtMs: number;
   nextRetryAtMs: number | null;
+  effectiveResetAtMs?: number | null;
   attemptCount: number;
   maxAttempts: number;
   // S2 degraded-retry track. Degraded lifecycle/endpoint-unavailable outcomes
@@ -288,6 +289,10 @@ function normalizeIntent(value: unknown): RuntimeAuthRecoveryIntent | null {
         return [{ attemptId, transition, transcriptEvent: parsedEvent.data }];
       })
     : [];
+  const effectiveResetAtMs = value.effectiveResetAtMs === null
+    ? null
+    : readNonNegativeNumber(value.effectiveResetAtMs);
+  const hasEffectiveResetAtMs = value.effectiveResetAtMs === null || effectiveResetAtMs !== null;
   return {
     v: value.v,
     ...(readString(value.attemptId) ? { attemptId: readString(value.attemptId) as string } : {}),
@@ -301,6 +306,7 @@ function normalizeIntent(value: unknown): RuntimeAuthRecoveryIntent | null {
     status: value.status,
     armedAtMs,
     nextRetryAtMs,
+    ...(hasEffectiveResetAtMs ? { effectiveResetAtMs } : {}),
     attemptCount,
     maxAttempts,
     ...(readNonNegativeNumber(value.degradedAttemptCount) === null
@@ -1008,6 +1014,11 @@ function mergeRuntimeAuthRecoveryIntent(
     nextRetryAtMs: sameEvidence
       ? previous.nextRetryAtMs ?? next.nextRetryAtMs
       : mergeRuntimeAuthNextRetryAtMs(previous, next),
+    ...('effectiveResetAtMs' in next
+      ? { effectiveResetAtMs: next.effectiveResetAtMs ?? null }
+      : 'effectiveResetAtMs' in previous
+        ? { effectiveResetAtMs: previous.effectiveResetAtMs ?? null }
+        : {}),
     attemptCount: previous.attemptCount,
     maxAttempts: Math.min(previous.maxAttempts, next.maxAttempts),
     terminalAtMs: isTerminalRuntimeAuthRecoveryStatus(previous.status)
@@ -1114,6 +1125,24 @@ function mergeRuntimeAuthWakeNextRetryAtMs(
   return Math.min(current.nextRetryAtMs, next.nextRetryAtMs);
 }
 
+function mergeRuntimeAuthWakeEffectiveResetAtMs(
+  current: RuntimeAuthRecoveryIntent,
+  base: RuntimeAuthRecoveryIntent,
+  next: RuntimeAuthRecoveryIntent,
+): number | null | undefined {
+  const currentHasReset = 'effectiveResetAtMs' in current;
+  const baseHasReset = 'effectiveResetAtMs' in base;
+  if (
+    currentHasReset
+    && (!baseHasReset || current.effectiveResetAtMs !== base.effectiveResetAtMs)
+  ) {
+    return current.effectiveResetAtMs ?? null;
+  }
+  if ('effectiveResetAtMs' in next) return next.effectiveResetAtMs ?? null;
+  if (currentHasReset) return current.effectiveResetAtMs ?? null;
+  return undefined;
+}
+
 function mergeRuntimeAuthRecoveryWakeWrite(input: Readonly<{
   current: RuntimeAuthRecoveryIntent | null;
   base: RuntimeAuthRecoveryIntent;
@@ -1129,6 +1158,7 @@ function mergeRuntimeAuthRecoveryWakeWrite(input: Readonly<{
   }
   if (hasSameRuntimeAuthFailureFields(input.current, input.base)) return input.next;
   const keepLatestFailureMessage = input.reason === 'waiting' || input.reason === 'delayed';
+  const effectiveResetAtMs = mergeRuntimeAuthWakeEffectiveResetAtMs(input.current, input.base, input.next);
   return {
     ...input.next,
     switchesThisTurn: input.current.switchesThisTurn,
@@ -1140,6 +1170,7 @@ function mergeRuntimeAuthRecoveryWakeWrite(input: Readonly<{
     attemptCount: Math.max(input.current.attemptCount, input.next.attemptCount),
     maxAttempts: Math.min(input.current.maxAttempts, input.next.maxAttempts),
     nextRetryAtMs: mergeRuntimeAuthWakeNextRetryAtMs(input.current, input.next),
+    ...(effectiveResetAtMs === undefined ? {} : { effectiveResetAtMs }),
     pendingTargetProfileId: input.next.pendingTargetProfileId ?? input.current.pendingTargetProfileId ?? null,
     pendingTargetGeneration: input.next.pendingTargetGeneration ?? input.current.pendingTargetGeneration ?? null,
   };
@@ -1467,6 +1498,7 @@ export class RuntimeAuthRecoveryScheduler {
               intent: {
                 ...intent,
                 status: 'resumed_awaiting_proof',
+                effectiveResetAtMs: null,
                 attemptCount: rollbackAttempt ? Math.max(0, intent.attemptCount - 1) : intent.attemptCount,
                 ...(coalescedReplay ? { coalescedReplayCount: coalescedReplayCount + 1 } : {}),
                 pendingTargetProfileId: pendingTarget?.activeProfileId ?? intent.pendingTargetProfileId ?? null,
@@ -1512,6 +1544,10 @@ export class RuntimeAuthRecoveryScheduler {
               status: 'wait',
               nextRetryAtMs: disposition.nextRetryAtMs,
               lastError: disposition.reason,
+              intent: {
+                ...intent,
+                effectiveResetAtMs: disposition.resetAtMs,
+              },
               exhaustOnMaxAttempt: false,
             };
           }
@@ -2034,6 +2070,7 @@ export class RuntimeAuthRecoveryScheduler {
       status: 'waiting',
       attemptCount,
       nextRetryAtMs,
+      effectiveResetAtMs: disposition.resetAtMs,
       lastError: disposition.reason,
     });
     const settlement = await this.scheduler.upsertConditionallyByKey({
@@ -2078,6 +2115,7 @@ export class RuntimeAuthRecoveryScheduler {
     const waiting: RuntimeAuthRecoveryIntent = {
       ...intent,
       status: 'resumed_awaiting_proof',
+      effectiveResetAtMs: null,
       nextRetryAtMs,
       lastError: RUNTIME_AUTH_RECOVERY_UNPROVEN_PROVIDER_OUTCOME_ERROR,
       pendingTargetProfileId: pendingTarget?.activeProfileId ?? intent.pendingTargetProfileId ?? null,

@@ -265,6 +265,98 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     } finally { scheduler.dispose(); }
   });
 
+  it.each([40_000, null])('hydrates effective reset value %s across the persisted JSON boundary', (effectiveResetAtMs) => {
+    const failure = classificationFor({ serviceId: 'claude-subscription', groupId: 'claude-pool', profileId: 'ai1',
+      groupGeneration: 1, credentialRevision: 'csr_aaaaaaaaaaaaaaaaaaaaaa', resetsAtMs: 100_000 });
+    const key = buildRuntimeAuthRecoveryKey({ sessionId: `effective-reset-${effectiveResetAtMs}`, ...failure });
+    const durableStore = createSerializedRecoveryStore([[key, {
+      v: 2, attemptId: 'runtime-auth-attempt:effective-reset', lastSettledTransition: 'working',
+      sessionId: `effective-reset-${effectiveResetAtMs}`, serviceId: 'claude-subscription', profileId: 'ai1', groupId: 'claude-pool',
+      resumePromptMode: 'off', status: 'waiting', armedAtMs: 1_000, nextRetryAtMs: 50_000,
+      effectiveResetAtMs,
+      attemptCount: 0, maxAttempts: 5, switchesThisTurn: 0, classification: failure,
+      failurePhase: 'handler', failureReason: 'source_tuple_superseded', lastError: 'no_eligible_member',
+      lastErrorClassification: { kind: 'rate_limited', retryable: true }, terminalAtMs: null, terminalReason: null,
+    }]]);
+    const scheduler = new RuntimeAuthRecoveryScheduler({ durableStore, nowMs: () => 2_000,
+      recover: async () => ({ status: 'credential_refreshed' }) });
+    try {
+      expect(scheduler.hydratePassive()).toEqual([expect.objectContaining({ effectiveResetAtMs })]);
+    } finally { scheduler.dispose(); }
+  });
+
+  it('clears the exact pool reset when a durable wait becomes a provider-outcome proof wait', async () => {
+    let recoveries = 0;
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1_000, jitterMs: () => 0,
+      recover: async () => recoveries++ === 0
+        ? {
+            status: 'no_eligible_member' as const,
+            generation: 12,
+            groupExhausted: true,
+            retryAtMs: 9_000,
+            excluded: [{ profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 9_000, quotaResetAtMs: 8_000 }],
+          }
+        : { status: 'credential_refreshed' as const, activeProfileId: 'backup', generation: 13 },
+    });
+    const recoveryKey = buildRuntimeAuthRecoveryKey({
+      sessionId: 'proof-transition', serviceId: 'openai-codex', profileId: 'primary', groupId: 'team',
+    });
+    try {
+      await scheduler.beginClassifiedFailure({
+        sessionId: 'proof-transition', switchesThisTurn: 0, classification: classificationFor({ resetsAtMs: null }),
+      });
+      await scheduler.wakeByKey({ recoveryKey, reason: 'manual' });
+      expect(scheduler.readByKey(recoveryKey)).toMatchObject({ status: 'waiting', effectiveResetAtMs: 8_000 });
+      await scheduler.wakeByKey({ recoveryKey, reason: 'manual' });
+      expect(scheduler.readByKey(recoveryKey)).toMatchObject({
+        status: 'resumed_awaiting_proof', effectiveResetAtMs: null,
+      });
+    } finally { scheduler.dispose(); }
+  });
+
+  it('preserves a proof wait explicit reset clear when duplicate intake races the wake write', async () => {
+    let recoveries = 0;
+    let nestedIntake = false;
+    const classification = classificationFor({ resetsAtMs: null });
+    const recoveryKey = buildRuntimeAuthRecoveryKey({
+      sessionId: 'proof-transition-race', serviceId: 'openai-codex', profileId: 'primary', groupId: 'team',
+    });
+    let scheduler!: RuntimeAuthRecoveryScheduler;
+    scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1_000, jitterMs: () => 0,
+      recover: async () => {
+        if (recoveries++ === 0) {
+          return {
+            status: 'no_eligible_member' as const,
+            generation: 12,
+            groupExhausted: true,
+            retryAtMs: 9_000,
+            excluded: [{ profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 9_000, quotaResetAtMs: 8_000 }],
+          };
+        }
+        if (!nestedIntake) {
+          nestedIntake = true;
+          await scheduler.beginClassifiedFailure({
+            sessionId: 'proof-transition-race', switchesThisTurn: 0, classification,
+          });
+        }
+        return { status: 'credential_refreshed' as const, activeProfileId: 'backup', generation: 13 };
+      },
+    });
+    try {
+      await scheduler.beginClassifiedFailure({
+        sessionId: 'proof-transition-race', switchesThisTurn: 0, classification,
+      });
+      await scheduler.wakeByKey({ recoveryKey, reason: 'manual' });
+      expect(scheduler.readByKey(recoveryKey)).toMatchObject({ status: 'waiting', effectiveResetAtMs: 8_000 });
+      await scheduler.wakeByKey({ recoveryKey, reason: 'manual' });
+      expect(scheduler.readByKey(recoveryKey)).toMatchObject({
+        status: 'resumed_awaiting_proof', effectiveResetAtMs: null,
+      });
+    } finally { scheduler.dispose(); }
+  });
+
   it.each([
     { reason: 'deadline_exceeded', retryAtMs: undefined },
     { reason: 'probe_unavailable', retryAtMs: 90_000 },
@@ -2007,7 +2099,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
         generation: 12,
         groupExhausted: true,
         retryAtMs: 9_000,
-        excluded: [],
+        excluded: [{ profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 12_000, quotaResetAtMs: 8_000 }],
       }),
       recordDiagnostic: (event) => {
         diagnostics.push(event);
@@ -2042,6 +2134,7 @@ describe('RuntimeAuthRecoveryScheduler', () => {
       profileId: 'primary',
       groupId: 'team',
       nextRetryAtMs: 9_000,
+      effectiveResetAtMs: 8_000,
       lastError: 'no_eligible_member',
       attemptCount: 1,
     });

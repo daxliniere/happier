@@ -15,6 +15,7 @@ const CONNECTED_SERVICE_MEMBER_RUNTIME_BLOCKER_CLEAR_KEYS = [
     'planUnavailableUntilMs',
     'modelUnavailableUntilMsByModelId',
     'validationBlockedUntilMs',
+    'providerLimitResetAtMs',
     'credentialHealthStatus',
     'autoDisabledReason',
     'lastFailureKind',

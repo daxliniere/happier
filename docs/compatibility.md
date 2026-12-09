@@ -626,9 +626,13 @@ an explicit allowance identity can be excluded by the pool selection.
 The existing V1 runtime-auth recovery event's `cancelled` carrier also contains
 terminal policy outcomes. Its existing `reason` distinguishes explicit
 cancellation from recovery that stopped without an automatic retry. Current
-readers use the shared protocol interpretation; no new event enum or persisted
-recovery state is introduced. Primary-session failures remain visible even when
-independently owned background runs continue.
+readers use the shared protocol interpretation; no new event enum is introduced.
+Runtime-auth recovery intents add optional daemon-local `effectiveResetAtMs`
+presentation evidence. Explicit `null` means no exact provider reset is known;
+absence denotes a legacy intent whose projection falls back to the failed
+classification's reset. The session metadata schema and wire shape are unchanged,
+and older daemon readers ignore the additive field. Primary-session failures
+remain visible even when independently owned background runs continue.
 
 ### Failed-request account attribution (development)
 
@@ -643,7 +647,12 @@ an identity that was already recorded incorrectly.
 
 Member runtime state adds optional `lastFailureProviderLimitId` so fresh positive
 quota evidence can be matched to the failed allowance. Absence retains the
-conservative account-level rule. Existing freshness and policy cooldown govern
+conservative account-level rule. It also adds optional `providerLimitResetAtMs`
+for a provider-declared reset of the blocking limit, separate from the ordinary
+allowance-window `providerResetsAtMs` recovery signal. New writers preserve both
+facts; new readers use only the failure-associated value as exact reset evidence.
+When the new field is absent, the dual-use legacy `providerResetsAtMs` window
+remains non-exact. Existing freshness and policy cooldown govern
 clearing failure-derived blockers; the soft-switch freshness gate is unchanged.
 These are additive daemon/member-state facts, with no new server operation or
 recovery event version.
