@@ -6,6 +6,11 @@ type MutableRef<T> = { current: T };
 export type TranscriptPrependOlderLoadOptions = Readonly<{
     loadingIndicatorDelayMs?: number;
     preservePrependViewport?: boolean;
+    /**
+     * Answer `in_flight` (instead of null) when another page is already loading, for a caller
+     * that must wait for it rather than treat the silence as "nothing more to load".
+     */
+    reportInFlight?: boolean;
     showLoadingIndicator?: boolean;
 }>;
 
@@ -42,7 +47,7 @@ export async function runTranscriptPrependOlderLoad(params: Readonly<{
         if (params.loadOlderInFlight.current && showLoadingIndicator && options.loadingIndicatorDelayMs === 0) {
             params.showOlderLoadSpinner();
         }
-        return null;
+        return options.reportInFlight === true ? { loaded: 0, hasMore: true, status: 'in_flight' } : null;
     }
     params.loadOlderInFlight.current = true;
     const loadingIndicatorDelayMs = typeof options.loadingIndicatorDelayMs === 'number' && Number.isFinite(options.loadingIndicatorDelayMs)
