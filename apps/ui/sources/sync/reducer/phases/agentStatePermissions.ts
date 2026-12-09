@@ -338,7 +338,8 @@ export function runAgentStatePermissionsPhase(params: Readonly<{
                             message.tool.permission?.reason !== completed.reason ||
                             message.tool.permission?.mode !== completed.mode ||
                             !equalOptionalStringArrays(message.tool.permission?.allowedTools, getCompletedAllowedTools(completed)) ||
-                            message.tool.permission?.decision !== completed.decision;
+                            message.tool.permission?.decision !== completed.decision ||
+                            message.tool.permission?.decidedBy !== completed.decidedBy;
 
                         if (!needsUpdate) {
                             continue;
@@ -355,6 +356,7 @@ export function runAgentStatePermissionsPhase(params: Readonly<{
                                 mode: completed.mode || undefined,
                                 allowedTools: getCompletedAllowedTools(completed),
                                 decision: completed.decision || undefined,
+                                decidedBy: completed.decidedBy,
                                 reason: completed.reason || undefined
                             };
                             hasChanged = true;
@@ -367,6 +369,7 @@ export function runAgentStatePermissionsPhase(params: Readonly<{
                             message.tool.permission.mode = completed.mode || undefined;
                             message.tool.permission.allowedTools = getCompletedAllowedTools(completed);
                             message.tool.permission.decision = completed.decision || undefined;
+                            message.tool.permission.decidedBy = completed.decidedBy;
                             if (completed.reason) {
                                 message.tool.permission.reason = completed.reason;
                             }
@@ -429,7 +432,8 @@ export function runAgentStatePermissionsPhase(params: Readonly<{
                             reason: completed.reason || undefined,
                             mode: completed.mode || undefined,
                             allowedTools: getCompletedAllowedTools(completed),
-                            decision: completed.decision || undefined
+                            decision: completed.decision || undefined,
+                            decidedBy: completed.decidedBy
                         });
 
                         if (hasChanged) {
@@ -449,7 +453,8 @@ export function runAgentStatePermissionsPhase(params: Readonly<{
                             createdAt: completed.createdAt || Date.now(),
                             completedAt: completed.completedAt || undefined,
                             status: completed.status,
-                            reason: completed.reason || undefined
+                            reason: completed.reason || undefined,
+                            decidedBy: completed.decidedBy
                         });
                         continue;
                     }
@@ -495,7 +500,8 @@ export function runAgentStatePermissionsPhase(params: Readonly<{
                             reason: completed.reason || undefined,
                             mode: completed.mode || undefined,
                             allowedTools: getCompletedAllowedTools(completed),
-                            decision: completed.decision || undefined
+                            decision: completed.decision || undefined,
+                            decidedBy: completed.decidedBy
                         }
                     };
 
@@ -524,7 +530,8 @@ export function runAgentStatePermissionsPhase(params: Readonly<{
                         reason: completed.reason || undefined,
                         mode: completed.mode || undefined,
                         allowedTools: getCompletedAllowedTools(completed),
-                        decision: completed.decision || undefined
+                        decision: completed.decision || undefined,
+                        decidedBy: completed.decidedBy
                     });
 
                     changed.add(mid);

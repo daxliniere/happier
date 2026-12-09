@@ -7095,6 +7095,8 @@ export const de: TranslationStructure = {
 
     toolView: {
         open: 'Details öffnen',
+        userGranted: 'Vom Nutzer erlaubt',
+        userDenied: 'Vom Nutzer abgelehnt',
         expand: 'Expand/collapse',
         input: 'Eingabe',
         output: 'Ausgabe',

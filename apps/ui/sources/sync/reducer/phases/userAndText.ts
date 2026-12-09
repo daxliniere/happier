@@ -378,6 +378,7 @@ export function runUserAndTextPhase(params: Readonly<{
                             mode: permission.mode,
                             allowedTools: permission.allowedTools ?? permission.allowTools,
                             decision: permission.decision,
+                            decidedBy: permission.decidedBy,
                         };
 
                         if (permission.status !== 'approved') {

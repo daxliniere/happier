@@ -13,6 +13,7 @@ import { useSetting } from '@/sync/domains/state/storage';
 import { ToolInlineBody } from '@/components/tools/shell/views/ToolInlineBody';
 import { TranscriptCollapsible } from '@/components/sessions/transcript/motion/TranscriptCollapsible';
 import { buildToolHeaderModel } from '@/components/tools/shell/presentation/buildToolHeaderModel';
+import { resolveToolPermissionOutcome } from '@/components/tools/shell/presentation/resolveToolPermissionDecisionLabel';
 import { deriveToolTimelineDensity } from '@/components/tools/normalization/policy/deriveToolTimelineDensity';
 import { resolveToolStatusIndicatorKind } from '@/components/tools/shell/presentation/resolveToolStatusIndicatorKind';
 import {
@@ -343,6 +344,7 @@ export const ToolTimelineRow = React.memo((props: {
                 title={title}
                 subtitle={headerSubtitle}
                 statusText={headerStatusText}
+                permissionOutcome={resolveToolPermissionOutcome(toolForRendering)}
                 onPress={onPress}
                 canOpen={canOpen}
                 onOpen={handleOpen}

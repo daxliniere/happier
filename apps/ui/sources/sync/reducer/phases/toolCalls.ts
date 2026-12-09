@@ -171,7 +171,8 @@ export function runToolCallsPhase(params: Readonly<{
                                 mode: permission.mode,
                                 allowedTools: permission.allowedTools,
                                 suggestions: permission.suggestions,
-                                decision: permission.decision
+                                decision: permission.decision,
+                                decidedBy: permission.decidedBy
                             };
 
                             // Update state based on permission status

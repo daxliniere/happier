@@ -7094,6 +7094,8 @@ deps: {
 
     toolView: {
         open: 'Obrir detalls',
+        userGranted: 'Concedit per l\'usuari',
+        userDenied: 'Denegat per l\'usuari',
         expand: 'Expandir/contraure',
         input: 'Entrada',
         output: 'Sortida',

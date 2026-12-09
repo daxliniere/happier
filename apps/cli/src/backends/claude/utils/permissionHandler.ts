@@ -56,7 +56,9 @@ import { buildAskUserQuestionAnswersForClaude } from './askUserQuestionAnswersFo
 import { normalizeClaudeAskUserQuestionInputForPublication } from './normalizeClaudeAskUserQuestionInput';
 import { clearClaudePlanModeMetadataBestEffort } from './clearPlanModeMetadataBestEffort';
 
-type PermissionResponse = PermissionRpcPayload;
+// `decidedBy` is set only by this handler's own code paths. A response that arrives over the session RPC never
+// carries it, which is how an answer from the person looking at the prompt is told from a mode or rule.
+type PermissionResponse = PermissionRpcPayload & { decidedBy?: 'automatic' };
 
 function isInteractiveTool(toolName: string): boolean {
     return (
@@ -180,7 +182,7 @@ export class PermissionHandler {
         for (const id of idsToApprove) {
             const context = this.permissionCoordinator.getResponseContext(id);
             if (!context || context.status !== 'live') continue;
-            this.applyPermissionResponse({ id, approved: true });
+            this.applyPermissionResponse({ id, approved: true, decidedBy: 'automatic' });
         }
     }
 
@@ -303,7 +305,7 @@ export class PermissionHandler {
     }
 
     approveToolCall(toolCallId: string, opts?: { answers?: StructuredQuestionAnswersV1 }): void {
-        this.applyPermissionResponse({ id: toolCallId, approved: true, structuredAnswersV1: opts?.answers });
+        this.applyPermissionResponse({ id: toolCallId, approved: true, structuredAnswersV1: opts?.answers, decidedBy: 'automatic' });
     }
 
     private async tryHandlePermissionRpc(message: PermissionResponse): Promise<boolean> {
@@ -553,7 +555,7 @@ export class PermissionHandler {
         for (const id of idsToApprove) {
             const context = this.permissionCoordinator.getResponseContext(id);
             if (!context || context.status !== 'live') continue;
-            this.applyPermissionResponse({ id, approved: true, mode });
+            this.applyPermissionResponse({ id, approved: true, mode, decidedBy: 'automatic' });
         }
     }
 
@@ -569,9 +571,10 @@ export class PermissionHandler {
             ...(typeof response.mode === 'string' ? { mode: response.mode } : {}),
             ...(Array.isArray(allowedTools) ? { allowedTools } : {}),
             ...(typeof updatedPermissions !== 'undefined' ? { updatedPermissions } : {}),
-            ...(response.structuredAnswersV1
-                ? { extraCompletedFields: { structuredAnswersV1: response.structuredAnswersV1 } }
-                : {}),
+            extraCompletedFields: {
+                decidedBy: response.decidedBy ?? 'user',
+                ...(response.structuredAnswersV1 ? { structuredAnswersV1: response.structuredAnswersV1 } : {}),
+            },
         };
 
         if (isAskUserQuestionToolName(context.toolName) && response.approved && response.structuredAnswersV1) {

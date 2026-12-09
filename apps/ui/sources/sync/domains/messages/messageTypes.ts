@@ -22,6 +22,8 @@ export type ToolCall = {
         mode?: string;
         allowedTools?: string[];
         decision?: 'approved' | 'approved_for_session' | 'approved_execpolicy_amendment' | 'denied' | 'abort';
+        /** Who settled the request: the person answering the prompt, or a mode, rule or earlier allowance. Absent on older history. */
+        decidedBy?: 'user' | 'automatic';
         date?: number;
         /**
          * Provider-suggested permission updates that can be applied by the user when approving.

@@ -208,6 +208,7 @@ type StoredPermission = {
     allowTools?: string[];
     suggestions?: unknown;
     decision?: 'approved' | 'approved_for_session' | 'approved_execpolicy_amendment' | 'denied' | 'abort';
+    decidedBy?: 'user' | 'automatic';
 };
 
 export type ReducerState = {

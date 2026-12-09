@@ -300,6 +300,27 @@ describe('CodexLikePermissionHandler', () => {
     expect(result.decision).toBe('approved');
   });
 
+  it('records that the person answered a held prompt, and that a mode or rule settled the rest', async () => {
+    const session = new FakeSession();
+    const handler = new CodexLikePermissionHandler({ session: session as any, logPrefix: '[Test]' });
+    handler.setPermissionMode('safe-yolo');
+
+    const held = handler.handleToolCall('held-1', 'Write', { path: '/tmp/x', content: 'hi' });
+    await session.rpcHandlerManager.handlers.get('permission')!({ id: 'held-1', approved: true, decision: 'approved' });
+    await held;
+    expect(session.agentState.completedRequests['held-1']?.decidedBy).toBe('user');
+
+    const denied = handler.handleToolCall('held-2', 'Write', { path: '/tmp/y', content: 'no' });
+    await session.rpcHandlerManager.handlers.get('permission')!({ id: 'held-2', approved: false, decision: 'denied' });
+    await denied;
+    expect(session.agentState.completedRequests['held-2']?.decidedBy).toBe('user');
+
+    handler.setPermissionMode('read-only');
+    await handler.handleToolCall('auto-1', 'Write', { path: '/tmp/z', content: 'blocked' });
+    await Promise.resolve();
+    expect(session.agentState.completedRequests['auto-1']?.decidedBy).toBe('automatic');
+  });
+
   it('resolves every duplicate same-id waiter from one permission response', async () => {
     const session = new FakeSession();
     const handler = new CodexLikePermissionHandler({ session: session as any, logPrefix: '[Test]' });

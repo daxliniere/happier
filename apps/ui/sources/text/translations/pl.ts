@@ -7516,6 +7516,8 @@ export const pl: TranslationStructure = {
 
   toolView: {
     open: "Otwórz szczegóły",
+    userGranted: "Zezwolone przez użytkownika",
+    userDenied: "Odrzucone przez użytkownika",
     expand: "Rozwiń/zwiń",
     input: "Wejście",
     output: "Wyjście",
