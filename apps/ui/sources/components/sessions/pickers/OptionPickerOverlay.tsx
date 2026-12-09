@@ -703,7 +703,8 @@ const stylesheet = StyleSheet.create((theme) => ({
         gap: 6,
     },
     listScroll: {
-        flex: 1,
+        flexGrow: 1,
+        flexShrink: 1,
         minHeight: 0,
     },
     listScrollContent: {

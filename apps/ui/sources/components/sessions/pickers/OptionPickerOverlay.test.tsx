@@ -783,6 +783,66 @@ describe('OptionPickerOverlay', () => {
         expect(gridInScroller).toBeTruthy();
     });
 
+    it('keeps selected model settings inside a bounded list viewport after changing selection', async () => {
+        const { OptionPickerOverlay, PickerDetailScrollFrameProvider } = await import('./OptionPickerOverlay');
+        const options = [
+            { value: 'default', label: 'Use CLI settings', description: 'Default model' },
+            { value: 'fast', label: 'Fast', description: 'Fast model' },
+            ...Array.from({ length: 18 }, (_, index) => ({
+                value: `model-${index}`,
+                label: `Model ${index}`,
+                description: 'Overflow fixture option',
+            })),
+        ];
+        const renderOverlay = (selectedValue: string) => (
+            <PickerDetailScrollFrameProvider value={400}>
+                <OptionPickerOverlay
+                    title="Models"
+                    effectiveLabel="Use CLI settings"
+                    notes={[]}
+                    options={options}
+                    selectedValue={selectedValue}
+                    emptyText="empty"
+                    canEnterCustomValue={false}
+                    selectedOptionControls={[{
+                        option: { id: 'context', name: 'Context', type: 'boolean', currentValue: 'true' },
+                        effectiveValue: 'true',
+                        isPending: false,
+                    }]}
+                    onSelect={() => {}}
+                />
+            </PickerDetailScrollFrameProvider>
+        );
+        const screen = await renderScreen(renderOverlay('default'));
+
+        await screen.pressByTestIdAsync('model-picker-overlay-option:fast');
+        await act(async () => {
+            screen.tree.update(renderOverlay('fast'));
+        });
+
+        const overlay = screen.findByTestId('model-picker-overlay') as ReactTestInstance;
+        const scroller = screen.findByTestId('model-picker-overlay-list-scroll') as ReactTestInstance;
+        const controls = screen.findByTestId('model-picker-overlay-option-controls:fast');
+        expect(overlay).toBeTruthy();
+        expect(scroller).toBeTruthy();
+        expect(controls).toBeTruthy();
+        expect(scroller.findAll(
+            (node: ReactTestInstance) => node?.props?.testID === 'model-picker-overlay-option-controls:fast',
+        )).toHaveLength(1);
+
+        const layout = measureNativeLayout(overlay, 390, 1);
+        try {
+            const overlayBounds = layout.rect(overlay);
+            const scrollerBounds = layout.rect(scroller);
+            expect(overlayBounds.height).toBeCloseTo(400, 5);
+            expect(scrollerBounds.height).toBeGreaterThan(0);
+            expect(scrollerBounds.top + scrollerBounds.height)
+                .toBeCloseTo(overlayBounds.top + overlayBounds.height, 3);
+        } finally {
+            layout.free();
+        }
+    });
+
     it('keeps the custom editor open across parent rerenders while the selected listed value has not changed yet', async () => {
         const onSubmitCustomValue = vi.fn();
         const onSelect = vi.fn();
