@@ -1602,3 +1602,59 @@ describe('provider credits keep spent accounts usable', () => {
     expect(selection.excluded).toContainEqual(expect.objectContaining({ profileId: 'credits-only', reason: 'quota_exhausted' }));
   });
 });
+
+describe('expiry_first rebalancing off a healthy active member', () => {
+  const HOUR = 3_600_000;
+  const nowMs = 1_000_000_000;
+  const weekly = (remainingPct: number, resetInMs: number | null): ConnectedServiceAuthGroupMemberRuntimeState => ({
+    quotaSnapshot: {
+      capturedAtMs: nowMs - 1_000,
+      effectiveMeterId: 'weekly',
+      effectiveRemainingPercent: remainingPct,
+      meters: [{
+        meterId: 'weekly', limitCategory: 'usage_limit', remainingPct,
+        resetAtMs: resetInMs === null ? null : nowMs + resetInMs, windowDurationMs: 7 * 24 * HOUR, providerLimitId: null,
+      }],
+    },
+  });
+  const select = (
+    states: Readonly<{ active: ConnectedServiceAuthGroupMemberRuntimeState; other: ConnectedServiceAuthGroupMemberRuntimeState }>,
+    policy: Partial<typeof basePolicy> = {},
+  ) => selectConnectedServiceAuthGroupCandidate({
+    nowMs,
+    quotaFreshnessMs: 60_000,
+    activeProfileId: 'active',
+    switchReason: 'soft_threshold',
+    allowCurrentProfileRetry: true,
+    policy: { ...basePolicy, strategy: 'expiry_first', softSwitchRemainingPercent: 0, ...policy },
+    members: [member('active', 1, 1), member('other', 2, 2)],
+    memberStatesByProfileId: new Map([['active', states.active], ['other', states.other]]),
+  });
+
+  it('moves to a member whose allowance resets sooner while the active member is still healthy', () => {
+    expect(select({ active: weekly(43, 5 * 24 * HOUR), other: weekly(12, 12 * HOUR) }).selected?.profileId).toBe('other');
+  });
+
+  it('stays on the active member when it already resets first', () => {
+    expect(select({ active: weekly(12, 12 * HOUR), other: weekly(43, 5 * 24 * HOUR) }).selected?.profileId).toBe('active');
+  });
+
+  it('does not move on equal reset deadlines just for more headroom', () => {
+    expect(select({ active: weekly(20, 2 * 24 * HOUR), other: weekly(90, 2 * 24 * HOUR) }).selected?.profileId).toBe('active');
+  });
+
+  it('stays when either reset deadline is unknown', () => {
+    expect(select({ active: weekly(43, null), other: weekly(12, 12 * HOUR) }).selected?.profileId).toBe('active');
+    expect(select({ active: weekly(43, 5 * 24 * HOUR), other: weekly(12, null) }).selected?.profileId).toBe('active');
+  });
+
+  it('does not move onto a sooner member that is at or below the soft-switch threshold', () => {
+    expect(select({ active: weekly(43, 5 * 24 * HOUR), other: weekly(12, 12 * HOUR) }, { softSwitchRemainingPercent: 15 })
+      .selected?.profileId).toBe('active');
+  });
+
+  it('leaves other strategies sticky', () => {
+    expect(select({ active: weekly(43, 5 * 24 * HOUR), other: weekly(12, 12 * HOUR) }, { strategy: 'least_limited' })
+      .selected?.profileId).toBe('active');
+  });
+});
