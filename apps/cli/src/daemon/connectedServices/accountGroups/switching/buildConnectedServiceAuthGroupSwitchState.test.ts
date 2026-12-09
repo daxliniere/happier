@@ -46,14 +46,44 @@ describe('buildConnectedServiceAuthGroupSwitchState', () => {
       },
     }, {
       providerResetsAtMs: 10_000,
+      providerLimitResetAtMs: 10_000,
       lastFailureKind: 'usage_limit',
       lastFailureProviderLimitId: 'five_hour',
       lastObservedAtMs: 9_000,
     })).toMatchObject({
       providerResetsAtMs: 10_000,
+      providerLimitResetAtMs: 10_000,
       lastFailureKind: 'usage_limit',
       lastFailureProviderLimitId: 'five_hour',
       lastObservedAtMs: 9_000,
+    });
+  });
+
+  it('does not infer exact reset provenance from a legacy dual-use provider reset', () => {
+    expect(mergePersistedMemberRuntimeState(null, {
+      providerResetsAtMs: 10_000,
+      quotaExhaustedUntilMs: 10_000,
+      lastFailureKind: 'usage_limit',
+    })).toMatchObject({
+      providerResetsAtMs: 10_000,
+      providerLimitResetAtMs: null,
+    });
+  });
+
+  it('does not invent a limit reset from a healthy snapshot provider reset', () => {
+    expect(mergePersistedMemberRuntimeState({
+      providerResetsAtMs: 20_000,
+      quotaSnapshot: {
+        capturedAtMs: 11_000,
+        effectiveRemainingPercent: 60,
+      },
+    }, {
+      lastFailureKind: 'rate_limit',
+      lastObservedAtMs: 9_000,
+    })).toMatchObject({
+      providerResetsAtMs: 20_000,
+      providerLimitResetAtMs: null,
+      lastFailureKind: 'rate_limit',
     });
   });
 

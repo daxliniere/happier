@@ -4,7 +4,6 @@ import {
   SessionUsageLimitRecoveryV1Schema,
   resolveSessionUsageLimitRecoveryResumePromptModeV1,
   buildUsageLimitIssueFingerprint,
-  usageLimitIssueFingerprintHasUnknownReset,
   isSessionUsageLimitRecoveryForIssue,
   readSessionUsageLimitRecoveryForIssue,
 } from './sessionUsageLimitRecoveryV1.js';
@@ -42,9 +41,6 @@ describe('SessionUsageLimitRecoveryV1', () => {
     const providerless = { ...issue, provider: undefined, providerTurnId: undefined, usageLimit: undefined };
     expect(buildUsageLimitIssueFingerprint(providerless)).toBe('usage-limit:unknown-provider:unknown-turn:2000:no-reset');
     expect(buildUsageLimitIssueFingerprint(providerless, 'claude')).toBe('usage-limit:claude:unknown-turn:2000:no-reset');
-    expect(usageLimitIssueFingerprintHasUnknownReset(recovery.issueFingerprint)).toBe(false);
-    expect(usageLimitIssueFingerprintHasUnknownReset(buildUsageLimitIssueFingerprint(providerless))).toBe(true);
-    expect(usageLimitIssueFingerprintHasUnknownReset('opaque-attempt')).toBe(false);
   });
 
   it('associates the historical two-producer failure without inheriting another turn or auth source', () => {

@@ -315,6 +315,48 @@ describe('RuntimeAuthRecoveryScheduler', () => {
     } finally { scheduler.dispose(); }
   });
 
+  it('preserves a proof wait explicit reset clear when duplicate intake races the wake write', async () => {
+    let recoveries = 0;
+    let nestedIntake = false;
+    const classification = classificationFor({ resetsAtMs: null });
+    const recoveryKey = buildRuntimeAuthRecoveryKey({
+      sessionId: 'proof-transition-race', serviceId: 'openai-codex', profileId: 'primary', groupId: 'team',
+    });
+    let scheduler!: RuntimeAuthRecoveryScheduler;
+    scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1_000, jitterMs: () => 0,
+      recover: async () => {
+        if (recoveries++ === 0) {
+          return {
+            status: 'no_eligible_member' as const,
+            generation: 12,
+            groupExhausted: true,
+            retryAtMs: 9_000,
+            excluded: [{ profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 9_000, quotaResetAtMs: 8_000 }],
+          };
+        }
+        if (!nestedIntake) {
+          nestedIntake = true;
+          await scheduler.beginClassifiedFailure({
+            sessionId: 'proof-transition-race', switchesThisTurn: 0, classification,
+          });
+        }
+        return { status: 'credential_refreshed' as const, activeProfileId: 'backup', generation: 13 };
+      },
+    });
+    try {
+      await scheduler.beginClassifiedFailure({
+        sessionId: 'proof-transition-race', switchesThisTurn: 0, classification,
+      });
+      await scheduler.wakeByKey({ recoveryKey, reason: 'manual' });
+      expect(scheduler.readByKey(recoveryKey)).toMatchObject({ status: 'waiting', effectiveResetAtMs: 8_000 });
+      await scheduler.wakeByKey({ recoveryKey, reason: 'manual' });
+      expect(scheduler.readByKey(recoveryKey)).toMatchObject({
+        status: 'resumed_awaiting_proof', effectiveResetAtMs: null,
+      });
+    } finally { scheduler.dispose(); }
+  });
+
   it.each([
     { reason: 'deadline_exceeded', retryAtMs: undefined },
     { reason: 'probe_unavailable', retryAtMs: 90_000 },
