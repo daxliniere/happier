@@ -3,7 +3,7 @@ import { normalizeMarkdownLinkUrl } from './enriched/enrichedMarkdownLinkHandlin
 
 // Positional groups keep composed patterns compatible with the native regex transform.
 const linkPattern = /\[([^\]]+)\](?:\(([^)]+)\))?/;
-const codePattern = /`([^`]+)`/;
+const codePattern = /(?:`([^`]+)`)|(?<codeTicks>`{2,})([\s\S]+?)(?<!`)\k<codeTicks>(?!`)/;
 const emphasisTokens = [
     [String.raw`\*\*`, /.+?/],
     [String.raw`\*`, /[^\s*](?:[^*]*[^\s*])?/],
@@ -90,7 +90,8 @@ export function splitPlainTextWithAutoLinks(text: string): MarkdownSpan[] {
     return spans;
 }
 
-function parseInlineSpans(markdown: string, header: boolean, emphasis?: MarkdownSpan['styles']): MarkdownSpan[] {
+
+function parseInlineSpansPlain(markdown: string, header: boolean, emphasis?: MarkdownSpan['styles']): MarkdownSpan[] {
     const spans: MarkdownSpan[] = [];
     const styles = emphasis ?? [];
     const append: AppendSpan = emphasis ? (span) => pushMergedSpan(spans, span) : (span) => spans.push(span);
@@ -100,7 +101,8 @@ function parseInlineSpans(markdown: string, header: boolean, emphasis?: Markdown
             append({ styles, text: markdown.slice(lastIndex, match.index), url: null });
         }
 
-        const [, label, destination, code, autoLink, bold, italic] = match;
+        const [, label, destination, singleTickCode, _multiTickTicks, multiTickCode, autoLink, bold, italic] = match;
+        const code = singleTickCode ?? multiTickCode;
         if (bold || italic) {
             spans.push(...parseInlineSpans(bold || italic, header, header ? [] : [bold ? 'bold' : 'italic']));
         } else if (label && destination) {
@@ -118,6 +120,10 @@ function parseInlineSpans(markdown: string, header: boolean, emphasis?: Markdown
         append({ styles, text: markdown.slice(lastIndex), url: null });
     }
     return spans;
+}
+
+function parseInlineSpans(markdown: string, header: boolean, emphasis?: MarkdownSpan['styles']): MarkdownSpan[] {
+    return parseInlineSpansPlain(markdown, header, emphasis);
 }
 
 export function parseMarkdownSpans(markdown: string, header: boolean): MarkdownSpan[] {
