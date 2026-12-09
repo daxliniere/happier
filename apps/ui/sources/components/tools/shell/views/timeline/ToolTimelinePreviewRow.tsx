@@ -5,6 +5,7 @@ import type { ToolCallMessage } from '@/sync/domains/messages/messageTypes';
 import type { Metadata } from '@/sync/domains/state/storageTypes';
 
 import { buildToolHeaderModel } from '@/components/tools/shell/presentation/buildToolHeaderModel';
+import { resolveToolPermissionOutcome } from '@/components/tools/shell/presentation/resolveToolPermissionDecisionLabel';
 import { resolveToolStatusIndicatorKind } from '@/components/tools/shell/presentation/resolveToolStatusIndicatorKind';
 import { deriveToolTimelineDensity } from '@/components/tools/normalization/policy/deriveToolTimelineDensity';
 import { useSetting } from '@/sync/domains/state/storage';
@@ -97,6 +98,7 @@ export const ToolTimelinePreviewRow = React.memo(function ToolTimelinePreviewRow
             density={density}
             icon={icon}
             title={model.title}
+            permissionOutcome={resolveToolPermissionOutcome(model.toolForRendering)}
             subtitle={headerSubtitle}
             statusText={headerStatusText}
             onPress={props.onPress ?? null}
