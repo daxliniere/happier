@@ -36,6 +36,7 @@ export type RuntimeAuthRecoveryResultDisposition =
   | Readonly<{
       kind: 'durable_wait';
       nextRetryAtMs: number;
+      resetAtMs: number | null;
       reason: 'no_eligible_member' | 'quota_proof_unavailable' | 'switch_limit_reached' | 'awaiting_limit_reset';
     }>
   | Readonly<{
@@ -60,6 +61,24 @@ function readExcludedMemberRetryAtMsCandidates(
   return switchResult.excluded.map((entry) => (
     isRecord(entry) ? readNonNegativeNumber(entry.retryAtMs) : null
   ));
+}
+
+function readExcludedMemberQuotaResetAtMsCandidates(
+  switchResult: Readonly<Record<string, unknown>>,
+): ReadonlyArray<number | null> {
+  if (!Array.isArray(switchResult.excluded)) return [];
+  return switchResult.excluded.map((entry) => (
+    isRecord(entry) && entry.reason === 'quota_exhausted'
+      ? readNonNegativeNumber(entry.quotaResetAtMs)
+      : null
+  ));
+}
+
+function resolveClassificationResetAtMs(input: Readonly<{
+  classificationResetsAtMs: number | null;
+  nowMs: number;
+}>): number | null {
+  return resolveEarliestFutureWaitCandidateMs([input.classificationResetsAtMs], input.nowMs);
 }
 
 function resolveActionRequiredWaitCandidateMs(input: Readonly<{
@@ -103,6 +122,7 @@ export function resolveRuntimeAuthRecoveryResultDisposition(input: Readonly<{
     return {
       kind: 'durable_wait', reason: 'quota_proof_unavailable',
       nextRetryAtMs: Math.max(unknownQuotaRetryAtMs, readNonNegativeNumber(switchResult.retryAtMs) ?? 0),
+      resetAtMs: null,
     };
   }
 
@@ -127,10 +147,15 @@ export function resolveRuntimeAuthRecoveryResultDisposition(input: Readonly<{
       // Current-member observation must not borrow another member's reset or prior wait.
       ...(classificationResetApplies ? additionalCandidates : []),
     ], input.nowMs);
+    const exactResetAtMs = resolveEarliestFutureWaitCandidateMs([
+      ...readExcludedMemberQuotaResetAtMsCandidates(switchResult),
+      classificationResetApplies ? input.classificationResetsAtMs : null,
+    ], input.nowMs);
     return {
       kind: 'durable_wait',
       reason: 'no_eligible_member',
       nextRetryAtMs: switchEvidenceCandidate ?? fallbackCandidate ?? unknownQuotaRetryAtMs,
+      resetAtMs: exactResetAtMs,
     };
   }
 
@@ -143,6 +168,10 @@ export function resolveRuntimeAuthRecoveryResultDisposition(input: Readonly<{
       kind: 'durable_wait',
       reason: 'switch_limit_reached',
       nextRetryAtMs: candidate ?? input.nowMs + SWITCH_LIMIT_WAIT_FLOOR_MS,
+      resetAtMs: resolveClassificationResetAtMs({
+        classificationResetsAtMs: input.classificationResetsAtMs,
+        nowMs: input.nowMs,
+      }),
     };
   }
 
@@ -156,6 +185,10 @@ export function resolveRuntimeAuthRecoveryResultDisposition(input: Readonly<{
       kind: 'durable_wait',
       reason: 'awaiting_limit_reset',
       nextRetryAtMs: actionRequiredCandidate,
+      resetAtMs: resolveClassificationResetAtMs({
+        classificationResetsAtMs: input.classificationResetsAtMs,
+        nowMs: input.nowMs,
+      }),
     };
   }
   if (
@@ -175,6 +208,7 @@ export function resolveRuntimeAuthRecoveryResultDisposition(input: Readonly<{
         kind: 'durable_wait',
         reason: 'awaiting_limit_reset',
         nextRetryAtMs,
+        resetAtMs,
       };
     }
   }

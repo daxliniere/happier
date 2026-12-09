@@ -634,7 +634,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     expect(second).toMatchObject({ retryAtMs: 1_300_000 });
     expect(resolveRuntimeAuthRecoveryResultDisposition({ result: second, nowMs: 1_033_000,
       classificationResetsAtMs: 9_000_000, unknownNoEligibleMemberBackoffMs: 30_000,
-    })).toEqual({ kind: 'durable_wait', reason: 'quota_proof_unavailable', nextRetryAtMs: 1_300_000 });
+    })).toEqual({ kind: 'durable_wait', reason: 'quota_proof_unavailable', nextRetryAtMs: 1_300_000, resetAtMs: null });
     fixture.advance(267_000);
     await fixture.observe();
     expect(fetch).toHaveBeenCalledTimes(2);

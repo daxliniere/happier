@@ -147,6 +147,7 @@ type ConnectedServiceAuthGroupCandidateExclusion = Readonly<{
       | 'validation_blocked'
       | 'policy_wait_until_reset';
     retryAtMs?: number | null;
+    quotaResetAtMs?: number | null;
 }>;
 
 function numberOrNull(value: number | null | undefined): number | null {
@@ -343,17 +344,25 @@ export function resolveConnectedServiceAuthGroupQuotaResetCandidates(
   }));
 }
 
+function resolveExactProviderQuotaResetAtMs(
+  snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null,
+  state: ConnectedServiceAuthGroupMemberRuntimeState | null,
+  nowMs: number,
+): number | null {
+  const meterResetAtMs = (snapshot?.meters ?? [])
+    .filter((meter) => (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter))
+    .map((meter) => numberOrNull(meter.resetAtMs))
+    .filter((value): value is number => value !== null && value > nowMs)
+    .sort((left, right) => left - right)[0] ?? null;
+  return meterResetAtMs ?? numberOrNull(state?.providerResetsAtMs);
+}
+
 function resolveQuotaSnapshotExhaustionRetryAtMs(
   snapshot: ConnectedServiceAuthGroupQuotaSnapshot,
   state: ConnectedServiceAuthGroupMemberRuntimeState | null,
   nowMs: number,
 ): number | null {
-  const meterRetryAtMs = (snapshot.meters ?? [])
-    .filter((meter) => (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter))
-    .map((meter) => numberOrNull(meter.resetAtMs))
-    .filter((value): value is number => value !== null && value > nowMs)
-    .sort((left, right) => left - right)[0] ?? null;
-  return meterRetryAtMs ?? numberOrNull(state?.providerResetsAtMs);
+  return resolveExactProviderQuotaResetAtMs(snapshot, state, nowMs);
 }
 
 function resolveLeastLimitedScore(snapshot: ConnectedServiceAuthGroupQuotaSnapshot | null): number | null {
@@ -782,10 +791,12 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     }
     if (quotaSnapshot && isQuotaExhausted(quotaSnapshot)) {
       const retryAtMs = resolveQuotaSnapshotExhaustionRetryAtMs(quotaSnapshot, effectiveState, params.nowMs);
+      const quotaResetAtMs = resolveExactProviderQuotaResetAtMs(quotaSnapshot, effectiveState, params.nowMs);
       excluded.push({
         profileId: member.profileId,
         reason: 'quota_exhausted',
         retryAtMs,
+        ...(quotaResetAtMs === null ? {} : { quotaResetAtMs }),
       });
       decisionTraceCandidates.push({
         profileId: member.profileId,
@@ -802,10 +813,14 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       nowMs: params.nowMs,
     });
     if (effectiveRecentLimiterRetry !== null) {
+      const quotaResetAtMs = effectiveRecentLimiterRetry.reason === 'quota_exhausted'
+        ? resolveExactProviderQuotaResetAtMs(null, effectiveState, params.nowMs)
+        : null;
       excluded.push({
         profileId: member.profileId,
         reason: effectiveRecentLimiterRetry.reason,
         retryAtMs: effectiveRecentLimiterRetry.retryAtMs,
+        ...(quotaResetAtMs === null ? {} : { quotaResetAtMs }),
       });
       decisionTraceCandidates.push({
         profileId: member.profileId,
@@ -818,7 +833,13 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
     }
     const persistedQuotaRetryAtMs = resolveQuotaRuntimeExhaustion(effectiveState, params.nowMs);
     if (persistedQuotaRetryAtMs !== null) {
-      excluded.push({ profileId: member.profileId, reason: 'quota_exhausted', retryAtMs: persistedQuotaRetryAtMs });
+      const quotaResetAtMs = resolveExactProviderQuotaResetAtMs(null, effectiveState, params.nowMs);
+      excluded.push({
+        profileId: member.profileId,
+        reason: 'quota_exhausted',
+        retryAtMs: persistedQuotaRetryAtMs,
+        ...(quotaResetAtMs === null ? {} : { quotaResetAtMs }),
+      });
       decisionTraceCandidates.push({
         profileId: member.profileId,
         decision: 'excluded',

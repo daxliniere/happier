@@ -79,4 +79,66 @@ describe('durable runtime-auth wait presentation', () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it('publishes the earliest exact pool-member reset instead of the exhausted member reset', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'runtime-auth-projection-'));
+    let schedulerRetryResult: unknown = { status: 'no_eligible_member', groupExhausted: true };
+    const scheduler = new RuntimeAuthRecoveryScheduler({
+      nowMs: () => 1_000,
+      durableStore: createRecoveryIntentFileStore(join(directory, 'recovery.json')),
+      recover: async () => schedulerRetryResult,
+    });
+    try {
+      const exhaustedMemberResetAtMs = 200_000;
+      const backupResetAtMs = 120_000;
+      const classification = {
+        kind: 'usage_limit' as const, serviceId: 'openai-codex' as const,
+        profileId: 'primary', groupId: 'pool', resetsAtMs: exhaustedMemberResetAtMs,
+        planType: null, rateLimits: null, source: 'structured_provider_error' as const,
+      };
+      const intake = await scheduler.beginClassifiedFailure({
+        sessionId: 'session', switchesThisTurn: 0, classification,
+      });
+      const waiting = await scheduler.markDurableWaitForResultByKey({
+        recoveryKey: buildRuntimeAuthRecoveryKey({ sessionId: 'session', ...classification }),
+        expectedAttemptId: intake.attemptId,
+        classificationResetsAtMs: exhaustedMemberResetAtMs,
+        result: {
+          status: 'no_eligible_member', groupExhausted: true, retryAtMs: null,
+          excluded: [
+            { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: backupResetAtMs, quotaResetAtMs: backupResetAtMs },
+            { profileId: 'spare', reason: 'quota_exhausted', retryAtMs: 180_000, quotaResetAtMs: 180_000 },
+          ],
+        },
+      });
+
+      expect(waiting).toMatchObject({ nextRetryAtMs: backupResetAtMs, effectiveResetAtMs: backupResetAtMs });
+      const projections: unknown[] = [];
+      await scheduler.drainPendingVisibleEvents(async (delivery) => {
+        projections.push(buildRuntimeAuthUsageLimitRecoveryMetadataUpdater({ intent: delivery.recoveryIntent })?.({}));
+      });
+      expect(projections).toEqual([expect.objectContaining({
+        sessionUsageLimitRecoveryV1: expect.objectContaining({
+          resetAtMs: backupResetAtMs,
+          nextCheckAtMs: backupResetAtMs,
+        }),
+      })]);
+
+      const schedulerRetryResetAtMs = 110_000;
+      schedulerRetryResult = {
+        status: 'no_eligible_member', groupExhausted: true, retryAtMs: null,
+        excluded: [
+          { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: schedulerRetryResetAtMs, quotaResetAtMs: schedulerRetryResetAtMs },
+        ],
+      };
+      await scheduler.wake({ sessionId: 'session', reason: 'manual' });
+      expect(scheduler.readByKey(buildRuntimeAuthRecoveryKey({ sessionId: 'session', ...classification }))).toMatchObject({
+        nextRetryAtMs: schedulerRetryResetAtMs,
+        effectiveResetAtMs: schedulerRetryResetAtMs,
+      });
+    } finally {
+      scheduler.dispose();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });

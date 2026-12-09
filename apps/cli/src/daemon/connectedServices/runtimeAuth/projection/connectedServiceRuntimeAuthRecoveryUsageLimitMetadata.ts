@@ -44,7 +44,9 @@ export function buildRuntimeAuthUsageLimitRecoveryMetadataUpdater(input: Readonl
         ?? (sameAttempt && current ? current.issueFingerprint : attemptId),
       runtimeAuthRecoveryAttemptId: attemptId,
       armedAtMs: intent.armedAtMs,
-      resetAtMs: intent.classification.resetsAtMs ?? null,
+      resetAtMs: 'effectiveResetAtMs' in intent
+        ? intent.effectiveResetAtMs ?? null
+        : intent.classification.resetsAtMs ?? null,
       nextCheckAtMs: status === 'cancelled' || status === 'exhausted' || status === 'paused' ? null : intent.nextRetryAtMs,
       attemptCount: intent.attemptCount, maxAttempts: intent.maxAttempts,
       lastProbeError: stoppedByPolicy ? SESSION_USAGE_LIMIT_RECOVERY_STOPPED_PROBE_ERROR : intent.lastError,

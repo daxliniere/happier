@@ -8,21 +8,49 @@ import {
 
 describe('resolveRuntimeAuthRecoveryResultDisposition', () => {
   it.each([
-    { activeProfileId: 'primary', expectedRetryAtMs: 604_800_000 },
-    { activeProfileId: 'backup', expectedRetryAtMs: 63_000 },
-  ])('scopes a classification reset to the current member ($activeProfileId)', ({ activeProfileId, expectedRetryAtMs }) => {
+    { activeProfileId: 'primary', expectedRetryAtMs: 604_800_000, expectedResetAtMs: 604_800_000 },
+    { activeProfileId: 'backup', expectedRetryAtMs: 63_000, expectedResetAtMs: null },
+  ])('scopes a classification reset to the current member ($activeProfileId)', ({ activeProfileId, expectedRetryAtMs, expectedResetAtMs }) => {
     expect(resolveRuntimeAuthRecoveryResultDisposition({
       result: { status: 'no_eligible_member', activeProfileId, groupExhausted: true, retryAtMs: null, excluded: [] },
       classificationProfileId: 'primary', classificationResetsAtMs: 604_800_000,
       additionalWaitCandidatesMs: [604_800_000], unknownNoEligibleMemberBackoffMs: 60_000, nowMs: 3_000,
-    })).toEqual({ kind: 'durable_wait', reason: 'no_eligible_member', nextRetryAtMs: expectedRetryAtMs });
+    })).toEqual({
+      kind: 'durable_wait', reason: 'no_eligible_member', nextRetryAtMs: expectedRetryAtMs, resetAtMs: expectedResetAtMs,
+    });
   });
 
   it('uses the existing growing backoff for unavailable proof regardless of the old reset', () => {
     expect(resolveRuntimeAuthRecoveryResultDisposition({
       result: { status: 'quota_proof_unavailable', activeProfileId: 'backup', generation: 2 },
       classificationResetsAtMs: 604_800_000, unknownNoEligibleMemberBackoffMs: 60_000, nowMs: 3_000,
-    })).toEqual({ kind: 'durable_wait', reason: 'quota_proof_unavailable', nextRetryAtMs: 63_000 });
+    })).toEqual({ kind: 'durable_wait', reason: 'quota_proof_unavailable', nextRetryAtMs: 63_000, resetAtMs: null });
+  });
+
+  it('keeps the earliest exact pool reset separate from eligibility retry timing', () => {
+    expect(resolveRuntimeAuthRecoveryResultDisposition({
+      result: {
+        status: 'no_eligible_member', groupExhausted: true, retryAtMs: null,
+        excluded: [
+          { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 70_000, quotaResetAtMs: 40_000 },
+          { profileId: 'spare', reason: 'quota_exhausted', retryAtMs: 60_000, quotaResetAtMs: 80_000 },
+        ],
+      },
+      classificationProfileId: 'primary', classificationResetsAtMs: 604_800_000,
+      unknownNoEligibleMemberBackoffMs: 60_000, nowMs: 3_000,
+    })).toEqual({
+      kind: 'durable_wait', reason: 'no_eligible_member', nextRetryAtMs: 60_000, resetAtMs: 40_000,
+    });
+  });
+
+  it('does not present an unknown pool backoff as a provider reset', () => {
+    expect(resolveRuntimeAuthRecoveryResultDisposition({
+      result: { status: 'no_eligible_member', groupExhausted: true, retryAtMs: null, excluded: [] },
+      classificationProfileId: 'primary', classificationResetsAtMs: null,
+      unknownNoEligibleMemberBackoffMs: 60_000, nowMs: 3_000,
+    })).toEqual({
+      kind: 'durable_wait', reason: 'no_eligible_member', nextRetryAtMs: 63_000, resetAtMs: null,
+    });
   });
 });
 

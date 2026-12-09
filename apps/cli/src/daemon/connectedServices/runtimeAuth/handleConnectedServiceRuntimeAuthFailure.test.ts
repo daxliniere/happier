@@ -414,7 +414,7 @@ describe('handleConnectedServiceRuntimeAuthFailure', () => {
         status: 'no_eligible_member',
         excluded: expect.arrayContaining([
           { profileId: 'primary', reason: 'current_active' },
-          { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 10_000 },
+          { profileId: 'backup', reason: 'quota_exhausted', retryAtMs: 10_000, quotaResetAtMs: 10_000 },
         ]),
       },
     });

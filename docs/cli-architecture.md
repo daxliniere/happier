@@ -2144,6 +2144,14 @@ provider-proof identity follow the recipient's actual settled target. Missing or
 stale quota proof for the same failed member uses the existing recovery backoff
 and quota probe owner to recheck that member. Fresh exhaustion waits for that member's
 reset; a different failed member's classification reset cannot govern this wait.
+For a fully exhausted pool, eligibility retry timing and the displayed provider reset
+are separate facts. The selector carries exact exhausted-member quota resets as
+`quotaResetAtMs` even when cooldown or backoff chooses a different `retryAtMs`; the
+runtime-auth scheduler persists the earliest future exact reset across those members
+and the applicable failed-member classification as `effectiveResetAtMs`. Session
+metadata projects that value as the recovery reset. A backoff-only wait projects no
+reset instead of presenting retry timing as provider reset evidence, and a proof wait
+clears the pool reset because the recovery is no longer waiting for that boundary.
 Equivalent concurrent quota reads share one provider fetch, bounded by the quota
 owner's fetch timeout. A waiter's cancellation leaves other waiters active, and
 provider failure backoff also governs observation probes. An unavailable-proof
