@@ -980,6 +980,31 @@ export function saveSessionLastViewed(data: Record<string, number>, scope?: Serv
     mmkv.set(sessionLastViewedKey(scope), JSON.stringify(data));
 }
 
+export type ReplyOptionsDismissal = 'hidden' | 'recorded';
+
+const dismissedReplyOptionsKey = (sessionId: string) => `dismissed-reply-options-v1:${sessionId}`;
+
+export function loadDismissedReplyOptions(sessionId: string): Record<string, ReplyOptionsDismissal> {
+    const raw = getPersistenceStorage().getString(dismissedReplyOptionsKey(sessionId));
+    if (!raw) return {};
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+        const result: Record<string, ReplyOptionsDismissal> = {};
+        for (const [messageKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+            if (value === 'hidden' || value === 'recorded') result[messageKey] = value;
+        }
+        return result;
+    } catch (e) {
+        console.error('Failed to parse dismissed reply options', e);
+        return {};
+    }
+}
+
+export function saveDismissedReplyOptions(sessionId: string, dismissals: Record<string, ReplyOptionsDismissal>) {
+    getPersistenceStorage().set(dismissedReplyOptionsKey(sessionId), JSON.stringify(dismissals));
+}
+
 export function loadSessionModelModes(scope?: ServerAccountScope | null): Record<string, ModelMode> {
     const mmkv = getPersistenceStorage();
     const modes = mmkv.getString(sessionModelModesKey(scope));
