@@ -1168,7 +1168,7 @@ function AgentTextBlock(props: {
       }
     })(), { tag: 'MessageView.handleOptionPress.agentMessage' });
   }, [props.canSendMessages, props.sessionId]);
-  const { dismissal: replyOptionsDismissal, dismiss: handleOptionLongPress } = useTranscriptReplyOptions(props.sessionId, props.message.id);
+  const { dismissal: replyOptionsDismissal, dismiss: handleOptionLongPress } = useTranscriptReplyOptions(props.sessionId, props.message);
 
   const selectionRow = useOptionalTranscriptSelectionRow(props.message.id);
   const selectionModeActionsVisible = selectionEnabled && selectionRow.isSelectionMode;

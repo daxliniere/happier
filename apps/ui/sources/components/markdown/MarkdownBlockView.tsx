@@ -22,6 +22,8 @@ export type Option = {
     title: string;
 };
 
+const OPTION_LONG_PRESS_DELAY_MS = 850;
+
 export type OptionLongPressHandler = (option: Option) => boolean | void | Promise<boolean | void>;
 export const MarkdownOptionsHiddenContext = React.createContext(false);
 
@@ -309,6 +311,7 @@ function MarkdownOptionButton(props: {
             ]}
             onPress={handlePress}
             onLongPress={props.onOptionLongPress ? handleLongPress : undefined}
+            delayLongPress={OPTION_LONG_PRESS_DELAY_MS}
         >
             <MarkdownOptionText item={props.item} selectable={isSelectable} textStyle={props.textStyle} onLinkPress={props.onLinkPress} />
             <CopiedPill

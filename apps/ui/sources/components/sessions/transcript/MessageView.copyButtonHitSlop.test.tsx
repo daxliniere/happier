@@ -231,6 +231,7 @@ describe('MessageView (copy button hitSlop)', () => {
         const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
             && typeof node.props.onLongPress === 'function');
         expect(options()).toHaveLength(3);
+        expect(options()[0].props.delayLongPress).toBe(850);
 
         const { onLongPress, onPress } = options()[0].props;
         await act(async () => { onLongPress(); onPress(); });
@@ -258,6 +259,14 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(sync.submitMessage).toHaveBeenCalledWith(sessionId, 'Proceed', undefined, undefined, {
             callerSurface: 'message_option',
         });
+
+        // Reopening the session builds a new provider, and the reducer hands out new local ids.
+        standardCleanup();
+        const reopened = await renderScreen(renderRows([firstRow, secondRow].map((row) => ({ ...row, id: `reloaded-${row.id}` }))));
+        expect(reopened.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function')).toHaveLength(0);
+        expect(reopened.findAll((node) => String(node.type) === 'Text'
+            && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed')).toHaveLength(1);
     });
 
     it.each(['user', 'structured-user', 'agent', 'web'] as const)(
