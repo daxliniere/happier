@@ -37,7 +37,7 @@ vi.mock('expo-clipboard', () => ({
 }));
 
 vi.mock('@/sync/sync', () => ({
-    sync: { submitMessage: vi.fn() },
+    sync: { submitMessage: vi.fn(), patchSessionMetadataWithRetry: vi.fn() },
 }));
 
 vi.mock('@expo/vector-icons', () => ({
@@ -197,6 +197,12 @@ describe('MessageView (copy button hitSlop)', () => {
         vi.mocked(Clipboard.setStringAsync).mockClear();
         storage.setState((state) => ({ settings: { ...state.settings, transcriptStreamingSmoothingEnabled: false } }));
         const sessionId = 'reply-options-session';
+        storage.setState((state) => ({ sessions: { ...state.sessions, [sessionId]: { id: sessionId, metadata: {} } as any } }));
+        // The server boundary: the saved metadata comes back to the app through the session store.
+        vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation(async (id, updater) => {
+            storage.setState((state) => ({ sessions: { ...state.sessions,
+                [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) } } }));
+        });
         const message = {
             kind: 'agent-text', id: 'reply-options', localId: null, createdAt: 1, seq: 1,
             text: 'Which direction?\n\n<options>\n<option>Run command</option>\n<option>Review first</option>\n</options>',
@@ -260,7 +266,10 @@ describe('MessageView (copy button hitSlop)', () => {
             callerSurface: 'message_option',
         });
 
-        // Reopening the session builds a new provider, and the reducer hands out new local ids.
+        expect(storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1)
+            .toMatchObject({ v: 1, throughSeq: 2 });
+
+        // Another device, or a reopened session: only the synced metadata remains, with new local ids.
         standardCleanup();
         const reopened = await renderScreen(renderRows([firstRow, secondRow].map((row) => ({ ...row, id: `reloaded-${row.id}` }))));
         expect(reopened.findAll((node) => String(node.type) === 'Pressable'
