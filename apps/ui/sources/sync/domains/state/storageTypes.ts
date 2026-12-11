@@ -277,6 +277,8 @@ const MetadataObjectSchema = z.object({
         v: z.literal(1),
         throughSeq: z.number(),
         notedKeys: z.array(z.string()),
+        /** Dismissed messages that had no `seq` for `throughSeq` to cover. */
+        hiddenKeys: z.array(z.string()).optional(),
     }).optional().catch(undefined),
     /**
      * System/hidden sessions created for internal control planes (voice, execution carrier, etc).

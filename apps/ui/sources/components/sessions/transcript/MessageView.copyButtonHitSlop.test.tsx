@@ -278,6 +278,62 @@ describe('MessageView (copy button hitSlop)', () => {
             && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed')).toHaveLength(1);
     });
 
+    it('collapses every dismissed row, covers rows without seq and rolls back only the failed save', async () => {
+        platformState.os = 'android';
+        vi.resetModules();
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
+        const { TranscriptRowLayoutMutationProvider } = await import('./measurement/TranscriptRowLayoutMutationContext');
+        const { storage } = await import('@/sync/domains/state/storage');
+        const { sync } = await import('@/sync/sync');
+        const sessionId = 'reply-options-failures';
+        const ask = (id: string, createdAt: number): Message => ({
+            kind: 'agent-text', id, localId: id, createdAt,
+            text: `Question ${id}\n\n<options>\n<option>Pick ${id}</option>\n</options>`,
+        });
+        const first = ask('first', 1);
+        const second = ask('second', 2);
+        const later = { ...ask('later', 3), seq: 9 };
+        const load = (rows: Message[]) => storage.setState((state) => ({
+            sessions: { ...state.sessions, [sessionId]: { id: sessionId, metadata: {} } as any },
+            sessionMessages: { ...state.sessionMessages, [sessionId]: {
+                messageIdsOldestFirst: rows.map((row) => row.id),
+                messagesById: Object.fromEntries(rows.map((row) => [row.id, row])),
+            } as any },
+        }));
+        load([first, second]);
+        let rejectFirstSave: (error: Error) => void = () => {};
+        vi.mocked(sync.patchSessionMetadataWithRetry)
+            .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectFirstSave = reject; }))
+            .mockImplementation(() => new Promise<void>(() => {}));
+        const collapsed = vi.fn();
+        const render = (rows: Message[]) => (
+            <TranscriptRowLayoutMutationProvider value={collapsed}>
+                <TranscriptReplyOptionsProvider sessionId={sessionId}>
+                    {rows.map((row) => <MessageView key={row.id} message={row} metadata={null} sessionId={sessionId}
+                        interaction={{ canSendMessages: true, canApprovePermissions: false }} />)}
+                </TranscriptReplyOptionsProvider>
+            </TranscriptRowLayoutMutationProvider>
+        );
+        const screen = await renderScreen(render([first, second]));
+        const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function');
+
+        await act(async () => { options()[1].props.onLongPress(); });
+        expect(options()).toHaveLength(0);
+        expect(collapsed.mock.calls.map(([mutation]) => mutation.sourceId).sort()).toEqual(['first', 'second']);
+
+        await act(async () => { load([first, second, later]); });
+        await screen.update(render([first, second, later]));
+        await act(async () => { options()[0].props.onLongPress(); });
+        expect(options()).toHaveLength(0);
+
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await act(async () => { rejectFirstSave(new Error('offline')); });
+        // The second press is still saving and swept every loaded row, so a failed first save restores nothing.
+        expect(options()).toHaveLength(0);
+    });
+
     it.each(['user', 'structured-user', 'agent', 'web'] as const)(
         'keeps the %s hover wrapper from capturing native gestures while child copy remains usable',
         async (branch) => {
