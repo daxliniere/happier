@@ -6774,6 +6774,7 @@ export const en = {
         pendingRequests: 'Pending Requests',
         activity: 'Activity',
         thinking: 'Thinking',
+        thinkingGroupCount: ({ count }: { count: number }) => `Thinking ×${count}`,
         thinkingSince: 'Thinking Since',
         thinkingLevel: 'Thinking level',
         peerReportFrom: ({ name }: { name: string }) => `Report from ${name}`,
