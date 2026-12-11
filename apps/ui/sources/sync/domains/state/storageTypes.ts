@@ -270,6 +270,17 @@ const MetadataObjectSchema = z.object({
         updatedAt: z.number(),
     }).optional(),
     /**
+     * Suggested replies the user dismissed: every one up to `throughSeq`, and the messages
+     * that were held (which carry the "Dismissed by user" note).
+     */
+    dismissedReplyOptionsV1: z.object({
+        v: z.literal(1),
+        throughSeq: z.number(),
+        notedKeys: z.array(z.string()),
+        /** Dismissed messages that had no `seq` for `throughSeq` to cover. */
+        hiddenKeys: z.array(z.string()).optional(),
+    }).optional().catch(undefined),
+    /**
      * System/hidden sessions created for internal control planes (voice, execution carrier, etc).
      * These should be excluded from user-facing lists by default.
      */

@@ -7491,6 +7491,7 @@ export const zhHans: TranslationStructure = {
       turnDiffRecap: "本轮更改摘要",
     },
     askUserQuestion: {
+            replyOptionsDismissed: '建议已由用户关闭',
         submit: "提交答案",
         dismiss: '关闭问题',
         dismissed: '问题已关闭',

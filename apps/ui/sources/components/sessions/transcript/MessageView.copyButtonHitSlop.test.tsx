@@ -36,6 +36,10 @@ vi.mock('expo-clipboard', () => ({
     setStringAsync: vi.fn(async () => true),
 }));
 
+vi.mock('@/sync/sync', () => ({
+    sync: { submitMessage: vi.fn(), patchSessionMetadataWithRetry: vi.fn() },
+}));
+
 vi.mock('@expo/vector-icons', () => ({
     Ionicons: 'Ionicons',
     Octicons: 'Octicons',
@@ -179,6 +183,155 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(option).toBeDefined();
         await act(async () => { option.props.onLongPress(); });
         expect(Clipboard.setStringAsync).toHaveBeenCalledWith('Run command');
+    });
+
+    it('dismisses all suggested replies without sending the held reply', async () => {
+        platformState.os = 'android';
+        vi.resetModules();
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
+        const { storage } = await import('@/sync/domains/state/storage');
+        const { sync } = await import('@/sync/sync');
+        const Clipboard = await import('expo-clipboard');
+        vi.mocked(sync.submitMessage).mockClear();
+        vi.mocked(Clipboard.setStringAsync).mockClear();
+        storage.setState((state) => ({ settings: { ...state.settings, transcriptStreamingSmoothingEnabled: false } }));
+        const sessionId = 'reply-options-session';
+        storage.setState((state) => ({ sessions: { ...state.sessions, [sessionId]: { id: sessionId, metadata: {} } as any } }));
+        // The server boundary: the saved metadata comes back to the app through the session store.
+        vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation(async (id, updater) => {
+            storage.setState((state) => ({ sessions: { ...state.sessions,
+                [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) } } }));
+        });
+        const message = {
+            kind: 'agent-text', id: 'reply-options', localId: null, createdAt: 1, seq: 1,
+            text: 'Which direction?\n\n<options>\n<option>Run command</option>\n<option>Review first</option>\n</options>',
+        } satisfies Message;
+        const second = {
+            ...message, id: 'other-reply-options', createdAt: 2, seq: 2,
+            text: 'Another question\n\n<options>\n<option>Continue</option>\n</options>',
+        };
+        const next = {
+            ...message, id: 'next-reply-options', createdAt: 3, seq: 3,
+            text: 'Next question\n\n<options>\n<option>Proceed</option>\n</options>',
+        };
+        const incomplete = { ...next, text: next.text.replace('\n</options>', '') };
+        storage.getState().applyMessages(sessionId, [message, second, incomplete].map((row) => ({
+            id: row.id,
+            seq: row.seq,
+            localId: row.localId,
+            createdAt: row.createdAt,
+            isSidechain: false,
+            role: 'agent',
+            content: [{ type: 'text', text: row.text, uuid: row.id, parentUUID: null }],
+        })));
+        const transcript = storage.getState().sessionMessages[sessionId];
+        const [firstRow, secondRow, incompleteRow] = transcript.messageIdsOldestFirst.map((id) => transcript.messagesById[id]);
+        const renderRows = (messages: readonly Message[]) => (
+            <TranscriptReplyOptionsProvider sessionId={sessionId}>
+                {messages.map((row) => <MessageView key={row.id} message={row} metadata={null} sessionId={sessionId}
+                    interaction={{ canSendMessages: true, canApprovePermissions: false }} />)}
+            </TranscriptReplyOptionsProvider>
+        );
+        const screen = await renderScreen(renderRows([firstRow, secondRow, incompleteRow]));
+        const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function');
+        expect(options()).toHaveLength(3);
+        expect(options()[0].props.delayLongPress).toBe(850);
+
+        const { onLongPress, onPress } = options()[0].props;
+        await act(async () => { onLongPress(); onPress(); });
+
+        expect(options()).toHaveLength(0);
+        expect(screen.findAllByType('EnrichedMarkdownText').map((node) => node.props.markdown))
+            .toEqual(expect.arrayContaining(['Which direction?', 'Another question']));
+        const dismissedNotes = screen.findAll((node) => String(node.type) === 'Text'
+            && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed');
+        expect(dismissedNotes).toHaveLength(1);
+        // The note is a subdued status line, not message text: it must use the theme's secondary ink.
+        const { createThemeFixture } = await import('@/dev/testkit/fixtures/themeFixtures');
+        const noteColor = [dismissedNotes[0]!.props.style].flat(Infinity)
+            .map((entry) => (entry as { color?: unknown } | null)?.color).filter(Boolean).at(-1);
+        const fixtureTheme = createThemeFixture() as { colors: { text: { secondary: string } } };
+        expect(noteColor).toBe(fixtureTheme.colors.text.secondary);
+        expect(sync.submitMessage).not.toHaveBeenCalled();
+        expect(Clipboard.setStringAsync).not.toHaveBeenCalled();
+
+        const completedRow = { ...next, id: incompleteRow.id };
+        await screen.update(renderRows([firstRow, completedRow]));
+        await screen.update(renderRows([firstRow, secondRow, completedRow]));
+        expect(options()).toHaveLength(1);
+        await act(async () => { options()[0].props.onPress(); });
+        expect(sync.submitMessage).toHaveBeenCalledWith(sessionId, 'Proceed', undefined, undefined, {
+            callerSurface: 'message_option',
+        });
+
+        expect(storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1)
+            .toMatchObject({ v: 1, throughSeq: 2 });
+
+        // Another device, or a reopened session: only the synced metadata remains, with new local ids.
+        standardCleanup();
+        const reopened = await renderScreen(renderRows([firstRow, secondRow].map((row) => ({ ...row, id: `reloaded-${row.id}` }))));
+        expect(reopened.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function')).toHaveLength(0);
+        expect(reopened.findAll((node) => String(node.type) === 'Text'
+            && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed')).toHaveLength(1);
+    });
+
+    it('collapses every dismissed row, covers rows without seq and rolls back only the failed save', async () => {
+        platformState.os = 'android';
+        vi.resetModules();
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
+        const { TranscriptRowLayoutMutationProvider } = await import('./measurement/TranscriptRowLayoutMutationContext');
+        const { storage } = await import('@/sync/domains/state/storage');
+        const { sync } = await import('@/sync/sync');
+        const sessionId = 'reply-options-failures';
+        const ask = (id: string, createdAt: number): Message => ({
+            kind: 'agent-text', id, localId: id, createdAt,
+            text: `Question ${id}\n\n<options>\n<option>Pick ${id}</option>\n</options>`,
+        });
+        const first = ask('first', 1);
+        const second = ask('second', 2);
+        const later = { ...ask('later', 3), seq: 9 };
+        const load = (rows: Message[]) => storage.setState((state) => ({
+            sessions: { ...state.sessions, [sessionId]: { id: sessionId, metadata: {} } as any },
+            sessionMessages: { ...state.sessionMessages, [sessionId]: {
+                messageIdsOldestFirst: rows.map((row) => row.id),
+                messagesById: Object.fromEntries(rows.map((row) => [row.id, row])),
+            } as any },
+        }));
+        load([first, second]);
+        let rejectFirstSave: (error: Error) => void = () => {};
+        vi.mocked(sync.patchSessionMetadataWithRetry)
+            .mockImplementationOnce(() => new Promise<void>((_resolve, reject) => { rejectFirstSave = reject; }))
+            .mockImplementation(() => new Promise<void>(() => {}));
+        const collapsed = vi.fn();
+        const render = (rows: Message[]) => (
+            <TranscriptRowLayoutMutationProvider value={collapsed}>
+                <TranscriptReplyOptionsProvider sessionId={sessionId}>
+                    {rows.map((row) => <MessageView key={row.id} message={row} metadata={null} sessionId={sessionId}
+                        interaction={{ canSendMessages: true, canApprovePermissions: false }} />)}
+                </TranscriptReplyOptionsProvider>
+            </TranscriptRowLayoutMutationProvider>
+        );
+        const screen = await renderScreen(render([first, second]));
+        const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function');
+
+        await act(async () => { options()[1].props.onLongPress(); });
+        expect(options()).toHaveLength(0);
+        expect(collapsed.mock.calls.map(([mutation]) => mutation.sourceId).sort()).toEqual(['first', 'second']);
+
+        await act(async () => { load([first, second, later]); });
+        await screen.update(render([first, second, later]));
+        await act(async () => { options()[0].props.onLongPress(); });
+        expect(options()).toHaveLength(0);
+
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await act(async () => { rejectFirstSave(new Error('offline')); });
+        // The second press is still saving and swept every loaded row, so a failed first save restores nothing.
+        expect(options()).toHaveLength(0);
     });
 
     it.each(['user', 'structured-user', 'agent', 'web'] as const)(
