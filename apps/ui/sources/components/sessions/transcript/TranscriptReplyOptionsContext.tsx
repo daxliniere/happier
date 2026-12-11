@@ -22,51 +22,61 @@ function mergeDismissals(base: Dismissals | undefined, added: Dismissals): Dismi
         v: 1,
         throughSeq: Math.max(base?.throughSeq ?? 0, added.throughSeq),
         notedKeys: [...new Set([...(base?.notedKeys ?? []), ...added.notedKeys])],
+        hiddenKeys: [...new Set([...(base?.hiddenKeys ?? []), ...(added.hiddenKeys ?? [])])],
     };
 }
 
 function readDismissal(dismissals: Dismissals | undefined, message: Message): 'hidden' | 'recorded' | undefined {
     if (!dismissals) return undefined;
-    if (dismissals.notedKeys.includes(replyOptionsKey(message))) return 'recorded';
-    return message.seq !== undefined && message.seq <= dismissals.throughSeq ? 'hidden' : undefined;
+    const key = replyOptionsKey(message);
+    if (dismissals.notedKeys.includes(key)) return 'recorded';
+    const swept = message.seq === undefined
+        ? dismissals.hiddenKeys?.includes(key) === true
+        : message.seq <= dismissals.throughSeq;
+    return swept ? 'hidden' : undefined;
 }
 
-function latestReplyOptionsSeq(sessionId: string): number {
+/** Everything dismissible in the loaded transcript at the moment of the press. */
+function sweepReplyOptions(sessionId: string): { throughSeq: number; hiddenKeys: string[] } {
     const transcript = storage.getState().sessionMessages[sessionId];
-    let latest = 0;
+    let throughSeq = 0;
+    const hiddenKeys: string[] = [];
     for (const id of transcript?.messageIdsOldestFirst ?? []) {
         const message = transcript?.messagesById[id];
-        if (message?.kind !== 'agent-text' || !message.text.includes('<option>') || (message.seq ?? 0) <= latest) continue;
+        if (message?.kind !== 'agent-text' || !message.text.includes('<option>')) continue;
         const segments = splitMarkdownRenderSegments({ markdown: message.text, streamingMode: 'static' });
-        if (segments.some((segment) => segment.type === 'special-block'
-            && segment.blocks.some((block) => block.type === 'options'))) {
-            latest = message.seq ?? latest;
+        if (!segments.some((segment) => segment.type === 'special-block'
+            && segment.blocks.some((block) => block.type === 'options'))) continue;
+        if (message.seq === undefined) {
+            hiddenKeys.push(replyOptionsKey(message));
+        } else {
+            throughSeq = Math.max(throughSeq, message.seq);
         }
     }
-    return latest;
+    return { throughSeq, hiddenKeys };
 }
 
 // Holds a dismissal from the press until the server copy of the session metadata carries it.
 function createReplyOptionsStore(sessionId: string) {
     return createStore<{
-        pending: Dismissals | undefined;
+        pending: readonly Dismissals[];
         dismiss: (pressed: Message) => void;
     }>((set) => ({
-        pending: undefined,
+        pending: [],
         dismiss: (pressed) => {
             const added: Dismissals = {
                 v: 1,
-                throughSeq: latestReplyOptionsSeq(sessionId),
+                ...sweepReplyOptions(sessionId),
                 notedKeys: [replyOptionsKey(pressed)],
             };
-            set((state) => ({ pending: mergeDismissals(state.pending, added) }));
+            set((state) => ({ pending: [...state.pending, added] }));
             void sync.patchSessionMetadataWithRetry(sessionId, (metadata) => ({
                 ...metadata,
                 dismissedReplyOptionsV1: mergeDismissals(metadata.dismissedReplyOptionsV1, added),
             })).catch((error: unknown) => {
                 // Show the buttons again rather than present an unsaved dismissal as saved.
                 console.error('Failed to save dismissed reply options', error);
-                set({ pending: undefined });
+                set((state) => ({ pending: state.pending.filter((entry) => entry !== added) }));
             });
         },
     }));
@@ -86,12 +96,25 @@ export function useTranscriptReplyOptions(sessionId: string, message: Message) {
         [sessionId, sharedStore],
     );
     const store = (sharedStore ?? standaloneStore)!;
-    const pending = useStore(store, (state) => readDismissal(state.pending, message));
+    const pending = useStore(store, (state) => readDismissal(
+        state.pending.reduce<Dismissals | undefined>(mergeDismissals, undefined),
+        message,
+    ));
     const saved = storage((state) => readDismissal(state.sessions[sessionId]?.metadata?.dismissedReplyOptionsV1, message));
+    const dismissal = saved === 'recorded' || pending === 'recorded' ? 'recorded' as const : saved ?? pending;
+
+    // Every row that loses its buttons must drop its reserved height, whether the press was here, on
+    // another row or on another device, so this follows the rendered state rather than the press.
     const notifyLayoutMutation = useTranscriptRowLayoutMutation();
+    const notifyRef = React.useRef(notifyLayoutMutation);
+    notifyRef.current = notifyLayoutMutation;
+    const lostOptions = dismissal !== undefined && message.kind === 'agent-text' && message.text.includes('<option>');
+    React.useLayoutEffect(() => {
+        if (lostOptions) notifyRef.current({ reason: 'collapse', sourceId: message.id });
+    }, [lostOptions, message.id]);
+
     const dismiss = React.useCallback(() => {
-        notifyLayoutMutation({ reason: 'collapse', sourceId: message.id });
         store.getState().dismiss(message);
-    }, [message, notifyLayoutMutation, store]);
-    return { dismissal: saved === 'recorded' || pending === 'recorded' ? 'recorded' as const : saved ?? pending, dismiss };
+    }, [message, store]);
+    return { dismissal, dismiss };
 }
