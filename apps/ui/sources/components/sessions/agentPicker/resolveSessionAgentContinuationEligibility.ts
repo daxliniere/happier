@@ -68,6 +68,13 @@ export type SessionAgentContinuationSourceState = Readonly<{
      * it, so reading that capability here would block every ordinary Session.
      */
     storageKind: SessionStorageKind;
+    /**
+     * This direct Session is imported into Happier by the very send that carries the
+     * switch. Until then the machine has no hosted transcript to answer for, so a
+     * choice made now is armed from the Agent catalog alone and the machine decides
+     * once the import has made the Session its own.
+     */
+    importedOnSend?: boolean;
     canEditSession: boolean;
     machinePresence: SessionContinuationMachinePresenceV1;
     /**
@@ -121,7 +128,7 @@ export function resolveSessionAgentContinuationSessionReason(
     source: SessionAgentContinuationSourceState,
 ): SessionAgentContinuationSessionReason | null {
     if (!source.canEditSession) return 'read_only';
-    if (source.storageKind === 'direct') return 'external_session';
+    if (source.storageKind === 'direct' && source.importedOnSend !== true) return 'external_session';
     return null;
 }
 
@@ -183,6 +190,20 @@ export function resolveSessionAgentContinuationEligibility(params: Readonly<{
     }
     if (entry.builtInAgentId && params.cliAvailable === false) {
         return { status: 'unavailable', kind: 'continuation', presentation: 'target_unavailable' };
+    }
+    if (source.storageKind === 'direct') {
+        // Only built-in Agents can be offered before the import: a configured backend
+        // needs the machine's exact answer, which does not exist yet.
+        return entry.builtInAgentId
+            ? { status: 'eligible' }
+            : {
+                status: 'unavailable',
+                kind: 'continuation',
+                presentation: resolveSessionContinuationUnavailablePresentationV1({
+                    reason: 'unsupported_session',
+                    machinePresence: source.machinePresence,
+                }),
+            };
     }
     if (inspection.status === 'checking') {
         return { status: 'checking' };

@@ -118,6 +118,37 @@ describe('resolveSessionAgentContinuationEligibility', () => {
         })).toEqual({ status: 'unavailable', kind: 'local', reason: 'external_session' });
     });
 
+    it('lets a Session that is imported on send choose its next Agent before the import runs', () => {
+        // The machine cannot answer for a transcript it has not imported yet: it
+        // reports such a Session as unsupported. The send imports first and then
+        // continues, so that answer must not decide the row.
+        const importedOnSend: SessionAgentContinuationSourceState = {
+            ...eligibleSource,
+            storageKind: 'direct',
+            importedOnSend: true,
+        };
+        const unsupportedUntilImported: SessionAgentContinuationInspectionState = {
+            status: 'answered',
+            inspection: { type: 'unavailable', reason: 'unsupported_session' },
+        };
+        expect(resolveSessionAgentContinuationSessionReason(importedOnSend)).toBeNull();
+        for (const inspection of [{ status: 'checking' } as const, unsupportedUntilImported]) {
+            expect(resolveSessionAgentContinuationEligibility({
+                entry: builtInEntry('codex'), source: importedOnSend, inspection,
+            })).toEqual({ status: 'eligible' });
+        }
+        expect(resolveSessionAgentContinuationEligibility({
+            entry: builtInEntry('codex'), source: importedOnSend, inspection: SUPPORTED, cliAvailable: false,
+        })).toEqual({ status: 'unavailable', kind: 'continuation', presentation: 'target_unavailable' });
+        expect(resolveSessionAgentContinuationEligibility({
+            entry: builtInEntry('claude'), source: importedOnSend, inspection: SUPPORTED,
+        })).toEqual({ status: 'current' });
+        // Read access still decides first.
+        expect(resolveSessionAgentContinuationEligibility({
+            entry: builtInEntry('codex'), source: { ...importedOnSend, canEditSession: false }, inspection: SUPPORTED,
+        })).toEqual({ status: 'unavailable', kind: 'local', reason: 'read_only' });
+    });
+
     it('decides the Session-scoped question once, without naming a target', () => {
         expect(resolveSessionAgentContinuationSessionReason(eligibleSource)).toBeNull();
         expect(resolveSessionAgentContinuationSessionReason({
