@@ -481,12 +481,12 @@ export function useInSessionAgentPickerControls(
     // target-specific support comes only from its exact machine inspection.
     const sessionReason = resolveSessionAgentContinuationSessionReason(source);
     const inspectableTargetSelections = React.useMemo(() => (
-        sessionReason === null && featureEnabled
+        sessionReason === null && featureEnabled && source.storageKind !== 'direct'
             ? targetEntries
                 .map((entry) => targetSelectionByTargetKey.get(entry.targetKey))
                 .filter((selection): selection is SessionAgentTransitionSelectionV1 => selection !== undefined)
             : []
-    ), [featureEnabled, sessionReason, targetEntries, targetSelectionByTargetKey]);
+    ), [featureEnabled, sessionReason, source.storageKind, targetEntries, targetSelectionByTargetKey]);
 
     // Inspect only after this descriptor is approached or opened. The batch owner
     // still asks every currently visible target together, and keeps the released

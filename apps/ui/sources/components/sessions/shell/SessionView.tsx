@@ -3801,6 +3801,10 @@ function SessionViewLoaded({
     // Each successful connect stamps a new value, which is exactly the lifetime a
     // continuation inspection may be trusted for.
     const socketConnectionGeneration = useSocketStatus().lastConnectedAt;
+    // A linked Session that can be imported keeps its next Agent choosable: the send
+    // imports first, then the armed continuation runs on the hosted Session.
+    const directSessionImportedOnSend = Boolean(directSessionRuntime.directSessionLink)
+        && directSessionRuntime.status?.canTakeOverPersist === true;
     const agentContinuationSource = React.useMemo(() => ({
         currentBackendTargetKey: sessionAgentCurrentTargetKey,
         // Whether THIS Session's transcript is Happier's or its Agent's own, from
@@ -3808,6 +3812,7 @@ function SessionViewLoaded({
         // capability is a different question — Claude Code and Codex both declare it
         // — so reading it here would block every ordinary Session.
         storageKind: getSessionStorageKind(session),
+        importedOnSend: directSessionImportedOnSend,
         canEditSession: hasWriteAccess,
         machinePresence: sessionMachineRecord
             ? (isMachineOnline(sessionMachineRecord) ? 'online' as const : 'offline' as const)
@@ -3818,7 +3823,7 @@ function SessionViewLoaded({
         // screen already holds rather than from a transcript page that may not
         // be loaded.
         hasConversationToCarry: session.seq > 0,
-    }), [hasWriteAccess, session, sessionAgentCurrentTargetKey, sessionMachineRecord]);
+    }), [directSessionImportedOnSend, hasWriteAccess, session, sessionAgentCurrentTargetKey, sessionMachineRecord]);
     // `session.continuation.inspect` is answered by the machine hosting the
     // Session, so an answer only holds for as long as BOTH runtimes behind it do:
     // this realtime connection, and the daemon that answered. A daemon that

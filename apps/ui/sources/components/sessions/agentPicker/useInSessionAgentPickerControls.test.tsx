@@ -308,6 +308,19 @@ describe('useInSessionAgentPickerControls', () => {
         }
     });
 
+    it('lets a linked Session that is imported on send arm another Agent without asking its machine', async () => {
+        const hook = await renderControls({
+            source: { ...supportedSource, storageKind: 'direct' as const, importedOnSend: true },
+        });
+        await openPicker(hook);
+
+        expect(machineRpcWithServerScope).not.toHaveBeenCalled();
+        const [, codexOption] = optionsOf(hook.getCurrent());
+        expect(codexOption?.id).toBe('builtInAgent:codex');
+        expect(codexOption?.disabled).toBe(false);
+        expect(codexOption?.onSelectImmediate).toBeTypeOf('function');
+    });
+
     it('publishes every target answer from one ordered picker projection', async () => {
         const hook = await renderControls({ entries: [entry('claude'), entry('codex'), entry('gemini')] });
         await openPicker(hook);
