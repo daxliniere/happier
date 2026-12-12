@@ -120,6 +120,7 @@ vi.mock('@/sync/ops/actions/defaultActionExecutor', () => ({
     createDefaultActionExecutor: () => ({ executeAction: vi.fn() }),
 }));
 vi.mock('@/sync/ops/sessionMachineTarget', () => ({ readMachineTargetForSession: () => null }));
+vi.mock('@/components/sessions/panes/open/useOpenSessionTarget', () => ({ useOpenSessionTarget: () => vi.fn() }));
 vi.mock('@/utils/ui/clipboard', () => ({ setClipboardStringSafe: vi.fn(async () => true) }));
 
 const messageDisplayCommon = {
@@ -131,7 +132,6 @@ const messageDisplayCommon = {
     transcriptStreamingPartialOutputEnabled: true,
     transcriptStreamingSettleDelayMs: 200,
     transcriptStreamingSmoothingEnabled: true,
-    transcriptHideSuggestedRepliesAfterReply: true,
     transcriptMessageSelectionEnabled: true,
     transcriptMessageSendToSessionEnabled: false,
     debugInformationEnabled: false,
