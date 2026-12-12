@@ -1964,6 +1964,8 @@ const styles = StyleSheet.create((theme) => ({
   replyOptionsDismissedText: {
     ...transcriptMarkdownTextStyle,
     color: theme.colors.text.secondary,
+    // A blank line above, so the note stands apart from the message.
+    marginTop: 16,
   },
   streamingPlainText: {
     color: theme.colors.text.primary,
