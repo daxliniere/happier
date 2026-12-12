@@ -2,7 +2,7 @@ import type { MarkdownSpan } from "./parseMarkdown";
 import { normalizeMarkdownLinkUrl } from './enriched/enrichedMarkdownLinkHandling';
 
 // Updated pattern to handle nested markdown and asterisks
-const pattern = /(\*\*(.*?)(?:\*\*|$))|(\*(.*?)(?:\*|$))|(\[((?:\\.|[^\]\\])+)\](?:\(([^)]+)\))?)|(`(.*?)(?:`|$))/g;
+const pattern = /(\*\*(.*?)(?:\*\*|$))|(\*(.*?)(?:\*|$))|(\[((?:\\.|[^\]\\])+)\](?:\(([^)]+)\))?)|(`{2,})([\s\S]+?)(?<!`)\8(?!`)|(`(.*?)(?:`|$))/g;
 
 const autoLinkPattern = /\b((?:https?:\/\/|www\.)[^\s<]+)/g;
 const trailingPunctuationPattern = /[.,)\]}]+$/;
@@ -78,8 +78,11 @@ export function parseMarkdownSpans(markdown: string, header: boolean) {
                 spans.push({ styles: [], text: `[${match[6]}]`, url: null });
             }
         } else if (match[8]) {
-            // Inline code
+            // Multi-backtick inline code: the closing run must match the opening run's length.
             spans.push({ styles: ['code'], text: match[9], url: null });
+        } else if (match[10]) {
+            // Inline code
+            spans.push({ styles: ['code'], text: match[11], url: null });
         }
 
         lastIndex = pattern.lastIndex;
