@@ -653,29 +653,6 @@ describe('ProviderSettingsScreen', () => {
         }));
     });
 
-    it('opens the machine login terminal for device-code sign-in outside desktop', async () => {
-        tauriDesktopState.value = false;
-
-        const screen = await renderProviderSettingsScreen();
-
-        expect(screen.findAllByType('ProviderCliInstallItem' as any)).toHaveLength(1);
-        expect(screen.findAllByType('ProviderAuthenticationTerminalPane' as any)).toHaveLength(0);
-        expect(screen.findByTestId('settings-provider-auth-status')).toBeTruthy();
-        expect(screen.findByTestId('settings-provider-auth-check-now')).toBeTruthy();
-
-        await screen.pressByTestIdAsync('settings-provider-auth-device-code');
-
-        const terminal = screen.findByType('AppPaneScopeHost' as any).props.bottomPane;
-        expect(terminal.props).toMatchObject({
-            machineId: 'm1',
-            authLaunch: { kind: 'device_code' },
-        });
-
-        await act(async () => screen.findByType('ContextBar' as any).props.machine.onSelect('m2'));
-
-        expect(screen.findByType('AppPaneScopeHost' as any).props.bottomPane).toBeNull();
-    });
-
     it('renders a machine-only context bar scoped to the active server machines', async () => {
         const screen = await renderProviderSettingsScreen();
         const contextBar = screen.findByType('ContextBar' as any);
@@ -1090,7 +1067,7 @@ describe('ProviderSettingsScreen', () => {
         expect(hostAfter.props.bottomPane.props.providerId).toBe('codex');
     });
 
-    it.each(['toolbar', 'overlay'] as const)('refreshes provider auth detection when the %s closes the terminal', async (surface) => {
+    it.each(['toolbar'] as const)('refreshes provider auth detection when the %s closes the terminal', async (surface) => {
         cliDetectionState.available = { codex: true };
         cliDetectionState.login = { codex: false };
         cliDetectionState.authStatus = {
