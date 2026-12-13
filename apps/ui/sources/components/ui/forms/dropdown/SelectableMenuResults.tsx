@@ -198,7 +198,8 @@ export function SelectableMenuResults(props: {
     categories: ReadonlyArray<SelectableMenuCategory>;
     selectedIndex: number;
     onSelectionChange: (index: number) => void;
-    onPressItem: (item: SelectableMenuItem) => void;
+    /** `pressEvent` is the activating pointer event when there is one, so callers can read held modifiers. */
+    onPressItem: (item: SelectableMenuItem, pressEvent?: unknown) => void;
     onOpenSubmenu?: (itemId: string, anchorRef: React.RefObject<unknown>) => void;
     /** The pointer rests on a row (mouse/pen); the menu decides whether its submenu opens or closes. */
     onHoverItem?: (item: SelectableMenuItem, anchorRef: React.RefObject<unknown>) => void;
@@ -239,17 +240,18 @@ export function SelectableMenuResults(props: {
         props.onOpenSubmenu?.(item.id, anchorRef);
         return true;
     }, [props]);
-    const handleMouseDownActivatedPress = React.useCallback((item: SelectableMenuItem) => {
+    const handleMouseDownActivatedPress = React.useCallback((item: SelectableMenuItem, pressEvent: unknown) => {
         mouseDownActivatedItemIdRef.current = String(item.id);
-        props.onPressItem(item);
+        props.onPressItem(item, pressEvent);
     }, [props.onPressItem]);
-    const handlePressItem = React.useCallback((item: SelectableMenuItem) => {
+    const handlePressItem = React.useCallback((item: SelectableMenuItem, pressEvent?: unknown) => {
         const itemId = String(item.id);
         if (Platform.OS === 'web' && mouseDownActivatedItemIdRef.current === itemId) {
             mouseDownActivatedItemIdRef.current = null;
             return;
         }
-        props.onPressItem(item);
+        if (pressEvent === undefined) props.onPressItem(item);
+        else props.onPressItem(item, pressEvent);
     }, [props.onPressItem]);
     const isPrimaryWebActivationEvent = React.useCallback((event: WebMouseDownActivationEvent) => {
         const button = event.nativeEvent?.button ?? event.button;
@@ -294,7 +296,7 @@ export function SelectableMenuResults(props: {
                                 activationEvent.preventDefault?.();
                                 activationEvent.stopPropagation?.();
                                 if (handleOpenSubmenu(item, rowAnchorRef as React.RefObject<unknown>)) return;
-                                handleMouseDownActivatedPress(item);
+                                handleMouseDownActivatedPress(item, event);
                             })
                             : undefined;
                     // Hover reports every row; the menu owns the intent (dwell, sibling close, grace).
@@ -397,10 +399,14 @@ export function SelectableMenuResults(props: {
                             subtitleStyle={item.rowSubtitleStyle}
                             testID={optionTestID}
                             onMouseDownCapture={handleOptionMouseDownCapture}
-                            onPress={() => {
+                            onPressWithEvent={(event) => {
                                 if (item.disabled) return;
                                 if (handleOpenSubmenu(item, rowAnchorRef as React.RefObject<unknown>)) return;
-                                handlePressItem(item);
+                                // A pointer click may reach onPress without the mouse-down capture;
+                                // keyboard-generated clicks have detail=0 and must never bypass confirmation.
+                                const pointerEvent = event as { nativeEvent?: { detail?: number }; detail?: number } | null;
+                                const detail = pointerEvent?.nativeEvent?.detail ?? pointerEvent?.detail;
+                                handlePressItem(item, typeof detail === 'number' && detail > 0 ? event : undefined);
                             }}
                             onHover={() => {
                                 if (item.disabled) return;
