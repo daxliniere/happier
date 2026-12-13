@@ -29,12 +29,14 @@ export function resolveConnectionStatusLogoColor(
 /** The Happier logo coloured by connection status, for the phone header. */
 export const ConnectionStatusLogo = React.memo(function ConnectionStatusLogo(props: Readonly<{
     tone: ConnectionHealthPresentation['tone'];
+    /** The exact colour the relay name beside the status uses, so the logo and the name always match. */
+    color?: string;
     size?: number;
     testID?: string;
 }>) {
     const { theme } = useUnistyles();
     const size = props.size ?? 24;
-    const color = resolveConnectionStatusLogoColor(props.tone, theme.colors.status);
+    const color = props.color ?? resolveConnectionStatusLogoColor(props.tone, theme.colors.status);
     const imageStyle = { position: 'absolute' as const, top: 0, left: 0, width: size, height: size };
     return (
         <View testID={props.testID} style={{ width: size, height: size }}>
