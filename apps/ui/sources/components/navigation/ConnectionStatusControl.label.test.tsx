@@ -205,18 +205,6 @@ describe('ConnectionStatusControl (label)', () => {
         expect(screen.findAllByType('Popover' as any)).toHaveLength(1);
     });
 
-    it('tints the logo with exactly the colour the relay name uses', async () => {
-        const { ConnectionStatusControl } = await import('./ConnectionStatusControl');
-
-        const header = await renderScreen(React.createElement(ConnectionStatusControl, { variant: 'header' }));
-        const nameColor = header.findByType('StatusDot' as any).props.color;
-        const logo = await renderScreen(React.createElement(ConnectionStatusControl, { variant: 'logo' }));
-        const tints = logo.tree.root.findAll((node) => typeof node.props.tintColor === 'string')
-            .map((node) => node.props.tintColor);
-
-        expect(tints).toContain(nameColor);
-    });
-
     it('uses the action-required status color when the server is connected but no machines are available', async () => {
         const { ConnectionStatusControl } = await import('./ConnectionStatusControl');
 

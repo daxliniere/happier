@@ -8,6 +8,9 @@ import type { ConnectionHealthPresentation } from './connectionHealthTypes';
 const LOGO_SOURCE = require('@/assets/images/logo-black.png');
 // The logo's inner shape on its own, so it keeps its look while the outline carries the status colour.
 const LOGO_INNER_MASK_SOURCE = require('@/assets/images/logo-inner-mask.png');
+// The logo's own "connected" green, chosen by the owner: a large filled shape in the theme's status green
+// reads as much brighter than the same green on a small dot and label.
+export const CONNECTION_STATUS_LOGO_CONNECTED_COLOR = '#2FCC4F';
 
 /** The status palette for the logo: grey while connecting or unknown, then green, orange or red. */
 export function resolveConnectionStatusLogoColor(
@@ -29,14 +32,14 @@ export function resolveConnectionStatusLogoColor(
 /** The Happier logo coloured by connection status, for the phone header. */
 export const ConnectionStatusLogo = React.memo(function ConnectionStatusLogo(props: Readonly<{
     tone: ConnectionHealthPresentation['tone'];
-    /** The exact colour the relay name beside the status uses, so the logo and the name always match. */
-    color?: string;
     size?: number;
     testID?: string;
 }>) {
     const { theme } = useUnistyles();
     const size = props.size ?? 24;
-    const color = props.color ?? resolveConnectionStatusLogoColor(props.tone, theme.colors.status);
+    const color = props.tone === 'positive'
+        ? CONNECTION_STATUS_LOGO_CONNECTED_COLOR
+        : resolveConnectionStatusLogoColor(props.tone, theme.colors.status);
     const imageStyle = { position: 'absolute' as const, top: 0, left: 0, width: size, height: size };
     return (
         <View testID={props.testID} style={{ width: size, height: size }}>

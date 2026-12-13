@@ -491,7 +491,7 @@ export const ConnectionStatusControl = React.memo(function ConnectionStatusContr
                             ? `${activeServerLabel}, ${t(connectionHealth.statusLabelKey)}`
                             : activeServerLabel}
                     >
-                        <ConnectionStatusLogo tone={connectionHealth.tone} color={connectionHealth.color} />
+                        <ConnectionStatusLogo tone={connectionHealth.tone} />
                     </Pressable>
                 ) : (
                 <Pressable
