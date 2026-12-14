@@ -11,7 +11,8 @@ import {
     scanMarkdownUserInputPromptTranscriptState,
     transcriptOrderPositionFromMessage,
 } from '@/sync/domains/session/input/markdownUserInputPrompt';
-import { compareTranscriptMessagesOldestFirst, type TranscriptOrderFields } from './transcriptOrdering';
+import type { ReplyOptionsPosition } from '@/sync/domains/session/input/replyOptionsDismissal';
+import { compareTranscriptMessagesOldestFirst } from './transcriptOrdering';
 
 import { messageAttentionImpact } from './messageUserAttention';
 import type { Message } from './messageTypes';
@@ -46,9 +47,9 @@ export type TranscriptRenderableAggregate = {
     /** Canonical transcript request states keyed by request id. */
     requestStates: Map<string, TranscriptRequestState>;
     /** Latest committed markdown options prompt in transcript order. */
-    latestUserInputPrompt: TranscriptOrderFields | null;
+    latestUserInputPrompt: ReplyOptionsPosition | null;
     /** Latest committed user text response in transcript order. */
-    latestUserInputResponse: TranscriptOrderFields | null;
+    latestUserInputResponse: ReplyOptionsPosition | null;
     /**
      * Identity of the `agentState.completedRequests` record the request states
      * were folded with. When it changes, `requestStates` must be rebuilt

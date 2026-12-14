@@ -1,12 +1,10 @@
 import type { Message } from '@/sync/domains/messages/messageTypes';
-import {
-    compareTranscriptMessagesOldestFirst,
-    type TranscriptOrderFields,
-} from '@/sync/domains/messages/transcriptOrdering';
+import { compareTranscriptMessagesOldestFirst } from '@/sync/domains/messages/transcriptOrdering';
+import type { ReplyOptionsPosition } from './replyOptionsDismissal';
 
 export type MarkdownUserInputPromptTranscriptState = Readonly<{
-    latestPrompt: TranscriptOrderFields | null;
-    latestUserResponse: TranscriptOrderFields | null;
+    latestPrompt: ReplyOptionsPosition | null;
+    latestUserResponse: ReplyOptionsPosition | null;
     pending: boolean;
     promptCreatedAt: number | null;
 }>;
@@ -65,9 +63,11 @@ export function isUserInputResponseMessage(message: Message | null | undefined):
     return message?.kind === 'user-text';
 }
 
-export function transcriptOrderPositionFromMessage(message: Message): TranscriptOrderFields {
+export function transcriptOrderPositionFromMessage(message: Message): ReplyOptionsPosition {
     return {
         id: message.id,
+        realID: message.realID,
+        localId: message.localId,
         seq: message.seq ?? null,
         createdAt: message.createdAt,
         transcriptBlockIndex: message.transcriptBlockIndex ?? null,
@@ -75,16 +75,16 @@ export function transcriptOrderPositionFromMessage(message: Message): Transcript
 }
 
 export function newerTranscriptOrderPosition(
-    current: TranscriptOrderFields | null,
-    next: TranscriptOrderFields,
-): TranscriptOrderFields {
-    if (!current || compareTranscriptMessagesOldestFirst(next, current) > 0) return next;
+    current: ReplyOptionsPosition | null,
+    next: ReplyOptionsPosition,
+): ReplyOptionsPosition {
+    if (!current || compareTranscriptMessagesOldestFirst(next, current) >= 0) return next;
     return current;
 }
 
 export function deriveMarkdownUserInputPromptTranscriptState(
-    latestPrompt: TranscriptOrderFields | null,
-    latestUserResponse: TranscriptOrderFields | null,
+    latestPrompt: ReplyOptionsPosition | null,
+    latestUserResponse: ReplyOptionsPosition | null,
 ): MarkdownUserInputPromptTranscriptState {
     const pending = latestPrompt !== null
         && (
@@ -102,8 +102,8 @@ export function deriveMarkdownUserInputPromptTranscriptState(
 export function scanMarkdownUserInputPromptTranscriptState(
     messages: ReadonlyArray<Message> | null | undefined,
 ): MarkdownUserInputPromptTranscriptState {
-    let latestPrompt: TranscriptOrderFields | null = null;
-    let latestUserResponse: TranscriptOrderFields | null = null;
+    let latestPrompt: ReplyOptionsPosition | null = null;
+    let latestUserResponse: ReplyOptionsPosition | null = null;
     for (const message of messages ?? []) {
         const position = transcriptOrderPositionFromMessage(message);
         if (messageHasMarkdownUserInputPrompt(message)) {

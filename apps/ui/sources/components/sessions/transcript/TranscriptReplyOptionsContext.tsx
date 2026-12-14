@@ -4,18 +4,13 @@ import { createStore } from 'zustand/vanilla';
 
 import { splitMarkdownRenderSegments } from '@/components/markdown/rendering/splitMarkdownRenderSegments';
 import type { Message } from '@/sync/domains/messages/messageTypes';
+import { readReplyOptionsDismissal, replyOptionsKey } from '@/sync/domains/session/input/replyOptionsDismissal';
 import { storage } from '@/sync/domains/state/storage';
 import type { Metadata } from '@/sync/domains/state/storageTypes';
 import { sync } from '@/sync/sync';
 import { useTranscriptRowLayoutMutation } from './measurement/TranscriptRowLayoutMutationContext';
 
 type Dismissals = NonNullable<Metadata['dismissedReplyOptionsV1']>;
-
-// `message.id` is reallocated on every transcript load, so a saved dismissal is keyed by server identity.
-function replyOptionsKey(message: Message): string {
-    const identity = message.realID ?? message.localId ?? message.createdAt;
-    return `${identity}:${message.transcriptBlockIndex ?? 0}`;
-}
 
 function mergeDismissals(base: Dismissals | undefined, added: Dismissals): Dismissals {
     return {
@@ -24,16 +19,6 @@ function mergeDismissals(base: Dismissals | undefined, added: Dismissals): Dismi
         notedKeys: [...new Set([...(base?.notedKeys ?? []), ...added.notedKeys])],
         hiddenKeys: [...new Set([...(base?.hiddenKeys ?? []), ...(added.hiddenKeys ?? [])])],
     };
-}
-
-function readDismissal(dismissals: Dismissals | undefined, message: Message): 'hidden' | 'recorded' | undefined {
-    if (!dismissals) return undefined;
-    const key = replyOptionsKey(message);
-    if (dismissals.notedKeys.includes(key)) return 'recorded';
-    const swept = message.seq === undefined
-        ? dismissals.hiddenKeys?.includes(key) === true
-        : message.seq <= dismissals.throughSeq;
-    return swept ? 'hidden' : undefined;
 }
 
 /** Everything dismissible in the loaded transcript at the moment of the press. */
@@ -96,11 +81,11 @@ export function useTranscriptReplyOptions(sessionId: string, message: Message) {
         [sessionId, sharedStore],
     );
     const store = (sharedStore ?? standaloneStore)!;
-    const pending = useStore(store, (state) => readDismissal(
+    const pending = useStore(store, (state) => readReplyOptionsDismissal(
         state.pending.reduce<Dismissals | undefined>(mergeDismissals, undefined),
         message,
     ));
-    const saved = storage((state) => readDismissal(state.sessions[sessionId]?.metadata?.dismissedReplyOptionsV1, message));
+    const saved = storage((state) => readReplyOptionsDismissal(state.sessions[sessionId]?.metadata?.dismissedReplyOptionsV1, message));
     const dismissal = saved === 'recorded' || pending === 'recorded' ? 'recorded' as const : saved ?? pending;
 
     // Every row that loses its buttons must drop its reserved height, whether the press was here, on

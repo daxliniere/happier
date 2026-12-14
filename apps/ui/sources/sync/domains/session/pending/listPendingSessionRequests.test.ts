@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import type { Message } from '@/sync/domains/messages/messageTypes';
+import { buildTranscriptRenderableAggregate } from '@/sync/domains/messages/transcriptRenderableAggregate';
+import { buildSessionListRenderableFromSession } from '@/sync/domains/session/listing/sessionListRenderable';
 import {
     buildPendingSessionRequestsSourceSignature,
     collectTranscriptRequestStates,
@@ -440,6 +442,41 @@ describe('markdown user-input prompts', () => {
             hasPendingUserActionRequests: true,
         });
         expect(deriveLatestPendingRequestObservedAtFromSession(session, messages)).toBe(100);
+    });
+
+    it('clears attention on synced dismissal without needing a new transcript message', () => {
+        const session = activeSession();
+        const messages = [{ ...agentText('a1', 100, optionsPrompt), seq: 7 }];
+        const aggregate = buildTranscriptRenderableAggregate({ messages, completedRequests: null });
+        expect(buildSessionListRenderableFromSession(session, undefined, aggregate).hasPendingUserActionRequests).toBe(true);
+        const dismissed = createSessionFixture({
+            ...session,
+            metadata: { ...session.metadata!, dismissedReplyOptionsV1: { v: 1, throughSeq: 7, notedKeys: ['other:0'] } },
+        });
+        expect(buildSessionListRenderableFromSession(dismissed, undefined, aggregate)).toMatchObject({
+            hasPendingUserActionRequests: false,
+            pendingRequestObservedAt: null,
+        });
+        expect(derivePendingRequestFlagsFromSession(dismissed, [...messages, {
+            ...agentText('a2', 200, optionsPrompt), seq: 8,
+        }]).hasPendingUserActionRequests).toBe(true);
+        expect(derivePendingRequestFlagsFromSession({
+            ...dismissed, pendingUserActionRequestCount: 1,
+        }, messages).hasPendingUserActionRequests).toBe(true);
+    });
+
+    it('matches dismissed unsequenced blocks by server identity after reload', () => {
+        const session = activeSession();
+        const prompt = { ...agentText('reloaded', 100, optionsPrompt), realID: 'server', transcriptBlockIndex: 2 };
+        const dismissed = createSessionFixture({
+            ...session,
+            metadata: {
+                ...session.metadata!,
+                dismissedReplyOptionsV1: { v: 1, throughSeq: 0, notedKeys: [], hiddenKeys: ['server:2'] },
+            },
+        });
+        expect(derivePendingRequestFlagsFromSession(dismissed, [prompt]).hasPendingUserActionRequests).toBe(false);
+        expect(deriveLatestPendingRequestObservedAtFromSession(dismissed, [prompt])).toBeNull();
     });
 
     it('clears the pending prompt when a newer user reply exists', () => {
