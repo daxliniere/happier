@@ -14,6 +14,7 @@ import {
 } from '@/sync/domains/session/input/replyOptionsDismissal';
 import { storage } from '@/sync/domains/state/storage';
 import type { Metadata } from '@/sync/domains/state/storageTypes';
+import { readStreamSegmentMetaV1 } from '@/sync/reducer/helpers/streamSegmentMeta';
 import { sync } from '@/sync/sync';
 import { useTranscriptRowLayoutMutation } from './measurement/TranscriptRowLayoutMutationContext';
 
@@ -81,13 +82,16 @@ function sweepReplyOptions(
         if (!message || message.kind !== 'agent-text') continue;
         const key = replyOptionsKey(message);
         const presented = presentedOptionsByKey.get(key);
+        const isStreaming = presented?.isStreaming
+            ?? readStreamSegmentMetaV1(message.meta)?.segmentState === 'streaming';
+        const titles = presented?.titles ?? (isStreaming ? [] : readOptionTitles(message.text, 'static'));
         visitedKeys.add(key);
         record(
             message,
             key,
-            presented?.titles ?? readOptionTitles(message.text, 'static'),
+            titles,
             presented?.usesTranscriptSequence ?? true,
-            presented?.isStreaming ?? false,
+            isStreaming,
         );
     }
     for (const [key, presented] of presentedOptionsByKey) {
