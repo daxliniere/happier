@@ -1,6 +1,10 @@
+import { GFM, parser } from '@lezer/markdown';
 import type { Message } from '@/sync/domains/messages/messageTypes';
 import { compareTranscriptMessagesOldestFirst } from '@/sync/domains/messages/transcriptOrdering';
+import { readMarkdownOption } from '@/utils/markdown/readMarkdownOption';
 import type { ReplyOptionsPosition } from './replyOptionsDismissal';
+
+const markdownBlockParser = parser.configure(GFM);
 
 export type MarkdownUserInputPromptTranscriptState = Readonly<{
     latestPrompt: ReplyOptionsPosition | null;
@@ -33,41 +37,49 @@ function isClosingCodeFence(line: string, openingFence: OpeningCodeFence): boole
     return fence[0] === openingFence.marker && fence.length >= openingFence.length;
 }
 
-/** True when committed markdown contains at least one interactive option line outside fenced code. */
+function readIndentedOptionCodeBlockRanges(markdown: string): Array<Readonly<{ from: number; to: number }>> {
+    if (!/^(?: {4,}|\t+)[ \t]*<option>/m.test(markdown)) return [];
+
+    const ranges: Array<Readonly<{ from: number; to: number }>> = [];
+    markdownBlockParser.parse(markdown).iterate({
+        enter(node) {
+            if (node.name === 'CodeBlock') ranges.push({ from: node.from, to: node.to });
+        },
+    });
+    return ranges;
+}
+
+/** True when committed markdown contains at least one interactive option line outside code blocks. */
 export function hasMarkdownUserInputPrompt(markdown: string): boolean {
-    if (!markdown.includes('<option>')) return false;
-    let openFence: OpeningCodeFence | null = null;
-    for (const line of markdown.split('\n')) {
-        if (openFence) {
-            if (isClosingCodeFence(line, openFence)) openFence = null;
-            continue;
-        }
-        const openingFence = parseOpeningCodeFence(line);
-        if (openingFence) {
-            openFence = openingFence;
-            continue;
-        }
-        if (/^<option>(.*?)<\/option>$/.test(line.trim())) return true;
-    }
-    return false;
+    return markdownUserInputPromptOptionTitles(markdown).length > 0;
 }
 
 export function markdownUserInputPromptOptionTitles(markdown: string): string[] {
     if (!markdown.includes('<option>')) return [];
     let openFence: OpeningCodeFence | null = null;
+    let lineStart = 0;
     const titles: string[] = [];
+    const indentedOptionCodeBlockRanges = readIndentedOptionCodeBlockRanges(markdown);
     for (const line of markdown.split('\n')) {
+        const nextLineStart = lineStart + line.length + 1;
         if (openFence) {
             if (isClosingCodeFence(line, openFence)) openFence = null;
+            lineStart = nextLineStart;
             continue;
         }
         const openingFence = parseOpeningCodeFence(line);
         if (openingFence) {
             openFence = openingFence;
+            lineStart = nextLineStart;
             continue;
         }
-        const option = line.trim().match(/^<option>(.*?)<\/option>$/);
-        if (option) titles.push(option[1]!);
+        const optionTitle = readMarkdownOption(line);
+        if (optionTitle !== null) {
+            const optionStart = lineStart + line.indexOf('<option>');
+            const isIndentedCode = indentedOptionCodeBlockRanges.some(({ from, to }) => optionStart >= from && optionStart < to);
+            if (!isIndentedCode) titles.push(optionTitle);
+        }
+        lineStart = nextLineStart;
     }
     return titles;
 }
@@ -84,6 +96,11 @@ export function isUserInputResponseMessage(message: Message | null | undefined):
 }
 
 export function transcriptOrderPositionFromMessage(message: Message): ReplyOptionsPosition {
+    const optionTitles = message.kind === 'agent-text'
+        && message.isThinking !== true
+        && typeof message.text === 'string'
+        ? markdownUserInputPromptOptionTitles(message.text)
+        : [];
     return {
         id: message.id,
         realID: message.realID,
@@ -91,9 +108,7 @@ export function transcriptOrderPositionFromMessage(message: Message): ReplyOptio
         seq: message.seq ?? null,
         createdAt: message.createdAt,
         transcriptBlockIndex: message.transcriptBlockIndex ?? null,
-        optionTitles: messageHasMarkdownUserInputPrompt(message) && message.kind === 'agent-text'
-            ? markdownUserInputPromptOptionTitles(message.text)
-            : [],
+        optionTitles,
     };
 }
 
@@ -129,7 +144,7 @@ export function scanMarkdownUserInputPromptTranscriptState(
     let latestUserResponse: ReplyOptionsPosition | null = null;
     for (const message of messages ?? []) {
         const position = transcriptOrderPositionFromMessage(message);
-        if (messageHasMarkdownUserInputPrompt(message)) {
+        if (position.optionTitles && position.optionTitles.length > 0) {
             latestPrompt = newerTranscriptOrderPosition(latestPrompt, position);
         }
         if (isUserInputResponseMessage(message)) {

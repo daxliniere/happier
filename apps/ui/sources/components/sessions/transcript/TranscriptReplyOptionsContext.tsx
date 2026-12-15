@@ -35,6 +35,10 @@ function mergeDismissals(base: Dismissals | undefined, added: Dismissals): Dismi
     };
 }
 
+function indexDismissals(saved: Dismissals | undefined, pending: Dismissals | undefined): ReplyOptionsDismissalIndex {
+    return indexReplyOptionsDismissals(pending ? mergeDismissals(saved, pending) : saved);
+}
+
 function readOptionTitles(markdown: string, streamingMode: 'static' | 'streaming'): string[] {
     return splitMarkdownRenderSegments({ markdown, streamingMode }).flatMap((segment) => segment.type === 'special-block'
         ? segment.blocks.flatMap((block) => block.type === 'options' ? block.items : [])
@@ -108,7 +112,8 @@ function createReplyOptionsStore(sessionId: string) {
     type StoreState = {
         pending: readonly PendingOperation[];
         aggregate: Dismissals | undefined;
-        aggregateIndex: ReplyOptionsDismissalIndex | undefined;
+        saved: Dismissals | undefined;
+        dismissalIndex: ReplyOptionsDismissalIndex;
         setPresentedOptions: (
             key: string,
             message: Message,
@@ -122,10 +127,12 @@ function createReplyOptionsStore(sessionId: string) {
     };
     let nextOperationId = 0;
     const presentedOptionsByKey = new Map<string, PresentedReplyOptions>();
+    const saved = storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1;
     const store = createStore<StoreState>((set, get) => ({
         pending: [],
         aggregate: undefined,
-        aggregateIndex: undefined,
+        saved,
+        dismissalIndex: indexDismissals(saved, undefined),
         setPresentedOptions: (key, message, titles, usesTranscriptSequence, isStreaming) => {
             const previous = presentedOptionsByKey.get(key);
             if (
@@ -146,6 +153,7 @@ function createReplyOptionsStore(sessionId: string) {
             const id = ++nextOperationId;
             const existingThroughSeq = Math.max(
                 storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1?.throughSeq ?? 0,
+                get().saved?.throughSeq ?? 0,
                 get().aggregate?.throughSeq ?? 0,
             );
             const added: Dismissals = {
@@ -158,7 +166,7 @@ function createReplyOptionsStore(sessionId: string) {
                 return {
                     pending: [...state.pending, { id, value: added }],
                     aggregate,
-                    aggregateIndex: indexReplyOptionsDismissals(aggregate),
+                    dismissalIndex: indexDismissals(state.saved, aggregate),
                 };
             });
             void sync.patchSessionMetadataWithRetry(sessionId, (metadata) => ({
@@ -176,7 +184,7 @@ function createReplyOptionsStore(sessionId: string) {
                     return {
                         pending,
                         aggregate,
-                        aggregateIndex: aggregate ? indexReplyOptionsDismissals(aggregate) : undefined,
+                        dismissalIndex: indexDismissals(state.saved, aggregate),
                     };
                 });
             });
@@ -189,7 +197,7 @@ function createReplyOptionsStore(sessionId: string) {
                     || !value.notedKeys.every((key) => saved.notedKeys.includes(key))
                     || !(value.hiddenKeys ?? []).every((key) => saved.hiddenKeys?.includes(key))
                 ));
-                if (pending.length === state.pending.length) return state;
+                if (pending.length === state.pending.length && state.saved === saved) return state;
                 const aggregate = pending.reduce<Dismissals | undefined>(
                     (current, entry) => mergeDismissals(current, entry.value),
                     undefined,
@@ -197,7 +205,8 @@ function createReplyOptionsStore(sessionId: string) {
                 return {
                     pending,
                     aggregate,
-                    aggregateIndex: aggregate ? indexReplyOptionsDismissals(aggregate) : undefined,
+                    saved,
+                    dismissalIndex: indexDismissals(saved, aggregate),
                 };
             });
         },
@@ -209,18 +218,16 @@ type ReplyOptionsStore = ReturnType<typeof createReplyOptionsStore>;
 type ReplyOptionsContextValue = Readonly<{
     sessionId: string;
     store: ReplyOptionsStore;
-    savedIndex: ReplyOptionsDismissalIndex;
 }>;
 const ReplyOptionsContext = React.createContext<ReplyOptionsContextValue | null>(null);
 
 export function TranscriptReplyOptionsProvider({ sessionId, children }: React.PropsWithChildren<{ sessionId: string }>) {
     const store = React.useMemo(() => createReplyOptionsStore(sessionId), [sessionId]);
     const savedMetadata = storage((state) => state.sessions[sessionId]?.metadata?.dismissedReplyOptionsV1);
-    const savedIndex = React.useMemo(() => indexReplyOptionsDismissals(savedMetadata), [savedMetadata]);
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         store.getState().acknowledge(savedMetadata);
     }, [savedMetadata, store]);
-    const contextValue = React.useMemo(() => ({ sessionId, store, savedIndex }), [savedIndex, sessionId, store]);
+    const contextValue = React.useMemo(() => ({ sessionId, store }), [sessionId, store]);
     return <ReplyOptionsContext.Provider value={contextValue}>{children}</ReplyOptionsContext.Provider>;
 }
 
@@ -237,14 +244,9 @@ export function useTranscriptReplyOptions(
     );
     const store = (sharedContext?.store ?? standaloneStore)!;
     const dismissalSessionId = sharedContext?.sessionId ?? sessionId;
-    const pendingIndex = useStore(store, (state) => state.aggregateIndex);
+    const dismissalIndex = useStore(store, (state) => state.dismissalIndex);
     const savedMetadata = storage((state) => state.sessions[dismissalSessionId]?.metadata?.dismissedReplyOptionsV1);
-    const localSavedIndex = React.useMemo(
-        () => sharedContext?.savedIndex ?? indexReplyOptionsDismissals(savedMetadata),
-        [savedMetadata, sharedContext],
-    );
-    const savedIndex = localSavedIndex;
-    React.useEffect(() => {
+    React.useLayoutEffect(() => {
         if (!sharedContext) store.getState().acknowledge(savedMetadata);
     }, [savedMetadata, sharedContext, store]);
     const messageKind = message.kind;
@@ -285,18 +287,11 @@ export function useTranscriptReplyOptions(
         );
         return () => store.getState().clearPresentedOptions(presentationKey);
     }, [message, messageKind, presentedOptionTitles, presentedStreaming, presentationKey, store, usesTranscriptSequence]);
-    const { pending, saved } = React.useMemo(() => ({
-        pending: readReplyOptionsDismissalState(pendingIndex, messageForDismissal),
-        saved: readReplyOptionsDismissalState(savedIndex, messageForDismissal),
-    }), [messageForDismissal, pendingIndex, savedIndex]);
-    const dismissal = saved.dismissal === 'recorded' || pending.dismissal === 'recorded'
-        ? 'recorded' as const
-        : saved.dismissal ?? pending.dismissal;
-    const hideAllOptions = saved.hideAllOptions || pending.hideAllOptions;
-    const hiddenOptionTitles = React.useMemo(
-        () => new Set([...saved.hiddenOptionTitles, ...pending.hiddenOptionTitles]),
-        [pending.hiddenOptionTitles, saved.hiddenOptionTitles],
+    const dismissalState = React.useMemo(
+        () => readReplyOptionsDismissalState(dismissalIndex, messageForDismissal),
+        [dismissalIndex, messageForDismissal],
     );
+    const { dismissal, hideAllOptions, hiddenOptionTitles } = dismissalState;
 
     // Every row that loses its buttons must drop its reserved height, whether the press was here, on
     // another row or on another device, so this follows the rendered state rather than the press.
