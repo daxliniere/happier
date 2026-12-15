@@ -9,6 +9,11 @@ export type StreamSegmentMetaV1 = Readonly<{
   updatedAtMs: number | null;
 }>;
 
+export function isAssistantStreamSegmentStreaming(meta: StreamSegmentMetaV1 | null): boolean {
+  return meta?.segmentKind === 'assistant'
+    && (meta.segmentState === 'streaming' || meta.segmentState === null);
+}
+
 export function readStreamSegmentMetaV1(meta: unknown): StreamSegmentMetaV1 | null {
   if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return null;
   const segment = (meta as Record<string, unknown>).happierStreamSegmentV1;

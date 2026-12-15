@@ -2,7 +2,10 @@ import { normalizeVoiceAgentTurnTranscriptText } from '@happier-dev/agents';
 
 import { parseHappierMetaEnvelope } from '@/components/sessions/transcript/structured/happierMetaEnvelope';
 import type { Message } from '@/sync/domains/messages/messageTypes';
-import { readStreamSegmentMetaV1 } from '@/sync/reducer/helpers/streamSegmentMeta';
+import {
+    isAssistantStreamSegmentStreaming,
+    readStreamSegmentMetaV1,
+} from '@/sync/reducer/helpers/streamSegmentMeta';
 
 import type { TranscriptSelectableMessageText } from './_types';
 
@@ -43,8 +46,7 @@ export function isAgentTextMessageActivelyStreamingForSelection(message: Message
     if (message.kind !== 'agent-text') return false;
     const streamSegmentMeta = readStreamSegmentMetaV1(message.meta);
     if (!streamSegmentMeta) return false;
-    if (streamSegmentMeta.segmentState === 'streaming') return true;
-    return streamSegmentMeta.segmentKind === 'assistant' && streamSegmentMeta.segmentState === null;
+    return streamSegmentMeta.segmentState === 'streaming' || isAssistantStreamSegmentStreaming(streamSegmentMeta);
 }
 
 function normalizeResolvedText(entry: TranscriptSelectableMessageText): TranscriptSelectableMessageText | null {
