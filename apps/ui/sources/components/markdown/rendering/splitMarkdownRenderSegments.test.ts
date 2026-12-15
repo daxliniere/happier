@@ -43,6 +43,63 @@ describe('splitMarkdownRenderSegments', () => {
         expect(blocks).toContainEqual({ type: 'options', items: ['Continue'] });
     });
 
+    it('keeps mixed space-and-tab option indentation in code', () => {
+        const segments = splitMarkdownRenderSegments({
+            markdown: [
+                'Question?',
+                '',
+                ' \t<option>Example</option>',
+                '',
+                '<options>',
+                '<option>Continue</option>',
+                '</options>',
+            ].join('\n'),
+            streamingMode: 'static',
+        });
+        const blocks = segments.flatMap((segment) => (
+            segment.type === 'special-block' ? segment.blocks : []
+        ));
+
+        expect(blocks).toContainEqual({
+            type: 'code-block',
+            content: '<option>Example</option>',
+            language: null,
+        });
+        expect(blocks).toContainEqual({ type: 'options', items: ['Continue'] });
+    });
+
+    it('keeps fenced code nested in a list out of actionable options', () => {
+        const segments = splitMarkdownRenderSegments({
+            markdown: [
+                'Question?',
+                '',
+                '- Code sample:',
+                '',
+                '    ```xml',
+                '    <option>Example</option>',
+                '    ```',
+                '',
+                '<options>',
+                '<option>Continue</option>',
+                '</options>',
+            ].join('\n'),
+            streamingMode: 'static',
+        });
+
+        expect(segments.some((segment) => (
+            segment.type === 'container-block'
+            && segment.container.type === 'list'
+            && segment.container.items.some((item) => item.children.some((child) => (
+                child.type === 'code'
+                && child.block.type === 'code-block'
+                && child.block.content.includes('<option>Example</option>')
+            )))
+        ))).toBe(true);
+        expect(segments.flatMap((segment) => (
+            segment.type === 'special-block' ? segment.blocks : []
+        ))).toContainEqual({ type: 'options', items: ['Continue'] });
+    });
+
     it('reuses segment arrays for unchanged markdown and rendering mode', () => {
         const markdown = [
             '## Long section',
