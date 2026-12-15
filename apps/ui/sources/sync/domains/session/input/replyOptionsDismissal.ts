@@ -17,9 +17,11 @@ export type ReplyOptionsDismissalIndex = Readonly<{
     notedKeys: ReadonlySet<string>;
     hiddenKeys: ReadonlySet<string>;
     hiddenOptionsByKey: ReadonlyMap<string, ReadonlySet<string>>;
+    sequenceExemptKeys: ReadonlySet<string>;
 }>;
 
 const HIDDEN_OPTION_PREFIX = 'reply-options:v1:';
+const SEQUENCE_EXEMPT_PREFIX = 'reply-options:v1:sequence-exempt:';
 
 // `message.id` is reallocated on every transcript load, so a saved dismissal is keyed by server identity.
 export function replyOptionsKey(message: ReplyOptionsPosition): string {
@@ -31,12 +33,26 @@ export function encodeHiddenReplyOption(key: string, title: string): string {
     return `${HIDDEN_OPTION_PREFIX}${JSON.stringify([key, title])}`;
 }
 
+export function encodeReplyOptionsSequenceExempt(key: string): string {
+    return `${SEQUENCE_EXEMPT_PREFIX}${JSON.stringify(key)}`;
+}
+
 export function indexReplyOptionsDismissals(
     dismissals: Metadata['dismissedReplyOptionsV1'] | undefined,
 ): ReplyOptionsDismissalIndex {
     const hiddenKeys = new Set<string>();
     const hiddenOptionsByKey = new Map<string, Set<string>>();
+    const sequenceExemptKeys = new Set<string>();
     for (const entry of dismissals?.hiddenKeys ?? []) {
+        if (entry.startsWith(SEQUENCE_EXEMPT_PREFIX)) {
+            try {
+                const key: unknown = JSON.parse(entry.slice(SEQUENCE_EXEMPT_PREFIX.length));
+                if (typeof key === 'string') sequenceExemptKeys.add(key);
+            } catch {
+                // Ignore unknown or malformed future encodings.
+            }
+            continue;
+        }
         if (!entry.startsWith(HIDDEN_OPTION_PREFIX)) {
             hiddenKeys.add(entry);
             continue;
@@ -57,6 +73,7 @@ export function indexReplyOptionsDismissals(
         notedKeys: new Set(dismissals?.notedKeys ?? []),
         hiddenKeys,
         hiddenOptionsByKey,
+        sequenceExemptKeys,
     };
 }
 
@@ -85,7 +102,7 @@ export function readReplyOptionsDismissalState(
     }
     const swept = message.seq == null
         ? index.hiddenKeys.has(key)
-        : message.seq <= index.throughSeq;
+        : !index.sequenceExemptKeys.has(key) && message.seq <= index.throughSeq;
     return {
         dismissal: recorded ? 'recorded' : swept ? 'hidden' : undefined,
         hideAllOptions: recorded || swept,

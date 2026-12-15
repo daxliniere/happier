@@ -1,8 +1,11 @@
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { View } from 'react-native';
 
 import { renderScreen, standardCleanup } from '@/dev/testkit';
+import { MarkdownBlockView, MarkdownOptionsHiddenContext } from './MarkdownBlockView';
 import { MarkdownView } from './MarkdownView';
+import type { MarkdownBlock } from './parseMarkdown';
 import { act } from 'react-test-renderer';
 import { Pressable } from 'react-native';
 import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
@@ -37,6 +40,32 @@ describe('MarkdownView option session links', () => {
         expect(onOptionPress).toHaveBeenCalledWith({ title });
         expect(screen.getTextContent()).toContain('Release prep');
         expect(screen.getTextContent()).not.toContain('](/session/');
+    });
+
+    it('removes empty actionable option blocks while preserving non-actionable blocks', async () => {
+        const block: MarkdownBlock = { type: 'options', items: ['Option A'] };
+        const render = (actionable: boolean) => (
+            <MarkdownOptionsHiddenContext.Provider value={new Set(['Option A'])}>
+                <MarkdownBlockView
+                    block={block}
+                    first={false}
+                    last={false}
+                    selectable={true}
+                    onOptionPress={actionable ? vi.fn() : undefined}
+                    profile="default"
+                    variant="default"
+                    streamingReveal={false}
+                    agentTexMath={false}
+                />
+            </MarkdownOptionsHiddenContext.Provider>
+        );
+        const screen = await renderScreen(render(true));
+
+        expect(screen.findAllByType(View)).toHaveLength(0);
+
+        await screen.update(render(false));
+        expect(screen.findAllByType(View).length).toBeGreaterThan(0);
+        expect(screen.getTextContent()).toContain('Option A');
     });
 
     it.each([

@@ -39,6 +39,7 @@ const independentlyOrderedSessionFields = new Set<PropertyKey>([
 export function shouldPreserveSessionRequestProjection(
     previous: SessionRequestProjection | undefined,
     incoming: SessionRequestProjection,
+    options?: Readonly<{ allowPendingRequestRegression?: boolean }>,
 ): boolean {
     if (!previous) return false;
     const previousVersion = normalizeSessionOrderingNumber(previous.agentStateVersion);
@@ -46,15 +47,17 @@ export function shouldPreserveSessionRequestProjection(
     if (previousVersion !== null && incomingVersion !== null && previousVersion !== incomingVersion) {
         return incomingVersion < previousVersion;
     }
-    return isOlder(incoming.pendingRequestObservedAt, previous.pendingRequestObservedAt);
+    return options?.allowPendingRequestRegression !== true
+        && isOlder(incoming.pendingRequestObservedAt, previous.pendingRequestObservedAt);
 }
 
 /** Keep request content and its public pending projection on the same accepted observation. */
 export function reconcileSessionRequestProjection<T extends SessionRequestProjection>(
     previous: SessionRequestProjection | undefined,
     incoming: T,
+    options?: Readonly<{ allowPendingRequestRegression?: boolean }>,
 ): T {
-    if (!previous || !shouldPreserveSessionRequestProjection(previous, incoming)) return incoming;
+    if (!previous || !shouldPreserveSessionRequestProjection(previous, incoming, options)) return incoming;
     const hasOlderVersion = isOlder(incoming.agentStateVersion, previous.agentStateVersion);
     let next = incoming;
     const preserve = (key: keyof SessionRequestProjection): void => {
@@ -184,7 +187,10 @@ type SessionSnapshotProjection = SessionLifecycleProjection & SessionRequestProj
 export function reconcileSessionSnapshot<T extends SessionSnapshotProjection>(
     previous: T | undefined,
     incoming: T,
-    options?: Readonly<{ preserveUnversionedFields?: boolean }>,
+    options?: Readonly<{
+        preserveUnversionedFields?: boolean;
+        allowPendingRequestRegression?: boolean;
+    }>,
 ): T {
     if (previous && options?.preserveUnversionedFields) {
         incoming = { ...incoming };
@@ -192,7 +198,7 @@ export function reconcileSessionSnapshot<T extends SessionSnapshotProjection>(
             if (!independentlyOrderedSessionFields.has(key)) incoming[key] = previous[key];
         }
     }
-    let next = reconcileSessionRequestProjection(previous, incoming);
+    let next = reconcileSessionRequestProjection(previous, incoming, options);
     const previousMetadataVersion = normalizeSessionOrderingNumber(previous?.metadataVersion);
     const incomingMetadataVersion = normalizeSessionOrderingNumber(incoming.metadataVersion);
     if (previous && previousMetadataVersion !== null && incomingMetadataVersion !== null

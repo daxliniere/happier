@@ -3,7 +3,13 @@ import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import type { Message } from '@/sync/domains/messages/messageTypes';
 import { buildTranscriptRenderableAggregate } from '@/sync/domains/messages/transcriptRenderableAggregate';
 import { buildSessionListRenderableFromSession } from '@/sync/domains/session/listing/sessionListRenderable';
-import { encodeHiddenReplyOption } from '@/sync/domains/session/input/replyOptionsDismissal';
+import {
+    encodeHiddenReplyOption,
+    encodeReplyOptionsSequenceExempt,
+    indexReplyOptionsDismissals,
+    readReplyOptionsDismissalState,
+    replyOptionsKey,
+} from '@/sync/domains/session/input/replyOptionsDismissal';
 import {
     buildPendingSessionRequestsSourceSignature,
     collectTranscriptRequestStates,
@@ -520,6 +526,32 @@ describe('markdown user-input prompts', () => {
             ...prompt,
             text: optionsPrompt.replace('</options>', '<option>Option 3</option>\n</options>'),
         }]).hasPendingUserActionRequests).toBe(true);
+    });
+
+    it('does not sequence-sweep options that appear on an older row after dismissal', () => {
+        const dismissedPrompt = { ...agentText('dismissed', 200, optionsPrompt), realID: 'dismissed', seq: 7 };
+        const olderPrompt = { ...agentText('older', 100, 'Still streaming'), realID: 'older', seq: 5 };
+        const dismissal = indexReplyOptionsDismissals({
+            v: 1,
+            throughSeq: 7,
+            notedKeys: [replyOptionsKey(dismissedPrompt)],
+            hiddenKeys: [
+                encodeHiddenReplyOption(replyOptionsKey(dismissedPrompt), 'Option 1'),
+                encodeHiddenReplyOption(replyOptionsKey(dismissedPrompt), 'Option 2'),
+                encodeReplyOptionsSequenceExempt(replyOptionsKey(olderPrompt)),
+            ],
+        });
+        const completedOlderPrompt = {
+            ...olderPrompt,
+            text: optionsPrompt,
+            optionTitles: ['Option 1', 'Option 2'],
+        };
+
+        expect(readReplyOptionsDismissalState(dismissal, completedOlderPrompt)).toEqual({
+            dismissal: undefined,
+            hideAllOptions: false,
+            hiddenOptionTitles: new Set(),
+        });
     });
 
     it('clears the pending prompt when a newer user reply exists', () => {

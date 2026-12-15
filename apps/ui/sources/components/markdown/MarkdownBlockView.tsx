@@ -239,10 +239,12 @@ function RenderOptionsBlock(props: {
     const optionsHidden = React.useContext(MarkdownOptionsHiddenContext);
     if (optionsHidden === true && props.onOptionPress) return null;
     const hiddenTitles = optionsHidden instanceof Set ? optionsHidden : null;
+    const visibleItems = props.items.filter((item) => !props.onOptionPress || !hiddenTitles?.has(item));
+    if (props.onOptionPress && visibleItems.length === 0) return null;
     const optionTextStyle = [style.optionText, props.textStyle];
     return (
         <View style={[style.optionsContainer, props.first && style.first, props.last && style.last]}>
-            {props.items.filter((item) => !props.onOptionPress || !hiddenTitles?.has(item)).map((item, index) => {
+            {visibleItems.map((item, index) => {
                 if (props.onOptionPress) {
                     return (
                         <MarkdownOptionButton
