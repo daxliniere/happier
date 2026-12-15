@@ -483,109 +483,112 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(options()).toHaveLength(1);
     });
 
-    it('keeps an unmounted streaming row eligible when its options arrive after a sweep', async () => {
-        platformState.os = 'android';
-        vi.resetModules();
-        const { MessageView } = await importMessageViewWithPaneProvider();
-        const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
-        const { storage } = await import('@/sync/domains/state/storage');
-        const { sync } = await import('@/sync/sync');
-        const sessionId = 'unmounted-streaming-reply-options';
-        storage.setState((state) => ({
-            sessions: { ...state.sessions, [sessionId]: { id: sessionId, metadata: {} } as any },
-        }));
-        vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation(async (id, updater) => {
+    it.each(['streaming', null] as const)(
+        'keeps an unmounted %s stream row eligible when its options arrive after a sweep',
+        async (segmentState) => {
+            platformState.os = 'android';
+            vi.resetModules();
+            const { MessageView } = await importMessageViewWithPaneProvider();
+            const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
+            const { storage } = await import('@/sync/domains/state/storage');
+            const { sync } = await import('@/sync/sync');
+            const sessionId = `unmounted-streaming-reply-options-${segmentState ?? 'missing'}`;
             storage.setState((state) => ({
-                sessions: {
-                    ...state.sessions,
-                    [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) },
-                },
+                sessions: { ...state.sessions, [sessionId]: { id: sessionId, metadata: {} } as any },
             }));
-        });
+            vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation(async (id, updater) => {
+                storage.setState((state) => ({
+                    sessions: {
+                        ...state.sessions,
+                        [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) },
+                    },
+                }));
+            });
 
-        const pressed: AgentTextMessage = {
-            id: 'pressed-reply',
-            localId: null,
-            createdAt: 2,
-            seq: 7,
-            kind: 'agent-text',
-            text: 'Current question\n<options>\n<option>Continue</option>\n</options>',
-        };
-        const unmountedStream: AgentTextMessage = {
-            id: 'unmounted-stream',
-            localId: null,
-            createdAt: 1,
-            seq: 5,
-            kind: 'agent-text',
-            text: 'Earlier question',
-            meta: {
-                happierStreamSegmentV1: {
-                    v: 1,
-                    segmentKind: 'assistant',
-                    segmentLocalId: 'unmounted-segment',
-                    segmentState: 'streaming',
-                    updatedAtMs: 1,
+            const pressed: AgentTextMessage = {
+                id: 'pressed-reply',
+                localId: null,
+                createdAt: 2,
+                seq: 7,
+                kind: 'agent-text',
+                text: 'Current question\n<options>\n<option>Continue</option>\n</options>',
+            };
+            const unmountedStream: AgentTextMessage = {
+                id: 'unmounted-stream',
+                localId: null,
+                createdAt: 1,
+                seq: 5,
+                kind: 'agent-text',
+                text: 'Earlier question',
+                meta: {
+                    happierStreamSegmentV1: {
+                        v: 1,
+                        segmentKind: 'assistant',
+                        segmentLocalId: 'unmounted-segment',
+                        segmentState,
+                        updatedAtMs: 1,
+                    },
                 },
-            },
-        };
-        const toRaw = (message: AgentTextMessage): NormalizedMessage => ({
-            id: message.id,
-            seq: message.seq,
-            localId: message.localId,
-            createdAt: message.createdAt,
-            isSidechain: false,
-            meta: message.meta,
-            role: 'agent',
-            content: [{ type: 'text', text: message.text, uuid: message.id, parentUUID: null }],
-        });
-        storage.getState().applyMessages(sessionId, [unmountedStream, pressed].map(toRaw));
-        const transcript = storage.getState().sessionMessages[sessionId]!;
-        const pressedRow = transcript.messageIdsOldestFirst
-            .map((id) => transcript.messagesById[id])
-            .find((message) => message.seq === pressed.seq)!;
-        const unmountedRow = transcript.messageIdsOldestFirst
-            .map((id) => transcript.messagesById[id])
-            .find((message) => message.seq === unmountedStream.seq)!;
-        const renderRows = (rows: readonly Message[]) => (
-            <TranscriptReplyOptionsProvider sessionId={sessionId}>
-                {rows.map((row) => (
-                    <MessageView
-                        key={row.id}
-                        message={row}
-                        metadata={null}
-                        sessionId={sessionId}
-                        interaction={{ canSendMessages: true, canApprovePermissions: false }}
-                    />
-                ))}
-            </TranscriptReplyOptionsProvider>
-        );
-        const screen = await renderScreen(renderRows([pressedRow]));
-        const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
-            && typeof node.props.onLongPress === 'function');
-        expect(options()).toHaveLength(1);
-        await act(async () => { options()[0].props.onLongPress(); });
+            };
+            const toRaw = (message: AgentTextMessage): NormalizedMessage => ({
+                id: message.id,
+                seq: message.seq,
+                localId: message.localId,
+                createdAt: message.createdAt,
+                isSidechain: false,
+                meta: message.meta,
+                role: 'agent',
+                content: [{ type: 'text', text: message.text, uuid: message.id, parentUUID: null }],
+            });
+            storage.getState().applyMessages(sessionId, [unmountedStream, pressed].map(toRaw));
+            const transcript = storage.getState().sessionMessages[sessionId]!;
+            const pressedRow = transcript.messageIdsOldestFirst
+                .map((id) => transcript.messagesById[id])
+                .find((message) => message.seq === pressed.seq)!;
+            const unmountedRow = transcript.messageIdsOldestFirst
+                .map((id) => transcript.messagesById[id])
+                .find((message) => message.seq === unmountedStream.seq)!;
+            const renderRows = (rows: readonly Message[]) => (
+                <TranscriptReplyOptionsProvider sessionId={sessionId}>
+                    {rows.map((row) => (
+                        <MessageView
+                            key={row.id}
+                            message={row}
+                            metadata={null}
+                            sessionId={sessionId}
+                            interaction={{ canSendMessages: true, canApprovePermissions: false }}
+                        />
+                    ))}
+                </TranscriptReplyOptionsProvider>
+            );
+            const screen = await renderScreen(renderRows([pressedRow]));
+            const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
+                && typeof node.props.onLongPress === 'function');
+            expect(options()).toHaveLength(1);
+            await act(async () => { options()[0].props.onLongPress(); });
 
-        const completedStream: AgentTextMessage = {
-            ...(unmountedRow as AgentTextMessage),
-            text: 'Earlier question\n<options>\n<option>Earlier option</option>\n</options>',
-            meta: {
-                happierStreamSegmentV1: {
-                    v: 1,
-                    segmentKind: 'assistant',
-                    segmentLocalId: 'unmounted-segment',
-                    segmentState: 'complete',
-                    updatedAtMs: 3,
+            const completedStream: AgentTextMessage = {
+                ...(unmountedRow as AgentTextMessage),
+                text: 'Earlier question\n<options>\n<option>Earlier option</option>\n</options>',
+                meta: {
+                    happierStreamSegmentV1: {
+                        v: 1,
+                        segmentKind: 'assistant',
+                        segmentLocalId: 'unmounted-segment',
+                        segmentState: 'complete',
+                        updatedAtMs: 3,
+                    },
                 },
-            },
-        };
-        expect(storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1?.hiddenKeys)
-            .toContain(encodeReplyOptionsSequenceExempt(replyOptionsKey(unmountedRow)));
-        await act(async () => { storage.getState().applyMessages(sessionId, [toRaw(completedStream)]); });
-        const completedRow = storage.getState().sessionMessages[sessionId]!.messagesById[unmountedRow.id]!;
-        await screen.update(renderRows([completedRow]));
+            };
+            expect(storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1?.hiddenKeys)
+                .toContain(encodeReplyOptionsSequenceExempt(replyOptionsKey(unmountedRow)));
+            await act(async () => { storage.getState().applyMessages(sessionId, [toRaw(completedStream)]); });
+            const completedRow = storage.getState().sessionMessages[sessionId]!.messagesById[unmountedRow.id]!;
+            await screen.update(renderRows([completedRow]));
 
-        expect(options()).toHaveLength(1);
-    });
+            expect(options()).toHaveLength(1);
+        },
+    );
 
     it('collapses every dismissed row, covers rows without seq and rolls back only the failed save', async () => {
         platformState.os = 'android';

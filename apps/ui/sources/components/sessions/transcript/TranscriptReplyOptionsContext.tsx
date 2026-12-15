@@ -82,8 +82,13 @@ function sweepReplyOptions(
         if (!message || message.kind !== 'agent-text') continue;
         const key = replyOptionsKey(message);
         const presented = presentedOptionsByKey.get(key);
+        const streamMeta = readStreamSegmentMetaV1(message.meta);
+        // Offscreen rows lack a presentation snapshot; match MessageView's unknown-state handling.
         const isStreaming = presented?.isStreaming
-            ?? readStreamSegmentMetaV1(message.meta)?.segmentState === 'streaming';
+            ?? (
+                streamMeta?.segmentKind === 'assistant'
+                && (streamMeta.segmentState === 'streaming' || streamMeta.segmentState === null)
+            );
         const titles = presented?.titles ?? (isStreaming ? [] : readOptionTitles(message.text, 'static'));
         visitedKeys.add(key);
         record(
