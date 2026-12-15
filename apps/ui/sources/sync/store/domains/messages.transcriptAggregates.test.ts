@@ -204,10 +204,18 @@ describe('messages domain: transcript renderable aggregates', () => {
         domain.applyMessages('s1', [agentTextMessage(
             'a1',
             2_100,
-            'Which direction?\n<options>\n<option>Option 1</option>\n<option>Option 2</option>\n</options>',
+            'Which direction?\n<options>\n<option>Option 1</option>\n<option>Option 2</option>\n',
         )]);
         expect(get().sessionListRenderables.s1.hasPendingUserActionRequests).toBe(true);
         expect(get().sessionListRenderables.s1.pendingRequestObservedAt).toBe(2_100);
+
+        domain.applyMessages('s1', [agentTextMessage(
+            'a1',
+            2_100,
+            '<option>Option 3</option>\n</options>',
+        )]);
+        expect(get().sessionMessages.s1.renderableAggregate.latestUserInputPrompt?.optionTitles)
+            .toEqual(['Option 1', 'Option 2', 'Option 3']);
 
         domain.applyMessages('s1', [userTextMessage('u1', 2_200)]);
         expect(get().sessionListRenderables.s1.hasPendingUserActionRequests).toBe(false);

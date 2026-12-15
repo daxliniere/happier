@@ -52,6 +52,26 @@ export function hasMarkdownUserInputPrompt(markdown: string): boolean {
     return false;
 }
 
+export function markdownUserInputPromptOptionTitles(markdown: string): string[] {
+    if (!markdown.includes('<option>')) return [];
+    let openFence: OpeningCodeFence | null = null;
+    const titles: string[] = [];
+    for (const line of markdown.split('\n')) {
+        if (openFence) {
+            if (isClosingCodeFence(line, openFence)) openFence = null;
+            continue;
+        }
+        const openingFence = parseOpeningCodeFence(line);
+        if (openingFence) {
+            openFence = openingFence;
+            continue;
+        }
+        const option = line.trim().match(/^<option>(.*?)<\/option>$/);
+        if (option) titles.push(option[1]!);
+    }
+    return titles;
+}
+
 export function messageHasMarkdownUserInputPrompt(message: Message | null | undefined): boolean {
     return message?.kind === 'agent-text'
         && message.isThinking !== true
@@ -71,6 +91,9 @@ export function transcriptOrderPositionFromMessage(message: Message): ReplyOptio
         seq: message.seq ?? null,
         createdAt: message.createdAt,
         transcriptBlockIndex: message.transcriptBlockIndex ?? null,
+        optionTitles: messageHasMarkdownUserInputPrompt(message) && message.kind === 'agent-text'
+            ? markdownUserInputPromptOptionTitles(message.text)
+            : [],
     };
 }
 

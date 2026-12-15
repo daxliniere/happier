@@ -1168,7 +1168,12 @@ function AgentTextBlock(props: {
       }
     })(), { tag: 'MessageView.handleOptionPress.agentMessage' });
   }, [props.canSendMessages, props.sessionId]);
-  const { dismissal: replyOptionsDismissal, dismiss: handleOptionLongPress } = useTranscriptReplyOptions(props.sessionId, props.message);
+  const {
+    dismissal: replyOptionsDismissal,
+    hideAllOptions: replyOptionsHideAll,
+    hiddenOptionTitles: replyOptionsHiddenOptionTitles,
+    dismiss: handleOptionLongPress,
+  } = useTranscriptReplyOptions(props.sessionId, props.message);
 
   const selectionRow = useOptionalTranscriptSelectionRow(props.message.id);
   const selectionModeActionsVisible = selectionEnabled && selectionRow.isSelectionMode;
@@ -1347,7 +1352,7 @@ function AgentTextBlock(props: {
           </View>
         ) : null}
         {structuredNode}
-        <MarkdownOptionsHiddenContext.Provider value={replyOptionsDismissal !== undefined}>
+        <MarkdownOptionsHiddenContext.Provider value={replyOptionsHideAll ? true : replyOptionsHiddenOptionTitles}>
         {isStructuredOnly ? null : (
           renderThinkingAsToolCard ? (
             <ToolView

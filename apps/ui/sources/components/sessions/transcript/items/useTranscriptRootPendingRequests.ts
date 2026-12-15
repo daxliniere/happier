@@ -26,6 +26,7 @@ export function useTranscriptRootPendingRequests(params: Readonly<{
             session.pendingPermissionRequestCount,
             session.pendingRequestObservedAt,
             session.pendingUserActionRequestCount,
+            session.metadata?.dismissedReplyOptionsV1,
         ],
     );
     const pendingRequestsSession = useStableValueBySignature(session, pendingRequestsSessionSignature);

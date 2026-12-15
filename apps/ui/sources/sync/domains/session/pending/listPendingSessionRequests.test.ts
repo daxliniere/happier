@@ -3,6 +3,7 @@ import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
 import type { Message } from '@/sync/domains/messages/messageTypes';
 import { buildTranscriptRenderableAggregate } from '@/sync/domains/messages/transcriptRenderableAggregate';
 import { buildSessionListRenderableFromSession } from '@/sync/domains/session/listing/sessionListRenderable';
+import { encodeHiddenReplyOption } from '@/sync/domains/session/input/replyOptionsDismissal';
 import {
     buildPendingSessionRequestsSourceSignature,
     collectTranscriptRequestStates,
@@ -70,6 +71,22 @@ describe('buildPendingSessionRequestsSourceSignature', () => {
                 completedRequests: null,
             },
         })).not.toBe(signature);
+    });
+
+    it('changes when synced reply-option dismissals change', () => {
+        const session = createSessionFixture({
+            active: true,
+            metadata: {
+                ...createSessionFixture().metadata!,
+                dismissedReplyOptionsV1: { v: 1, throughSeq: 0, notedKeys: ['message:0'] },
+            },
+        });
+        expect(buildPendingSessionRequestsSourceSignature(session)).not.toBe(
+            buildPendingSessionRequestsSourceSignature({
+                ...session,
+                metadata: { ...session.metadata!, dismissedReplyOptionsV1: undefined },
+            }),
+        );
     });
 });
 
@@ -401,14 +418,14 @@ describe('derivePendingRequestFlagsFromSession', () => {
 });
 
 describe('markdown user-input prompts', () => {
-    function agentText(id: string, createdAt: number, text: string): Message {
+    function agentText(id: string, createdAt: number, text: string): Extract<Message, { kind: 'agent-text' }> {
         return {
             id,
             kind: 'agent-text',
             localId: null,
             createdAt,
             text,
-        } as Message;
+        };
     }
 
     function userText(id: string, createdAt: number, text = 'Option 1'): Message {
@@ -477,6 +494,32 @@ describe('markdown user-input prompts', () => {
         });
         expect(derivePendingRequestFlagsFromSession(dismissed, [prompt]).hasPendingUserActionRequests).toBe(false);
         expect(deriveLatestPendingRequestObservedAtFromSession(dismissed, [prompt])).toBeNull();
+    });
+
+    it('restores pending attention when a dismissed prompt gains a new option while streaming', () => {
+        const session = activeSession();
+        const prompt = { ...agentText('a1', 100, optionsPrompt), seq: 7 };
+        const dismissed = createSessionFixture({
+            ...session,
+            metadata: {
+                ...session.metadata!,
+                dismissedReplyOptionsV1: {
+                    v: 1,
+                    throughSeq: 7,
+                    notedKeys: ['100:0'],
+                    hiddenKeys: [
+                        encodeHiddenReplyOption('100:0', 'Option 1'),
+                        encodeHiddenReplyOption('100:0', 'Option 2'),
+                    ],
+                },
+            },
+        });
+
+        expect(derivePendingRequestFlagsFromSession(dismissed, [prompt]).hasPendingUserActionRequests).toBe(false);
+        expect(derivePendingRequestFlagsFromSession(dismissed, [{
+            ...prompt,
+            text: optionsPrompt.replace('</options>', '<option>Option 3</option>\n</options>'),
+        }]).hasPendingUserActionRequests).toBe(true);
     });
 
     it('clears the pending prompt when a newer user reply exists', () => {

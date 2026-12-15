@@ -257,9 +257,21 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(sync.submitMessage).not.toHaveBeenCalled();
         expect(Clipboard.setStringAsync).not.toHaveBeenCalled();
 
+        if (firstRow.kind !== 'agent-text') throw new Error('Expected agent reply options');
+        const updatedFirstRow = {
+            ...firstRow,
+            text: firstRow.text.replace('</options>', '<option>New direction</option>\n</options>'),
+        };
+        await screen.update(renderRows([updatedFirstRow, secondRow, incompleteRow]));
+        expect(options()).toHaveLength(1);
+        await act(async () => { options()[0].props.onPress(); });
+        expect(sync.submitMessage).toHaveBeenCalledWith(sessionId, 'New direction', undefined, undefined, {
+            callerSurface: 'message_option',
+        });
+        vi.mocked(sync.submitMessage).mockClear();
+
         const completedRow = { ...next, id: incompleteRow.id };
         await screen.update(renderRows([firstRow, completedRow]));
-        await screen.update(renderRows([firstRow, secondRow, completedRow]));
         expect(options()).toHaveLength(1);
         await act(async () => { options()[0].props.onPress(); });
         expect(sync.submitMessage).toHaveBeenCalledWith(sessionId, 'Proceed', undefined, undefined, {
