@@ -1,5 +1,5 @@
 import { parseMarkdownBlockSource } from '../streaming/parseMarkdownBlockSource';
-import { readMarkdownOption } from '../parseMarkdownBlock';
+import { readMarkdownOption } from '@/utils/markdown/readMarkdownOption';
 import { preprocessStreamingMarkdown } from '../streaming/preprocessStreamingMarkdown';
 import {
     splitMarkdownIntoBlockSources,

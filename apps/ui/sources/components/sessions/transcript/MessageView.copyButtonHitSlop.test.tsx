@@ -395,14 +395,20 @@ describe('MessageView (copy button hitSlop)', () => {
                 } as any,
             },
         }));
-        vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation(async (id, updater) => {
-            storage.setState((state) => ({
-                sessions: {
-                    ...state.sessions,
-                    [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) },
-                },
-            }));
-        });
+        let finishSave: (() => void) | null = null;
+        vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation((id, updater) => (
+            new Promise<void>((resolve) => {
+                finishSave = () => {
+                    storage.setState((state) => ({
+                        sessions: {
+                            ...state.sessions,
+                            [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) },
+                        },
+                    }));
+                    resolve();
+                };
+            })
+        ));
         const first: AgentTextMessage = {
             id: 'presented-reply',
             realID: 'presented-reply',
@@ -462,6 +468,13 @@ describe('MessageView (copy button hitSlop)', () => {
         expect(options()).toHaveLength(1);
 
         await act(async () => { options()[0].props.onLongPress(); });
+        expect(storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1)
+            .toEqual({ v: 1, throughSeq: 7, notedKeys: [] });
+        await screen.update(render(streamed, true));
+        expect(options()).toHaveLength(1);
+
+        if (!finishSave) throw new Error('Expected a pending session metadata save');
+        await act(async () => { finishSave!(); });
         const dismissal = storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1;
         expect(dismissal?.throughSeq).toBe(7);
         expect(dismissal?.hiddenKeys).toContain(encodeReplyOptionsSequenceExempt(replyOptionsKey(later)));

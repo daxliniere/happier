@@ -18,6 +18,31 @@ describe('splitMarkdownRenderSegments', () => {
         expect(prose.map((segment) => segment.type)).toEqual(['enriched-markdown']);
     });
 
+    it('keeps indented option examples in code while rendering actionable options', () => {
+        const segments = splitMarkdownRenderSegments({
+            markdown: [
+                'Question?',
+                '',
+                '    <option>Example</option>',
+                '',
+                '<options>',
+                '<option>Continue</option>',
+                '</options>',
+            ].join('\n'),
+            streamingMode: 'static',
+        });
+        const blocks = segments.flatMap((segment) => (
+            segment.type === 'special-block' ? segment.blocks : []
+        ));
+
+        expect(blocks).toContainEqual({
+            type: 'code-block',
+            content: '<option>Example</option>',
+            language: null,
+        });
+        expect(blocks).toContainEqual({ type: 'options', items: ['Continue'] });
+    });
+
     it('reuses segment arrays for unchanged markdown and rendering mode', () => {
         const markdown = [
             '## Long section',

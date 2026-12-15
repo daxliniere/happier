@@ -577,6 +577,42 @@ describe('markdown user-input prompts', () => {
             hasPendingUserActionRequests: false,
         });
     });
+
+    it('clears attention when rendered options are dismissed despite an indented code example', () => {
+        const session = activeSession();
+        const prompt = {
+            ...agentText('a1', 100, [
+                'Question?',
+                '',
+                '    <option>Example</option>',
+                '',
+                '<options>',
+                '<option>Continue</option>',
+                '</options>',
+            ].join('\n')),
+            realID: 'server-a1',
+            seq: 7,
+        };
+        const key = replyOptionsKey(prompt);
+        const dismissed = createSessionFixture({
+            ...session,
+            metadata: {
+                ...session.metadata!,
+                dismissedReplyOptionsV1: {
+                    v: 1,
+                    throughSeq: 0,
+                    notedKeys: [key],
+                    hiddenKeys: [encodeHiddenReplyOption(key, 'Continue')],
+                },
+            },
+        });
+
+        expect(derivePendingRequestFlagsFromSession(dismissed, [prompt])).toEqual({
+            hasPendingPermissionRequests: false,
+            hasPendingUserActionRequests: false,
+        });
+        expect(deriveLatestPendingRequestObservedAtFromSession(dismissed, [prompt])).toBeNull();
+    });
 });
 
 describe('transcript request states cache', () => {
