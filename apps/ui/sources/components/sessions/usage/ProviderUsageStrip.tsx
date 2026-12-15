@@ -22,6 +22,9 @@ import { useProviderUsageStripAccounts } from './useProviderUsageStripAccounts';
 
 const STRIP_ICON_SIZE = 12;
 const PROVIDER_TOUCH_TARGET_SIZE = 48;
+// A provider's icon and ring take about 34, so a 48 slot left dead space after every ring and pushed
+// the last ring past the end of a crowded header. The whole strip is one touch target (48 wide, above).
+const PROVIDER_ITEM_MIN_WIDTH = 40;
 const PROVIDER_GAP = 4;
 const PANEL_ACCESSIBILITY_ACTIONS = [{ name: 'escape' }] as const;
 
@@ -174,7 +177,7 @@ const stylesheet = StyleSheet.create((theme) => ({
         alignItems: 'center',
         gap: 4,
         minHeight: PROVIDER_TOUCH_TARGET_SIZE,
-        minWidth: PROVIDER_TOUCH_TARGET_SIZE,
+        minWidth: PROVIDER_ITEM_MIN_WIDTH,
     },
     section: {
         borderBottomWidth: StyleSheet.hairlineWidth,
