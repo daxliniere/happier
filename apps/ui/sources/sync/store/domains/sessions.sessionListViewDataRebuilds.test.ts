@@ -4,6 +4,9 @@ import { installPersistenceModuleMock } from '@/dev/testkit';
 import { purchasesDefaults } from '@/sync/domains/purchases/purchases';
 import { profileDefaults } from '@/sync/domains/profiles/profile';
 import { localSettingsDefaults } from '@/sync/domains/settings/localSettings';
+import { createSessionFixture } from '@/dev/testkit/fixtures/sessionFixtures';
+import type { AgentTextMessage } from '@/sync/domains/messages/messageTypes';
+import { replyOptionsKey } from '@/sync/domains/session/input/replyOptionsDismissal';
 import { buildSessionListRenderableFromSession } from '../../domains/session/listing/sessionListRenderable';
 
 const storageStateRef = vi.hoisted(() => ({
@@ -127,6 +130,81 @@ function readSessionListSessionById(data: readonly any[] | null, sessionId: stri
 }
 
 describe('sessions domain: sessionListViewData rebuild gating', () => {
+    it('accepts dismissal-derived pending decreases without clearing an older permission request', async () => {
+        mockSessionPersistenceBoundaries();
+
+        const { createSessionsDomain } = await import('./sessions');
+        const { buildTranscriptRenderableAggregate } = await import('../../domains/messages/transcriptRenderableAggregate');
+        const prompt: AgentTextMessage = {
+            id: 'prompt-message',
+            realID: 'prompt-message',
+            localId: null,
+            seq: 20,
+            kind: 'agent-text',
+            createdAt: 200,
+            text: 'Choose:\n<options>\n<option>Option A</option>\n</options>',
+        };
+        const { domain, get } = createHarness(createSessionsDomain, {
+            sessionMessages: {
+                s1: {
+                    isLoaded: true,
+                    messageIdsOldestFirst: [prompt.id],
+                    messagesById: { [prompt.id]: prompt },
+                    messagesMap: { [prompt.id]: prompt },
+                    messagesVersion: 1,
+                    renderableAggregate: buildTranscriptRenderableAggregate({
+                        messages: [prompt],
+                        completedRequests: null,
+                    }),
+                },
+            },
+        });
+        const session = createSessionFixture({
+            id: 's1',
+            active: true,
+            seq: 20,
+            updatedAt: 200,
+            activeAt: 200,
+            metadataVersion: 1,
+            metadata: { machineId: 'm1', host: 'h1', path: '/repo', homeDir: '/repo' },
+            agentState: { requests: {}, completedRequests: null },
+            agentStateVersion: 7,
+            pendingPermissionRequestCount: 1,
+            pendingUserActionRequestCount: 0,
+            pendingRequestObservedAt: 100,
+        });
+
+        domain.applySessions([session]);
+        expect(get().sessionListRenderables.s1).toMatchObject({
+            hasPendingPermissionRequests: true,
+            hasPendingUserActionRequests: true,
+            pendingRequestObservedAt: 200,
+        });
+
+        const dismissedSession = {
+            ...session,
+            metadataVersion: 2,
+            metadata: {
+                ...session.metadata,
+                dismissedReplyOptionsV1: {
+                    v: 1,
+                    throughSeq: 20,
+                    notedKeys: [replyOptionsKey(prompt)],
+                },
+            },
+        };
+        domain.applySessions([dismissedSession]);
+
+        expect(get().sessionListRenderables.s1).toMatchObject({
+            hasPendingPermissionRequests: true,
+            hasPendingUserActionRequests: false,
+            pendingRequestObservedAt: 100,
+        });
+
+        domain.applySessions([{ ...dismissedSession, pendingRequestObservedAt: 50 }]);
+        expect(get().sessionListRenderables.s1.pendingRequestObservedAt).toBe(100);
+    });
+
     it('does not let late whole-session applies regress versioned projections', async () => {
         mockSessionPersistenceBoundaries();
 

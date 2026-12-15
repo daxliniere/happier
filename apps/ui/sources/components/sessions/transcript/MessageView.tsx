@@ -1133,13 +1133,6 @@ function AgentTextBlock(props: {
       }
     })(), { tag: 'MessageView.handleOptionPress.agentMessage' });
   }, [props.canSendMessages, props.sessionId]);
-  const {
-    dismissal: replyOptionsDismissal,
-    hideAllOptions: replyOptionsHideAll,
-    hiddenOptionTitles: replyOptionsHiddenOptionTitles,
-    dismiss: handleOptionLongPress,
-  } = useTranscriptReplyOptions(props.sessionId, props.message);
-
   const selectionRow = useOptionalTranscriptSelectionRow(props.message.id);
   const selectionModeActionsVisible = selectionEnabled && selectionRow.isSelectionMode;
 
@@ -1274,6 +1267,29 @@ function AgentTextBlock(props: {
     motion?.config.preset !== 'off' &&
     motion?.config.animateNewItemsEnabled === true;
   const streamingRevealPreset = motion?.config.preset === 'full' ? 'full' : 'subtle';
+  const replyOptionsPresentationText = isStructuredOnly
+    || renderThinkingAsToolCard
+    || (shouldRenderStreamingPlain && !shouldRenderStreamingMarkdown)
+    ? ''
+    : props.message.isThinking === true
+      ? thinkingRenderMarkdown
+      : shouldRenderStreamingMarkdown
+        ? streamingMarkdownText
+        : markdown;
+  const replyOptionsPresentationStreaming = props.message.isThinking === true
+    ? thinkingStreamingActive
+    : shouldRenderStreamingPlain;
+  const {
+    dismissal: replyOptionsDismissal,
+    hideAllOptions: replyOptionsHideAll,
+    hiddenOptionTitles: replyOptionsHiddenOptionTitles,
+    dismiss: handleOptionLongPress,
+  } = useTranscriptReplyOptions(
+    props.sessionId,
+    props.message,
+    replyOptionsPresentationText,
+    replyOptionsPresentationStreaming,
+  );
   const streamingLiveRegionProps = isWeb && shouldRenderStreamingPlain
     ? {
         role: 'log' as const,

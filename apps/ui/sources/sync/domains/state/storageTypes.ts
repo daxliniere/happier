@@ -270,14 +270,15 @@ const MetadataObjectSchema = z.object({
         updatedAt: z.number(),
     }).optional(),
     /**
-     * Suggested replies the user dismissed: every one up to `throughSeq`, and the messages
-     * that were held (which carry the "Dismissed by user" note).
+     * Suggested-reply dismissals use `throughSeq` for earlier sequenced rows, with
+     * `hiddenKeys` recording row/title snapshots and streaming rows exempt from that cutoff.
+     * `notedKeys` identifies messages that carry the dismissal note.
      */
     dismissedReplyOptionsV1: z.object({
         v: z.literal(1),
         throughSeq: z.number(),
         notedKeys: z.array(z.string()),
-        /** Unsequenced row keys and versioned option snapshots, stored as strings for older readers. */
+        /** Unsequenced row keys, versioned option snapshots, and sequence-exempt rows. */
         hiddenKeys: z.array(z.string()).optional(),
     }).optional().catch(undefined),
     /**

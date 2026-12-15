@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderScreen, standardCleanup } from '@/dev/testkit';
 import { importMessageViewWithPaneProvider, installMessageViewCommonModuleMocks } from './messageViewTestHelpers';
-import type { Message } from '@/sync/domains/messages/messageTypes';
+import type { AgentTextMessage, Message } from '@/sync/domains/messages/messageTypes';
+import type { NormalizedMessage } from '@/sync/typesRaw';
+import { encodeReplyOptionsSequenceExempt, replyOptionsKey } from '@/sync/domains/session/input/replyOptionsDismissal';
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -288,6 +290,184 @@ describe('MessageView (copy button hitSlop)', () => {
             && typeof node.props.onLongPress === 'function')).toHaveLength(0);
         expect(reopened.findAll((node) => String(node.type) === 'Text'
             && node.props.children === 'tools.askUserQuestion.replyOptionsDismissed')).toHaveLength(1);
+    });
+
+    it('stores a fork-origin row dismissal with the open transcript session', async () => {
+        platformState.os = 'android';
+        vi.resetModules();
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
+        const { storage } = await import('@/sync/domains/state/storage');
+        const { sync } = await import('@/sync/sync');
+        const childSessionId = 'fork-child-session';
+        const originSessionId = 'fork-origin-session';
+        storage.setState((state) => ({
+            sessions: {
+                ...state.sessions,
+                [childSessionId]: { id: childSessionId, metadata: {} } as any,
+                [originSessionId]: { id: originSessionId, metadata: {} } as any,
+            },
+        }));
+        vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation(async (id, updater) => {
+            storage.setState((state) => ({
+                sessions: {
+                    ...state.sessions,
+                    [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) },
+                },
+            }));
+        });
+        const message = {
+            id: 'origin-reply',
+            realID: 'origin-reply',
+            localId: null,
+            seq: 12,
+            createdAt: 120,
+            kind: 'agent-text',
+            text: 'Question from the parent\n<options>\n<option>Continue</option>\n</options>',
+        } satisfies Message;
+        const secondMessage: Message = {
+            ...message,
+            id: 'origin-reply-two',
+            realID: 'origin-reply-two',
+            seq: 13,
+            createdAt: 130,
+            text: 'Another parent question\n<options>\n<option>Review</option>\n</options>',
+        };
+        storage.getState().applyMessages(childSessionId, [message, secondMessage].map((row) => ({
+            id: row.id,
+            seq: row.seq,
+            localId: row.localId,
+            createdAt: row.createdAt,
+            isSidechain: false,
+            role: 'agent',
+            content: [{ type: 'text', text: row.text, uuid: row.id, parentUUID: null }],
+        })));
+        const render = () => (
+            <TranscriptReplyOptionsProvider sessionId={childSessionId}>
+                {[message, secondMessage].map((row) => (
+                    <MessageView
+                        key={row.id}
+                        message={row}
+                        metadata={null}
+                        sessionId={originSessionId}
+                        interaction={{ canSendMessages: false, canApprovePermissions: false }}
+                    />
+                ))}
+            </TranscriptReplyOptionsProvider>
+        );
+        const screen = await renderScreen(render());
+        const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function');
+        expect(options()).toHaveLength(2);
+
+        await act(async () => { options()[0].props.onLongPress(); });
+
+        expect(sync.patchSessionMetadataWithRetry).toHaveBeenCalledWith(childSessionId, expect.any(Function));
+        expect(storage.getState().sessions[childSessionId]?.metadata?.dismissedReplyOptionsV1)
+            .toMatchObject({ v: 1, throughSeq: 0, notedKeys: ['origin-reply:0'] });
+        expect(storage.getState().sessions[childSessionId]?.metadata?.dismissedReplyOptionsV1?.hiddenKeys)
+            .toHaveLength(2);
+        expect(storage.getState().sessions[originSessionId]?.metadata?.dismissedReplyOptionsV1).toBeUndefined();
+        await screen.update(render());
+        expect(options()).toHaveLength(0);
+    });
+
+    it('does not sweep reply options that have arrived but are not yet presented', async () => {
+        platformState.os = 'android';
+        vi.resetModules();
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        const { TranscriptReplyOptionsProvider } = await import('./TranscriptReplyOptionsContext');
+        const { storage } = await import('@/sync/domains/state/storage');
+        const { sync } = await import('@/sync/sync');
+        const sessionId = 'streaming-reply-options';
+        storage.setState((state) => ({
+            settings: {
+                ...state.settings,
+                transcriptStreamingSmoothingEnabled: true,
+                transcriptStreamingMarkdownRenderingEnabled: true,
+                transcriptStreamingPartialOutputEnabled: true,
+            },
+            sessions: {
+                ...state.sessions,
+                [sessionId]: {
+                    id: sessionId,
+                    metadata: { dismissedReplyOptionsV1: { v: 1, throughSeq: 7, notedKeys: [] } },
+                } as any,
+            },
+        }));
+        vi.mocked(sync.patchSessionMetadataWithRetry).mockImplementation(async (id, updater) => {
+            storage.setState((state) => ({
+                sessions: {
+                    ...state.sessions,
+                    [id]: { ...state.sessions[id]!, metadata: updater(state.sessions[id]!.metadata!) },
+                },
+            }));
+        });
+        const first: AgentTextMessage = {
+            id: 'presented-reply',
+            realID: 'presented-reply',
+            localId: null,
+            createdAt: 1,
+            kind: 'agent-text',
+            text: 'First question\n<options>\n<option>Option A</option>\n</options>',
+        };
+        const later: AgentTextMessage = {
+            id: 'streamed-reply',
+            realID: 'streamed-reply',
+            localId: null,
+            seq: 5,
+            createdAt: 2,
+            kind: 'agent-text',
+            text: 'Later question',
+            meta: {
+                happierStreamSegmentV1: {
+                    v: 1,
+                    segmentKind: 'assistant',
+                    segmentLocalId: 'streamed-segment',
+                    segmentState: 'streaming',
+                    updatedAtMs: 2,
+                },
+            },
+        };
+        const toRaw = (message: AgentTextMessage): NormalizedMessage => ({
+            id: message.id,
+            seq: message.seq,
+            localId: message.localId,
+            createdAt: message.createdAt,
+            isSidechain: false,
+            meta: message.meta,
+            role: 'agent',
+            content: [{ type: 'text', text: message.text, uuid: message.id, parentUUID: null }],
+        });
+        storage.getState().applyMessages(sessionId, [first, later].map(toRaw));
+        const render = (laterMessage: AgentTextMessage, laterIsHistorical = false) => (
+            <TranscriptReplyOptionsProvider sessionId={sessionId}>
+                <MessageView message={first} metadata={null} sessionId={sessionId} historical={true}
+                    interaction={{ canSendMessages: true, canApprovePermissions: false }} />
+                <MessageView message={laterMessage} metadata={null} sessionId={sessionId} historical={laterIsHistorical}
+                    interaction={{ canSendMessages: true, canApprovePermissions: false }} />
+            </TranscriptReplyOptionsProvider>
+        );
+        const screen = await renderScreen(render(later));
+        const options = () => screen.findAll((node) => String(node.type) === 'Pressable'
+            && typeof node.props.onLongPress === 'function');
+        expect(options()).toHaveLength(1);
+
+        const streamed: AgentTextMessage = {
+            ...later,
+            text: 'Later question\n<options>\n<option>Option B</option>\n</options>',
+        };
+        await act(async () => { storage.getState().applyMessages(sessionId, [toRaw(first), toRaw(streamed)]); });
+        await screen.update(render(streamed));
+        expect(options()).toHaveLength(1);
+
+        await act(async () => { options()[0].props.onLongPress(); });
+        const dismissal = storage.getState().sessions[sessionId]?.metadata?.dismissedReplyOptionsV1;
+        expect(dismissal?.throughSeq).toBe(7);
+        expect(dismissal?.hiddenKeys).toContain(encodeReplyOptionsSequenceExempt(replyOptionsKey(later)));
+
+        await screen.update(render(streamed, true));
+        expect(options()).toHaveLength(1);
     });
 
     it('collapses every dismissed row, covers rows without seq and rolls back only the failed save', async () => {
