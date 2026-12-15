@@ -38,12 +38,14 @@ function isClosingCodeFence(line: string, openingFence: OpeningCodeFence): boole
 }
 
 function readIndentedOptionCodeBlockRanges(markdown: string): Array<Readonly<{ from: number; to: number }>> {
-    if (!/^(?: {4,}|\t+)[ \t]*<option>/m.test(markdown)) return [];
+    if (!/^(?: {4,}| {0,3}\t+)[ \t]*<option>/m.test(markdown)) return [];
 
     const ranges: Array<Readonly<{ from: number; to: number }>> = [];
     markdownBlockParser.parse(markdown).iterate({
         enter(node) {
-            if (node.name === 'CodeBlock') ranges.push({ from: node.from, to: node.to });
+            if (node.name === 'CodeBlock' || node.name === 'FencedCode') {
+                ranges.push({ from: node.from, to: node.to });
+            }
         },
     });
     return ranges;

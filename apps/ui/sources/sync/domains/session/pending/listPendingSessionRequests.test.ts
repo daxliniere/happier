@@ -613,6 +613,51 @@ describe('markdown user-input prompts', () => {
         });
         expect(deriveLatestPendingRequestObservedAtFromSession(dismissed, [prompt])).toBeNull();
     });
+
+    it.each([
+        {
+            description: 'mixed space-and-tab indentation',
+            example: ' \t<option>Example</option>',
+        },
+        {
+            description: 'a fenced code block nested in a list',
+            example: '- Code sample:\n\n    ```xml\n    <option>Example</option>\n    ```',
+        },
+    ])('clears attention when rendered options are dismissed despite $description', ({ example }) => {
+        const session = activeSession();
+        const prompt = {
+            ...agentText('a1', 100, [
+                'Question?',
+                '',
+                example,
+                '',
+                '<options>',
+                '<option>Continue</option>',
+                '</options>',
+            ].join('\n')),
+            realID: 'server-a1',
+            seq: 7,
+        };
+        const key = replyOptionsKey(prompt);
+        const dismissed = createSessionFixture({
+            ...session,
+            metadata: {
+                ...session.metadata!,
+                dismissedReplyOptionsV1: {
+                    v: 1,
+                    throughSeq: 0,
+                    notedKeys: [key],
+                    hiddenKeys: [encodeHiddenReplyOption(key, 'Continue')],
+                },
+            },
+        });
+
+        expect(derivePendingRequestFlagsFromSession(dismissed, [prompt])).toEqual({
+            hasPendingPermissionRequests: false,
+            hasPendingUserActionRequests: false,
+        });
+        expect(deriveLatestPendingRequestObservedAtFromSession(dismissed, [prompt])).toBeNull();
+    });
 });
 
 describe('transcript request states cache', () => {
