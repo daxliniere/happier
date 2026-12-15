@@ -77,7 +77,10 @@ import { setClipboardStringSafe } from '@/utils/ui/clipboard';
 import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyFeedback';
 import { settingsDefaults } from '@/sync/domains/settings/settings';
 import { useStreamingTextSmoothing } from '@/components/sessions/transcript/streaming/useStreamingTextSmoothing';
-import { readStreamSegmentMetaV1 } from '@/sync/reducer/helpers/streamSegmentMeta';
+import {
+  isAssistantStreamSegmentStreaming,
+  readStreamSegmentMetaV1,
+} from '@/sync/reducer/helpers/streamSegmentMeta';
 import {
   resolveTranscriptMarkdownFileLink,
 } from '@/components/sessions/transcript/resolveTranscriptMarkdownFileLink';
@@ -104,7 +107,6 @@ import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
 import { PressableSurface } from '@/components/ui/interaction/PressableSurface';
 import { getSessionDisplayTitle } from '@/utils/sessions/sessionUtils';
 
-type StreamSegmentStateForRendering = 'streaming' | 'complete' | 'interrupted';
 const FAIL_CLOSED_TRANSCRIPT_INTERACTION = deriveTranscriptInteraction({ kind: 'public' });
 const TRANSCRIPT_SELECTION_CHECKBOX_ANCHOR_TOP = 0;
 const TRANSCRIPT_SELECTION_CHECKBOX_ANCHOR_RIGHT = 0;
@@ -190,28 +192,6 @@ function useStructuredMessageJumpHandler(
 
 function shouldEnableFallbackTextNativeSelection(platformOS: typeof Platform.OS): boolean {
   return platformOS !== 'ios';
-}
-
-function normalizeStreamSegmentStateForRendering(value: unknown): StreamSegmentStateForRendering | null {
-  return value === 'streaming' || value === 'complete' || value === 'interrupted' ? value : null;
-}
-
-function readStreamSegmentStateForRendering(params: {
-  messageMeta: unknown;
-  streamSegmentMeta: ReturnType<typeof readStreamSegmentMetaV1>;
-}): StreamSegmentStateForRendering | null {
-  if (params.streamSegmentMeta && 'segmentState' in params.streamSegmentMeta) {
-    return normalizeStreamSegmentStateForRendering(params.streamSegmentMeta.segmentState);
-  }
-
-  if (!params.messageMeta || typeof params.messageMeta !== 'object' || Array.isArray(params.messageMeta)) {
-    return null;
-  }
-  const segment = (params.messageMeta as Record<string, unknown>).happierStreamSegmentV1;
-  if (!segment || typeof segment !== 'object' || Array.isArray(segment)) {
-    return null;
-  }
-  return normalizeStreamSegmentStateForRendering((segment as Record<string, unknown>).segmentState);
 }
 
 function shouldHideVoiceAgentTurnMessage(message: Message): boolean {
@@ -1243,14 +1223,7 @@ function AgentTextBlock(props: {
       : settingsDefaults.transcriptStreamingMarkdownRenderingEnabled;
 
   const streamSegmentMeta = readStreamSegmentMetaV1(props.message.meta);
-  const streamSegmentAssistantState =
-    streamSegmentMeta?.segmentKind === 'assistant'
-      ? readStreamSegmentStateForRendering({ messageMeta: props.message.meta, streamSegmentMeta })
-      : null;
-  const streamSegmentAssistantStreaming =
-    streamSegmentMeta?.segmentKind === 'assistant'
-      ? streamSegmentAssistantState === 'streaming' || streamSegmentAssistantState === null
-      : false;
+  const streamSegmentAssistantStreaming = isAssistantStreamSegmentStreaming(streamSegmentMeta);
   const streamingPlainEligible =
     props.historical !== true &&
     props.message.isThinking !== true &&

@@ -14,7 +14,10 @@ import {
 } from '@/sync/domains/session/input/replyOptionsDismissal';
 import { storage } from '@/sync/domains/state/storage';
 import type { Metadata } from '@/sync/domains/state/storageTypes';
-import { readStreamSegmentMetaV1 } from '@/sync/reducer/helpers/streamSegmentMeta';
+import {
+    isAssistantStreamSegmentStreaming,
+    readStreamSegmentMetaV1,
+} from '@/sync/reducer/helpers/streamSegmentMeta';
 import { sync } from '@/sync/sync';
 import { useTranscriptRowLayoutMutation } from './measurement/TranscriptRowLayoutMutationContext';
 
@@ -84,11 +87,7 @@ function sweepReplyOptions(
         const presented = presentedOptionsByKey.get(key);
         const streamMeta = readStreamSegmentMetaV1(message.meta);
         // Offscreen rows lack a presentation snapshot; match MessageView's unknown-state handling.
-        const isStreaming = presented?.isStreaming
-            ?? (
-                streamMeta?.segmentKind === 'assistant'
-                && (streamMeta.segmentState === 'streaming' || streamMeta.segmentState === null)
-            );
+        const isStreaming = presented?.isStreaming ?? isAssistantStreamSegmentStreaming(streamMeta);
         const titles = presented?.titles ?? (isStreaming ? [] : readOptionTitles(message.text, 'static'));
         visitedKeys.add(key);
         record(
