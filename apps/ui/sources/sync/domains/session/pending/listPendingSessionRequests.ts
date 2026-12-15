@@ -7,7 +7,7 @@ import {
     scanMarkdownUserInputPromptTranscriptState,
     type MarkdownUserInputPromptTranscriptState,
 } from '@/sync/domains/session/input/markdownUserInputPrompt';
-import { readReplyOptionsDismissal } from '@/sync/domains/session/input/replyOptionsDismissal';
+import { readReplyOptionsDismissalState } from '@/sync/domains/session/input/replyOptionsDismissal';
 import { readRegisteredStorageState } from '@/sync/domains/state/storageStateReaderBridge';
 import type { AgentState, Session } from '@/sync/domains/state/storageTypes';
 import { buildStableJsonSignature } from '@/sync/domains/session/metadata/sessionMetadataStability';
@@ -328,9 +328,13 @@ function getPendingPromptCreatedAt(
     }
     // Metadata can change without another message. Keep the transcript cache independent of dismissals.
     if (!state.pending || !state.latestPrompt) return null;
-    return readReplyOptionsDismissal(session.metadata?.dismissedReplyOptionsV1, state.latestPrompt)
-        ? null
-        : state.promptCreatedAt;
+    const dismissal = readReplyOptionsDismissalState(
+        session.metadata?.dismissedReplyOptionsV1,
+        state.latestPrompt,
+    );
+    const allOptionsHidden = (state.latestPrompt.optionTitles?.length ?? 0) > 0
+        && dismissal.hiddenOptionTitles.size === new Set(state.latestPrompt.optionTitles).size;
+    return dismissal.hideAllOptions || allOptionsHidden ? null : state.promptCreatedAt;
 }
 
 export function listPendingTranscriptRequests(
@@ -446,6 +450,7 @@ export function buildPendingSessionRequestsSourceSignature(session: Session): st
         pendingPermissionRequestCount: buildProjectedPendingRequestCountSignature(session.pendingPermissionRequestCount),
         pendingRequestObservedAt: readProjectedPendingRequestObservedAt(session),
         pendingUserActionRequestCount: buildProjectedPendingRequestCountSignature(session.pendingUserActionRequestCount),
+        dismissedReplyOptionsV1: session.metadata?.dismissedReplyOptionsV1 ?? null,
         sessionId: session.id,
     });
 }

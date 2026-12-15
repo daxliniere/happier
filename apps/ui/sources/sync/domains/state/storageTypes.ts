@@ -277,7 +277,7 @@ const MetadataObjectSchema = z.object({
         v: z.literal(1),
         throughSeq: z.number(),
         notedKeys: z.array(z.string()),
-        /** Dismissed messages that had no `seq` for `throughSeq` to cover. */
+        /** Unsequenced row keys and versioned option snapshots, stored as strings for older readers. */
         hiddenKeys: z.array(z.string()).optional(),
     }).optional().catch(undefined),
     /**

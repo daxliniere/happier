@@ -26,7 +26,7 @@ export type Option = {
 const OPTION_LONG_PRESS_DELAY_MS = 850;
 
 export type OptionLongPressHandler = (option: Option) => boolean | void | Promise<boolean | void>;
-export const MarkdownOptionsHiddenContext = React.createContext(false);
+export const MarkdownOptionsHiddenContext = React.createContext<boolean | ReadonlySet<string>>(false);
 
 type MarkdownBlockViewProps = {
     block: MarkdownBlock;
@@ -238,14 +238,15 @@ function RenderOptionsBlock(props: {
     textStyle?: StyleProp<TextStyle>,
 }) {
     const optionsHidden = React.useContext(MarkdownOptionsHiddenContext);
-    if (optionsHidden && props.onOptionPress) return null;
+    if (optionsHidden === true && props.onOptionPress) return null;
+    const hiddenTitles = optionsHidden instanceof Set ? optionsHidden : null;
     const optionTextStyle = [style.optionText, props.textStyle];
     return (
         <View
             style={[style.optionsContainer, props.first && style.first, props.last && style.last]}
             {...(props.onOptionPress ? TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS : undefined)}
         >
-            {props.items.map((item, index) => {
+            {props.items.filter((item) => !props.onOptionPress || !hiddenTitles?.has(item)).map((item, index) => {
                 if (props.onOptionPress) {
                     return (
                         <MarkdownOptionButton

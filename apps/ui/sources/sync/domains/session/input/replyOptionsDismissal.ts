@@ -2,7 +2,24 @@ import type { Message } from '@/sync/domains/messages/messageTypes';
 import type { TranscriptOrderFields } from '@/sync/domains/messages/transcriptOrdering';
 import type { Metadata } from '@/sync/domains/state/storageTypes';
 
-export type ReplyOptionsPosition = TranscriptOrderFields & Pick<Message, 'realID' | 'localId'>;
+export type ReplyOptionsPosition = TranscriptOrderFields & Pick<Message, 'realID' | 'localId'> & {
+    optionTitles?: readonly string[];
+};
+
+export type ReplyOptionsDismissalState = Readonly<{
+    dismissal: 'hidden' | 'recorded' | undefined;
+    hideAllOptions: boolean;
+    hiddenOptionTitles: ReadonlySet<string>;
+}>;
+
+export type ReplyOptionsDismissalIndex = Readonly<{
+    throughSeq: number;
+    notedKeys: ReadonlySet<string>;
+    hiddenKeys: ReadonlySet<string>;
+    hiddenOptionsByKey: ReadonlyMap<string, ReadonlySet<string>>;
+}>;
+
+const HIDDEN_OPTION_PREFIX = 'reply-options:v1:';
 
 // `message.id` is reallocated on every transcript load, so a saved dismissal is keyed by server identity.
 export function replyOptionsKey(message: ReplyOptionsPosition): string {
@@ -10,15 +27,68 @@ export function replyOptionsKey(message: ReplyOptionsPosition): string {
     return `${identity}:${message.transcriptBlockIndex ?? 0}`;
 }
 
-export function readReplyOptionsDismissal(
-    dismissals: Metadata['dismissedReplyOptionsV1'],
+export function encodeHiddenReplyOption(key: string, title: string): string {
+    return `${HIDDEN_OPTION_PREFIX}${JSON.stringify([key, title])}`;
+}
+
+export function indexReplyOptionsDismissals(
+    dismissals: Metadata['dismissedReplyOptionsV1'] | undefined,
+): ReplyOptionsDismissalIndex {
+    const hiddenKeys = new Set<string>();
+    const hiddenOptionsByKey = new Map<string, Set<string>>();
+    for (const entry of dismissals?.hiddenKeys ?? []) {
+        if (!entry.startsWith(HIDDEN_OPTION_PREFIX)) {
+            hiddenKeys.add(entry);
+            continue;
+        }
+        try {
+            const value: unknown = JSON.parse(entry.slice(HIDDEN_OPTION_PREFIX.length));
+            if (Array.isArray(value) && typeof value[0] === 'string' && typeof value[1] === 'string') {
+                const titles = hiddenOptionsByKey.get(value[0]) ?? new Set<string>();
+                titles.add(value[1]);
+                hiddenOptionsByKey.set(value[0], titles);
+            }
+        } catch {
+            // Ignore unknown or malformed future encodings.
+        }
+    }
+    return {
+        throughSeq: dismissals?.throughSeq ?? 0,
+        notedKeys: new Set(dismissals?.notedKeys ?? []),
+        hiddenKeys,
+        hiddenOptionsByKey,
+    };
+}
+
+export function readReplyOptionsDismissalState(
+    dismissals: Metadata['dismissedReplyOptionsV1'] | ReplyOptionsDismissalIndex | undefined,
     message: ReplyOptionsPosition,
-): 'hidden' | 'recorded' | undefined {
-    if (!dismissals) return undefined;
+): ReplyOptionsDismissalState {
+    if (!dismissals) {
+        return { dismissal: undefined, hideAllOptions: false, hiddenOptionTitles: new Set() };
+    }
+    const index = Array.isArray(dismissals.notedKeys)
+        ? indexReplyOptionsDismissals(dismissals as Metadata['dismissedReplyOptionsV1'])
+        : dismissals as ReplyOptionsDismissalIndex;
     const key = replyOptionsKey(message);
-    if (dismissals.notedKeys.includes(key)) return 'recorded';
+    const recorded = index.notedKeys.has(key);
+    const optionSnapshot = index.hiddenOptionsByKey.get(key);
+    if (optionSnapshot) {
+        const hiddenOptionTitles = new Set((message.optionTitles ?? []).filter((title) => optionSnapshot.has(title)));
+        const allOptionsHidden = (message.optionTitles?.length ?? 0) > 0
+            && hiddenOptionTitles.size === new Set(message.optionTitles).size;
+        return {
+            dismissal: recorded ? 'recorded' : allOptionsHidden ? 'hidden' : undefined,
+            hideAllOptions: false,
+            hiddenOptionTitles,
+        };
+    }
     const swept = message.seq == null
-        ? dismissals.hiddenKeys?.includes(key) === true
-        : message.seq <= dismissals.throughSeq;
-    return swept ? 'hidden' : undefined;
+        ? index.hiddenKeys.has(key)
+        : message.seq <= index.throughSeq;
+    return {
+        dismissal: recorded ? 'recorded' : swept ? 'hidden' : undefined,
+        hideAllOptions: recorded || swept,
+        hiddenOptionTitles: new Set(),
+    };
 }
