@@ -7292,6 +7292,7 @@ export const en = {
             cwd: ({ cwd }: { cwd: string }) => `📁 ${cwd}`,
         },
         askUserQuestion: {
+            replyOptionsDismissed: 'Suggestion dismissed by user',
             submit: 'Submit Answer',
             dismiss: 'Dismiss question',
             dismissed: 'Question dismissed',

@@ -14,6 +14,8 @@ import { ToolTimelineRow } from '@/components/tools/shell/views/ToolTimelineRow'
 import { buildMessageRouteId, resolveMessageRouteIdForDisplay } from '@/sync/domains/messages/messageRouteIds';
 import { sync } from '@/sync/sync';
 import { Option, type OptionLongPressHandler } from '@/components/markdown/MarkdownView';
+import { MarkdownOptionsHiddenContext } from '@/components/markdown/MarkdownBlockView';
+import { useTranscriptReplyOptions } from './TranscriptReplyOptionsContext';
 import { isCommittedMessageDiscarded } from "@/utils/sessions/discardedCommittedMessages";
 import { shouldShowTranscriptRowActions, shouldShowTranscriptRowPinAction } from '@/components/sessions/transcript/messageCopyVisibility';
 import { renderStructuredMessage, StructuredMessageBlock } from '@/components/sessions/transcript/structured/StructuredMessageBlock';
@@ -75,7 +77,10 @@ import { setClipboardStringSafe } from '@/utils/ui/clipboard';
 import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyFeedback';
 import { settingsDefaults } from '@/sync/domains/settings/settings';
 import { useStreamingTextSmoothing } from '@/components/sessions/transcript/streaming/useStreamingTextSmoothing';
-import { readStreamSegmentMetaV1 } from '@/sync/reducer/helpers/streamSegmentMeta';
+import {
+  isAssistantStreamSegmentStreaming,
+  readStreamSegmentMetaV1,
+} from '@/sync/reducer/helpers/streamSegmentMeta';
 import {
   resolveTranscriptMarkdownFileLink,
 } from '@/components/sessions/transcript/resolveTranscriptMarkdownFileLink';
@@ -102,7 +107,6 @@ import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
 import { PressableSurface } from '@/components/ui/interaction/PressableSurface';
 import { getSessionDisplayTitle } from '@/utils/sessions/sessionUtils';
 
-type StreamSegmentStateForRendering = 'streaming' | 'complete' | 'interrupted';
 const FAIL_CLOSED_TRANSCRIPT_INTERACTION = deriveTranscriptInteraction({ kind: 'public' });
 const TRANSCRIPT_SELECTION_CHECKBOX_ANCHOR_TOP = 0;
 const TRANSCRIPT_SELECTION_CHECKBOX_ANCHOR_RIGHT = 0;
@@ -188,28 +192,6 @@ function useStructuredMessageJumpHandler(
 
 function shouldEnableFallbackTextNativeSelection(platformOS: typeof Platform.OS): boolean {
   return platformOS !== 'ios';
-}
-
-function normalizeStreamSegmentStateForRendering(value: unknown): StreamSegmentStateForRendering | null {
-  return value === 'streaming' || value === 'complete' || value === 'interrupted' ? value : null;
-}
-
-function readStreamSegmentStateForRendering(params: {
-  messageMeta: unknown;
-  streamSegmentMeta: ReturnType<typeof readStreamSegmentMetaV1>;
-}): StreamSegmentStateForRendering | null {
-  if (params.streamSegmentMeta && 'segmentState' in params.streamSegmentMeta) {
-    return normalizeStreamSegmentStateForRendering(params.streamSegmentMeta.segmentState);
-  }
-
-  if (!params.messageMeta || typeof params.messageMeta !== 'object' || Array.isArray(params.messageMeta)) {
-    return null;
-  }
-  const segment = (params.messageMeta as Record<string, unknown>).happierStreamSegmentV1;
-  if (!segment || typeof segment !== 'object' || Array.isArray(segment)) {
-    return null;
-  }
-  return normalizeStreamSegmentStateForRendering((segment as Record<string, unknown>).segmentState);
 }
 
 function shouldHideVoiceAgentTurnMessage(message: Message): boolean {
@@ -1166,15 +1148,6 @@ function AgentTextBlock(props: {
       }
     })(), { tag: 'MessageView.handleOptionPress.agentMessage' });
   }, [props.canSendMessages, props.sessionId]);
-  const handleOptionLongPress = React.useCallback<OptionLongPressHandler>(async (option) => {
-    const ok = await setClipboardStringSafe(option.title);
-    if (!ok) {
-      Modal.alert(t('common.error'), t('items.failedToCopyToClipboard'));
-      return false;
-    }
-    return true;
-  }, []);
-
   const selectionRow = useOptionalTranscriptSelectionRow(props.message.id);
   const selectionModeActionsVisible = selectionEnabled && selectionRow.isSelectionMode;
 
@@ -1250,14 +1223,7 @@ function AgentTextBlock(props: {
       : settingsDefaults.transcriptStreamingMarkdownRenderingEnabled;
 
   const streamSegmentMeta = readStreamSegmentMetaV1(props.message.meta);
-  const streamSegmentAssistantState =
-    streamSegmentMeta?.segmentKind === 'assistant'
-      ? readStreamSegmentStateForRendering({ messageMeta: props.message.meta, streamSegmentMeta })
-      : null;
-  const streamSegmentAssistantStreaming =
-    streamSegmentMeta?.segmentKind === 'assistant'
-      ? streamSegmentAssistantState === 'streaming' || streamSegmentAssistantState === null
-      : false;
+  const streamSegmentAssistantStreaming = isAssistantStreamSegmentStreaming(streamSegmentMeta);
   const streamingPlainEligible =
     props.historical !== true &&
     props.message.isThinking !== true &&
@@ -1309,6 +1275,29 @@ function AgentTextBlock(props: {
     motion?.config.preset !== 'off' &&
     motion?.config.animateNewItemsEnabled === true;
   const streamingRevealPreset = motion?.config.preset === 'full' ? 'full' : 'subtle';
+  const replyOptionsPresentationText = isStructuredOnly
+    || renderThinkingAsToolCard
+    || (shouldRenderStreamingPlain && !shouldRenderStreamingMarkdown)
+    ? ''
+    : props.message.isThinking === true
+      ? thinkingRenderMarkdown
+      : shouldRenderStreamingMarkdown
+        ? streamingMarkdownText
+        : markdown;
+  const replyOptionsPresentationStreaming = props.message.isThinking === true
+    ? thinkingStreamingActive
+    : shouldRenderStreamingPlain;
+  const {
+    dismissal: replyOptionsDismissal,
+    hideAllOptions: replyOptionsHideAll,
+    hiddenOptionTitles: replyOptionsHiddenOptionTitles,
+    dismiss: handleOptionLongPress,
+  } = useTranscriptReplyOptions(
+    props.sessionId,
+    props.message,
+    replyOptionsPresentationText,
+    replyOptionsPresentationStreaming,
+  );
   const streamingLiveRegionProps = isWeb && shouldRenderStreamingPlain
     ? {
         role: 'log' as const,
@@ -1352,6 +1341,7 @@ function AgentTextBlock(props: {
           </View>
         ) : null}
         {structuredNode}
+        <MarkdownOptionsHiddenContext.Provider value={replyOptionsHideAll ? true : replyOptionsHiddenOptionTitles}>
         {isStructuredOnly ? null : (
           renderThinkingAsToolCard ? (
             <ToolView
@@ -1464,6 +1454,10 @@ function AgentTextBlock(props: {
             )
           )
         )}
+        </MarkdownOptionsHiddenContext.Provider>
+        {replyOptionsDismissal === 'recorded' ? (
+          <Text style={styles.replyOptionsDismissedText}>{t('tools.askUserQuestion.replyOptionsDismissed')}</Text>
+        ) : null}
         {structuredReferences.length > 0 && !isStructuredOnly ? (
           <StructuredReferencesRow
             sessionId={props.sessionId}
@@ -2014,6 +2008,13 @@ const styles = StyleSheet.create((theme) => ({
   },
   transcriptMarkdownText: {
     ...transcriptMarkdownTextStyle,
+  },
+  // A subdued status line under the message, not message text.
+  replyOptionsDismissedText: {
+    ...transcriptMarkdownTextStyle,
+    color: theme.colors.text.secondary,
+    // A blank line above, so the note stands apart from the message.
+    marginTop: 16,
   },
   streamingPlainText: {
     color: theme.colors.text.primary,

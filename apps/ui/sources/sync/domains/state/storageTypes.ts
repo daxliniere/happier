@@ -270,6 +270,18 @@ const MetadataObjectSchema = z.object({
         updatedAt: z.number(),
     }).optional(),
     /**
+     * Suggested-reply dismissals use `throughSeq` for earlier sequenced rows, with
+     * `hiddenKeys` recording row/title snapshots and streaming rows exempt from that cutoff.
+     * `notedKeys` identifies messages that carry the dismissal note.
+     */
+    dismissedReplyOptionsV1: z.object({
+        v: z.literal(1),
+        throughSeq: z.number(),
+        notedKeys: z.array(z.string()),
+        /** Unsequenced row keys, versioned option snapshots, and sequence-exempt rows. */
+        hiddenKeys: z.array(z.string()).optional(),
+    }).optional().catch(undefined),
+    /**
      * System/hidden sessions created for internal control planes (voice, execution carrier, etc).
      * These should be excluded from user-facing lists by default.
      */

@@ -7,6 +7,7 @@ import {
     scanMarkdownUserInputPromptTranscriptState,
     type MarkdownUserInputPromptTranscriptState,
 } from '@/sync/domains/session/input/markdownUserInputPrompt';
+import { readReplyOptionsDismissalState } from '@/sync/domains/session/input/replyOptionsDismissal';
 import { readRegisteredStorageState } from '@/sync/domains/state/storageStateReaderBridge';
 import type { AgentState, Session } from '@/sync/domains/state/storageTypes';
 import { buildStableJsonSignature } from '@/sync/domains/session/metadata/sessionMetadataStability';
@@ -309,15 +310,12 @@ function getTranscriptRequestStates(
     return states;
 }
 
-function getTranscriptUserInputPromptState(
+function getPendingPromptCreatedAt(
     session: Session,
     messages?: ReadonlyArray<Message>,
     statesCache?: TranscriptRequestStatesCache,
-): MarkdownUserInputPromptTranscriptState {
-    if (statesCache?.userInputPrompt) {
-        return statesCache.userInputPrompt;
-    }
-    const state = (() => {
+): number | null {
+    const state = statesCache?.userInputPrompt ?? (() => {
         if (messages) {
             return scanMarkdownUserInputPromptTranscriptState(messages);
         }
@@ -328,7 +326,15 @@ function getTranscriptUserInputPromptState(
     if (statesCache) {
         statesCache.userInputPrompt = state;
     }
-    return state;
+    // Metadata can change without another message. Keep the transcript cache independent of dismissals.
+    if (!state.pending || !state.latestPrompt) return null;
+    const dismissal = readReplyOptionsDismissalState(
+        session.metadata?.dismissedReplyOptionsV1,
+        state.latestPrompt,
+    );
+    const allOptionsHidden = (state.latestPrompt.optionTitles?.length ?? 0) > 0
+        && dismissal.hiddenOptionTitles.size === new Set(state.latestPrompt.optionTitles).size;
+    return dismissal.hideAllOptions || allOptionsHidden ? null : state.promptCreatedAt;
 }
 
 export function listPendingTranscriptRequests(
@@ -444,6 +450,7 @@ export function buildPendingSessionRequestsSourceSignature(session: Session): st
         pendingPermissionRequestCount: buildProjectedPendingRequestCountSignature(session.pendingPermissionRequestCount),
         pendingRequestObservedAt: readProjectedPendingRequestObservedAt(session),
         pendingUserActionRequestCount: buildProjectedPendingRequestCountSignature(session.pendingUserActionRequestCount),
+        dismissedReplyOptionsV1: session.metadata?.dismissedReplyOptionsV1 ?? null,
         sessionId: session.id,
     });
 }
@@ -569,7 +576,7 @@ export function deriveLatestPendingRequestObservedAtFromSession(
         );
     }
 
-    const userInputPromptCreatedAt = getTranscriptUserInputPromptState(session, messages, statesCache).promptCreatedAt;
+    const userInputPromptCreatedAt = getPendingPromptCreatedAt(session, messages, statesCache);
     const withUserInputPromptObservedAt = (observedAt: number | null): number | null => (
         userInputPromptCreatedAt === null
             ? observedAt
@@ -626,7 +633,7 @@ export function derivePendingRequestFlagsFromSession(
         };
     }
 
-    const hasPendingUserInputPrompt = getTranscriptUserInputPromptState(session, messages, statesCache).pending;
+    const hasPendingUserInputPrompt = getPendingPromptCreatedAt(session, messages, statesCache) !== null;
 
     if (hasProjectedPendingRequestCounts(session)) {
         const transcriptStates = getTranscriptRequestStates(session, messages, statesCache);

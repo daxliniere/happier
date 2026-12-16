@@ -475,7 +475,10 @@ function preserveSessionListRenderableMissingPendingFlags(
 function reconcileSessionListRenderableSnapshot(
     previous: SessionListRenderableSession | undefined,
     incoming: SessionListRenderableSession,
-    options?: Readonly<{ preserveUnversionedFields?: boolean }>,
+    options?: Readonly<{
+        preserveUnversionedFields?: boolean;
+        allowPendingRequestRegression?: boolean;
+    }>,
 ): SessionListRenderableSession {
     const next = reconcileSessionSnapshot(previous, incoming, options);
     if (!previous) return next;
@@ -496,8 +499,12 @@ function reconcileSessionListRenderableSnapshot(
 export function preserveSessionListRenderableStaleFields(
     previous: SessionListRenderableSession | undefined,
     next: SessionListRenderableSession,
+    options?: Readonly<{ allowPendingRequestRegression?: boolean }>,
 ): SessionListRenderableSession {
-    next = preserveSessionListRenderableMissingPendingFlags(previous, reconcileSessionListRenderableSnapshot(previous, next));
+    next = preserveSessionListRenderableMissingPendingFlags(
+        previous,
+        reconcileSessionListRenderableSnapshot(previous, next, options),
+    );
     // A projection pass re-derives every renderable, so an unchanged session still arrives as a
     // fresh object. Handing that object on defeats identity all the way up the session list: the
     // row is rebuilt around it, then the array, then the whole list re-renders. Returning the
@@ -630,7 +637,10 @@ export function areSessionListRenderablesEqual(
 export function applySessionListRenderablePatch(
     renderable: SessionListRenderableSession,
     patch: SessionListRenderablePatchFields,
-    options?: Readonly<{ preserveUnversionedFields?: boolean }>,
+    options?: Readonly<{
+        preserveUnversionedFields?: boolean;
+        allowPendingRequestRegression?: boolean;
+    }>,
 ): SessionListRenderableSession {
     const patched = {
         ...renderable,

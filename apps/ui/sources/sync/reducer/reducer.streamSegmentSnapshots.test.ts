@@ -51,6 +51,27 @@ describe('reducer (stream segment snapshots)', () => {
     })).toMatchObject({ segmentState: null });
   });
 
+  it('shares the assistant streaming interpretation for unknown segment state', async () => {
+    vi.resetModules();
+    const { isAssistantStreamSegmentStreaming, readStreamSegmentMetaV1 } = await import('./helpers/streamSegmentMeta');
+    const read = (segmentKind: 'assistant' | 'thinking', segmentState: unknown) => readStreamSegmentMetaV1({
+      happierStreamSegmentV1: {
+        v: 1,
+        segmentKind,
+        segmentLocalId: null,
+        segmentState,
+        updatedAtMs: null,
+      },
+    });
+
+    expect(isAssistantStreamSegmentStreaming(read('assistant', 'streaming'))).toBe(true);
+    expect(isAssistantStreamSegmentStreaming(read('assistant', null))).toBe(true);
+    expect(isAssistantStreamSegmentStreaming(read('assistant', 'complete'))).toBe(false);
+    expect(isAssistantStreamSegmentStreaming(read('assistant', 'interrupted'))).toBe(false);
+    expect(isAssistantStreamSegmentStreaming(read('thinking', 'streaming'))).toBe(false);
+    expect(isAssistantStreamSegmentStreaming(null)).toBe(false);
+  });
+
   it('upserts assistant stream segments by localId and replaces snapshot text', async () => {
     vi.resetModules();
     vi.unmock('./helpers/streamSegmentMeta');

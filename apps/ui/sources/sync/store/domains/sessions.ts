@@ -677,6 +677,10 @@ export function createSessionsDomain<S extends SessionsDomain & SessionsDomainDe
                         reconcileSessionSnapshot(previousSession, incomingSession),
                     ),
                 );
+                const replyOptionDismissalsChanged = !areSessionValuesDeepEqual(
+                    previousSession?.metadata?.dismissedReplyOptionsV1 ?? null,
+                    session.metadata?.dismissedReplyOptionsV1 ?? null,
+                );
                 const presence = resolveSessionPresence(session);
 
                 // Preserve existing local mode selections, or load them from persisted local state.
@@ -963,7 +967,9 @@ export function createSessionsDomain<S extends SessionsDomain & SessionsDomainDe
                 // persist that missing entry fact into the warm cache.
                 const nextRenderable = preserveSessionListRenderableTransientState(
                     previousRenderable,
-                    preserveSessionListRenderableStaleFields(previousRenderable, nextRenderableBase),
+                    preserveSessionListRenderableStaleFields(previousRenderable, nextRenderableBase, {
+                        allowPendingRequestRegression: replyOptionDismissalsChanged,
+                    }),
                 );
                 const mergedRenderable = areSessionListRenderablesEqual(previousRenderable, nextRenderable)
                     ? previousRenderable

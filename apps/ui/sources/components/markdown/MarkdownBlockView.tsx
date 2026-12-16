@@ -22,7 +22,10 @@ export type Option = {
     title: string;
 };
 
+const OPTION_LONG_PRESS_DELAY_MS = 850;
+
 export type OptionLongPressHandler = (option: Option) => boolean | void | Promise<boolean | void>;
+export const MarkdownOptionsHiddenContext = React.createContext<boolean | ReadonlySet<string>>(false);
 
 type MarkdownBlockViewProps = {
     block: MarkdownBlock;
@@ -233,10 +236,15 @@ function RenderOptionsBlock(props: {
     onLinkPress?: (url: string) => boolean | void,
     textStyle?: StyleProp<TextStyle>,
 }) {
+    const optionsHidden = React.useContext(MarkdownOptionsHiddenContext);
+    if (optionsHidden === true && props.onOptionPress) return null;
+    const hiddenTitles = optionsHidden instanceof Set ? optionsHidden : null;
+    const visibleItems = props.items.filter((item) => !props.onOptionPress || !hiddenTitles?.has(item));
+    if (props.onOptionPress && visibleItems.length === 0) return null;
     const optionTextStyle = [style.optionText, props.textStyle];
     return (
         <View style={[style.optionsContainer, props.first && style.first, props.last && style.last]}>
-            {props.items.map((item, index) => {
+            {visibleItems.map((item, index) => {
                 if (props.onOptionPress) {
                     return (
                         <MarkdownOptionButton
@@ -306,6 +314,7 @@ function MarkdownOptionButton(props: {
             ]}
             onPress={handlePress}
             onLongPress={props.onOptionLongPress ? handleLongPress : undefined}
+            delayLongPress={OPTION_LONG_PRESS_DELAY_MS}
         >
             <MarkdownOptionText item={props.item} selectable={isSelectable} textStyle={props.textStyle} onLinkPress={props.onLinkPress} />
             <CopiedPill
