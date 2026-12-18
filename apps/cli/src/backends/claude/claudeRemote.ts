@@ -38,6 +38,7 @@ import type { ClaudeEffectiveModelObservation } from './sessionModels/effectiveM
 import { readClaudeMainChainAssistantModelId } from './sessionModels/readClaudeMainChainAssistantModelId';
 import { isLivePrimaryClaudeProviderMessage, isSidechainSessionHook } from './utils/sessionHookAttribution';
 import { completeClaudeRemoteClear } from './remote/localCommands';
+import { readClaudeSdkResultFailure } from './remote/resultTurnBoundary';
 import type { ClaudeRemotePermissionOptions } from './utils/permissionHandler';
 
 function buildClaudeEffortArgs(params: Readonly<{
@@ -153,6 +154,7 @@ export async function claudeRemote(opts: {
     // Callbacks
     onSessionFound: (id: string) => void,
     onThinkingChange?: (thinking: boolean) => void,
+    onProviderTurnFailed?: (error: Error) => void | Promise<void>,
     /** Called at a new provider submission, after input selection and before provider effects. */
     onBeforeProviderPrompt?: () => void | Promise<void>,
     onMessage: (message: SDKMessage) => void,
@@ -428,20 +430,23 @@ export async function claudeRemote(opts: {
 
             // Handle result messages
             if (message.type === 'result') {
-                const retainForeground = promptSettlements.shouldRetainForegroundForResult(message);
-                if (message.is_error === true || message.subtype === 'error_during_execution') {
-                    const errors: unknown[] = Array.isArray(message.errors) ? message.errors : [message.errors];
-                    const modelNotFound = [message, message.result, ...errors]
-                        .map(buildSafeModelNotFoundPreview)
-                        .find((preview) => preview !== null);
-                    if (modelNotFound) {
-                        if (!retainForeground) throw new Error(modelNotFound);
-                        opts.onCompletionEvent?.(modelNotFound);
-                    }
-                }
+                const resultFailure = readClaudeSdkResultFailure(message);
+                // Name a retired model plainly instead of quoting the raw result failure.
+                const errors: unknown[] = Array.isArray(message.errors) ? message.errors : [message.errors];
+                const modelNotFound = resultFailure && [message, message.result, ...errors]
+                    .map(buildSafeModelNotFoundPreview)
+                    .find((preview) => preview !== null);
+                const failure = modelNotFound ? new Error(modelNotFound) : resultFailure;
                 // The CLI already owns these sends; keep draining its result stream rather
                 // than waiting for another Pending message while that work is still running.
-                if (retainForeground) continue;
+                if (promptSettlements.shouldRetainForegroundForResult(message)) {
+                    if (failure) opts.onCompletionEvent?.(failure.message);
+                    continue;
+                }
+                if (failure) {
+                    await opts.onProviderTurnFailed?.(failure);
+                    throw failure;
+                }
                 updateThinking(false);
                 logger.debug('[claudeRemote] Result received, exiting claudeRemote');
 
