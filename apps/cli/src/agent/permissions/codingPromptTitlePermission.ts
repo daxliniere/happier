@@ -48,7 +48,9 @@ function readRequestedSessionTitle(toolName: string, input: unknown): string | n
   return isChangeTitleToolLikeName(toolName) ? readTitle(input) : null;
 }
 
-const SESSION_TITLE_VERSION_TOKEN = /(?<![A-Za-z0-9])v?\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?![A-Za-z0-9])/g;
+// A version is either a semantic version (0.2.21, v0.2.21-beta2.2, 0.2.21-beta2.4+dev.3) or a release-candidate
+// label (rc4, rc4+dev.1). Exactly one such token may differ; the rest of the title must match character for character.
+const SESSION_TITLE_VERSION_TOKEN = /(?<![A-Za-z0-9])(?:v?\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?|[Rr][Cc]\d+(?:\+dev\.\d+)?)(?![A-Za-z0-9])/g;
 
 function getSingleVersionToken(title: string): Readonly<{ value: string; before: string; after: string }> | null {
   const matches = Array.from(title.matchAll(SESSION_TITLE_VERSION_TOKEN));

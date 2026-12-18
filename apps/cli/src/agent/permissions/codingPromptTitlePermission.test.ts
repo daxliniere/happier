@@ -80,6 +80,21 @@ describe('shouldDenyAgentSessionTitleToolCall', () => {
     })).toBe(true);
   });
 
+  it('treats rc labels as version tokens and still rejects any other edit', () => {
+    const deny = (current: string, next: string) => shouldDenyAgentSessionTitleToolCall({
+      settings: settingsFor('disabled'),
+      sessionMetadata: { summary: { text: current } },
+      toolName: 'mcp__happier__change_title',
+      input: { title: next },
+    });
+    expect(deny('Happier rc4+dev.1', 'Happier rc4+dev.2')).toBe(false);
+    expect(deny('Happier build rc4', 'Happier build rc5')).toBe(false);
+    expect(deny('Happier rc4+dev.1', 'Happier rc4+dev.1 extra')).toBe(true);
+    expect(deny('Happier rc4+dev.1', 'Happy rc4+dev.2')).toBe(true);
+    expect(deny('Happier rc4 and rc5', 'Happier rc4 and rc6')).toBe(true);
+    expect(deny('Fix marc4 bug', 'Fix marc5 bug')).toBe(true);
+  });
+
   it('allows the same constrained version update through the shell bridge title action', () => {
     const existingTitle = '⭐Build latest packages: v0.2.20-beta1.7';
     const command = (title: string) =>
