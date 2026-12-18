@@ -7760,6 +7760,8 @@ export const es: TranslationStructure = {
   },
 
   files: {
+            openFile: "Abrir archivo",
+            openFolder: "Abrir carpeta",
             revealInFiles: "Mostrar en Archivos",
             openChanges: "Abrir cambios",
     searchPlaceholder: "Buscar archivos...",

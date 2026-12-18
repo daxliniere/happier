@@ -7763,6 +7763,8 @@ export const ru: TranslationStructure = {
   },
 
   files: {
+            openFile: "Открыть файл",
+            openFolder: "Открыть папку",
             revealInFiles: "Показать в файлах",
             openChanges: "Открыть изменения",
     searchPlaceholder: "Поиск файлов...",

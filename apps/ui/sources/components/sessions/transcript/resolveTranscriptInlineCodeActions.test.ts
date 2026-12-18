@@ -1,0 +1,337 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { FileItem, FileSuggestionScope } from '@/sync/domains/input/suggestionFile';
+import {
+    clearTranscriptInlineCodeResolutionCache,
+    resolveTranscriptInlineCodeActions,
+} from './resolveTranscriptInlineCodeActions';
+
+const SCOPE: FileSuggestionScope = {
+    machineId: 'm1',
+    path: '/work/repo',
+};
+
+describe('resolveTranscriptInlineCodeActions', () => {
+    beforeEach(() => {
+        clearTranscriptInlineCodeResolutionCache();
+    });
+
+    it('returns null immediately without querying the machine when opening files is disabled', async () => {
+        const statFile = vi.fn();
+        const openFile = vi.fn();
+        const openFolder = vi.fn();
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: 'apps/ui/sources/App.tsx',
+            canOpenFiles: false,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder,
+            statFile,
+        });
+
+        expect(actions).toBeNull();
+        expect(statFile).not.toHaveBeenCalled();
+    });
+
+    it('returns null for multiline text, external URLs, or dot-segments without calling statFile', async () => {
+        const statFile = vi.fn();
+        const base = {
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder: vi.fn(),
+            statFile,
+        };
+
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: 'line1\nline2' })).resolves.toBeNull();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: 'https://example.com/docs' })).resolves.toBeNull();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '.' })).resolves.toBeNull();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '..' })).resolves.toBeNull();
+        expect(statFile).not.toHaveBeenCalled();
+    });
+
+    it('returns Open file with parsed line anchors when stat reports a file', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'file' as const }));
+        const openFile = vi.fn();
+        const openFolder = vi.fn();
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: 'apps/ui/sources/App.tsx:42',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder,
+            statFile,
+        });
+
+        expect(statFile).toHaveBeenCalledWith('s1', 'apps/ui/sources/App.tsx');
+        expect(actions).toHaveLength(1);
+        expect(actions?.[0]?.id).toBe('open-file');
+        actions?.[0]?.onPress();
+        expect(openFile).toHaveBeenCalledWith({
+            filePath: 'apps/ui/sources/App.tsx',
+            anchor: { kind: 'line', filePath: 'apps/ui/sources/App.tsx', line: 42 },
+        });
+        expect(openFolder).not.toHaveBeenCalled();
+    });
+
+    it('returns Open folder for bare special-character directory names at workspace root', async () => {
+        const folderName = '0.2.21-beta1.6+dev.5_(Double-click_to_copy_formatted_text)';
+        const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'directory' as const }));
+        const openFile = vi.fn();
+        const openFolder = vi.fn();
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: folderName,
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder,
+            statFile,
+        });
+
+        expect(statFile).toHaveBeenCalledWith('s1', folderName);
+        expect(actions).toHaveLength(1);
+        expect(actions?.[0]?.id).toBe('open-folder');
+        actions?.[0]?.onPress();
+        expect(openFolder).toHaveBeenCalledWith(folderName);
+        expect(openFile).not.toHaveBeenCalled();
+    });
+
+    it('strips trailing slashes when resolving and opening a folder', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'directory' as const }));
+        const openFolder = vi.fn();
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: 'worktrees/0.2.21-beta2.4+dev.4 (Double-click to copy formatted text)/',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder,
+            statFile,
+        });
+
+        expect(statFile).toHaveBeenCalledWith('s1', 'worktrees/0.2.21-beta2.4+dev.4 (Double-click to copy formatted text)');
+        expect(actions).toHaveLength(1);
+        expect(actions?.[0]?.id).toBe('open-folder');
+        actions?.[0]?.onPress();
+        expect(openFolder).toHaveBeenCalledWith('worktrees/0.2.21-beta2.4+dev.4 (Double-click to copy formatted text)');
+    });
+
+    it('returns null when a bare lookalike string does not exist on the machine', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: false }));
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: '0.2.21-beta1.6+dev.5_(Double-click_to_copy_formatted_text)',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder: vi.fn(),
+            statFile,
+            resolveFileSuggestionScope: () => SCOPE,
+            getIndexedFiles: () => [],
+        });
+
+        expect(actions).toBeNull();
+    });
+
+    it('resolves a unique nested folder or file from the warm in-memory index without scanning', async () => {
+        const nestedFolder = 'worktrees/0.2.21-beta1.6+dev.5_(Double-click_to_copy_formatted_text)';
+        const statFile = vi.fn(async (_sessionId: string, targetPath: string) => {
+            if (targetPath === nestedFolder) {
+                return { success: true as const, exists: true, kind: 'directory' as const };
+            }
+            if (targetPath === 'apps/ui/sources/components/markdown/MarkdownView.tsx') {
+                return { success: true as const, exists: true, kind: 'file' as const };
+            }
+            return { success: true as const, exists: false };
+        });
+        const indexed: FileItem[] = [
+            {
+                fileName: '0.2.21-beta1.6+dev.5_(Double-click_to_copy_formatted_text)/',
+                filePath: 'worktrees/',
+                fullPath: `${nestedFolder}/`,
+                fileType: 'folder',
+            },
+            {
+                fileName: 'MarkdownView.tsx',
+                filePath: 'apps/ui/sources/components/markdown/',
+                fullPath: 'apps/ui/sources/components/markdown/MarkdownView.tsx',
+                fileType: 'file',
+            },
+        ];
+        const openFile = vi.fn();
+        const openFolder = vi.fn();
+
+        const folderActions = await resolveTranscriptInlineCodeActions({
+            text: '0.2.21-beta1.6+dev.5_(Double-click_to_copy_formatted_text)',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder,
+            statFile,
+            resolveFileSuggestionScope: () => SCOPE,
+            getIndexedFiles: () => indexed,
+        });
+
+        expect(folderActions).toHaveLength(1);
+        expect(folderActions?.[0]?.id).toBe('open-folder');
+        folderActions?.[0]?.onPress();
+        expect(openFolder).toHaveBeenCalledWith(nestedFolder);
+
+        const fileActions = await resolveTranscriptInlineCodeActions({
+            text: 'MarkdownView.tsx:15',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder,
+            statFile,
+            resolveFileSuggestionScope: () => SCOPE,
+            getIndexedFiles: () => indexed,
+        });
+
+        expect(fileActions).toHaveLength(1);
+        expect(fileActions?.[0]?.id).toBe('open-file');
+        fileActions?.[0]?.onPress();
+        expect(openFile).toHaveBeenCalledWith({
+            filePath: 'apps/ui/sources/components/markdown/MarkdownView.tsx',
+            anchor: { kind: 'line', filePath: 'apps/ui/sources/components/markdown/MarkdownView.tsx', line: 15 },
+        });
+    });
+
+    it('returns null when multiple entries in the warm index share the same bare name', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: false }));
+        const indexed: FileItem[] = [
+            { fileName: 'index.ts', filePath: 'a/', fullPath: 'a/index.ts', fileType: 'file' },
+            { fileName: 'index.ts', filePath: 'b/', fullPath: 'b/index.ts', fileType: 'file' },
+        ];
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: 'index.ts',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder: vi.fn(),
+            statFile,
+            resolveFileSuggestionScope: () => SCOPE,
+            getIndexedFiles: () => indexed,
+        });
+
+        expect(actions).toBeNull();
+        expect(statFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('returns null for directories outside the workspace, while still opening external files', async () => {
+        const statFile = vi.fn(async (_sessionId: string, targetPath: string) => {
+            if (targetPath === '/external/folder') {
+                return { success: true as const, exists: true, kind: 'directory' as const };
+            }
+            return { success: true as const, exists: true, kind: 'file' as const };
+        });
+        const openFile = vi.fn();
+
+        const externalFolder = await resolveTranscriptInlineCodeActions({
+            text: '/external/folder',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder: vi.fn(),
+            statFile,
+        });
+        expect(externalFolder).toBeNull();
+
+        const externalFile = await resolveTranscriptInlineCodeActions({
+            text: '/external/report.md:5',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder: vi.fn(),
+            statFile,
+        });
+        expect(externalFile?.[0]?.id).toBe('open-file');
+        externalFile?.[0]?.onPress();
+        expect(openFile).toHaveBeenCalledWith({
+            filePath: '/external/report.md',
+            anchor: { kind: 'line', filePath: '/external/report.md', line: 5 },
+        });
+    });
+
+    it('falls back to null on stat timeout without caching the transient failure', async () => {
+        const statFile = vi
+            .fn()
+            .mockImplementationOnce(() => new Promise(() => {}))
+            .mockResolvedValueOnce({ success: true as const, exists: true, kind: 'file' as const });
+
+        const timedOut = await resolveTranscriptInlineCodeActions({
+            text: 'README.md',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder: vi.fn(),
+            statFile,
+            timeoutMs: 10,
+        });
+        expect(timedOut).toBeNull();
+
+        const recovered = await resolveTranscriptInlineCodeActions({
+            text: 'README.md',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder: vi.fn(),
+            statFile,
+            timeoutMs: 10,
+        });
+        expect(recovered?.[0]?.id).toBe('open-file');
+    });
+
+    it('caches successful stat lookups briefly across different line anchors on the same file', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'file' as const }));
+        const openFile = vi.fn();
+
+        const first = await resolveTranscriptInlineCodeActions({
+            text: 'src/index.ts:10',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder: vi.fn(),
+            statFile,
+        });
+        const second = await resolveTranscriptInlineCodeActions({
+            text: 'src/index.ts:25',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile,
+            openFolder: vi.fn(),
+            statFile,
+        });
+
+        expect(statFile).toHaveBeenCalledTimes(1);
+        first?.[0]?.onPress();
+        second?.[0]?.onPress();
+        expect(openFile).toHaveBeenNthCalledWith(1, {
+            filePath: 'src/index.ts',
+            anchor: { kind: 'line', filePath: 'src/index.ts', line: 10 },
+        });
+        expect(openFile).toHaveBeenNthCalledWith(2, {
+            filePath: 'src/index.ts',
+            anchor: { kind: 'line', filePath: 'src/index.ts', line: 25 },
+        });
+    });
+});

@@ -1,0 +1,82 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+
+import { installMarkdownCommonModuleMocks } from './markdownTestHelpers';
+
+const { setStringAsync } = vi.hoisted(() => ({ setStringAsync: vi.fn<(value: string) => Promise<boolean>>() }));
+vi.mock('expo-clipboard', () => ({ setStringAsync }));
+
+vi.mock('react-native-enriched-markdown', () => ({
+    EnrichedMarkdownText: () => <p>Open <code>apps/ui/App.tsx</code> or run <code>git status</code>.</p>,
+}));
+
+vi.mock('./rendering/MarkdownInlineCodeMenu', () => ({
+    MarkdownInlineCodeMenu: (props: { actions: readonly { id: string; label: string; onPress: () => void }[] }) => (
+        <div data-testid="inline-code-menu">
+            {props.actions.map((action) => (
+                <button key={action.id} data-testid={`menu-${action.id}`} onClick={action.onPress}>{action.label}</button>
+            ))}
+        </div>
+    ),
+}));
+
+installMarkdownCommonModuleMocks({
+    reactNative: async () => {
+        const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
+        const { View, Text } = await import('react-native-web');
+        return createReactNativeWebMock({ View, Text });
+    },
+});
+
+it('offers Copy plus the resolved actions for an openable span and copies everything else immediately', async () => {
+    const { MarkdownView } = await import('./MarkdownView');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const openFile = vi.fn();
+    const resolveInlineCodeActions = vi.fn(async (text: string) =>
+        text === 'apps/ui/App.tsx' ? [{ id: 'open-file', label: 'Open file', onPress: openFile }] : null);
+    const dblclick = async (text: string) => {
+        const target = Array.from(container.querySelectorAll('code')).find((node) => node.textContent === text);
+        expect(target).toBeDefined();
+        await act(async () => {
+            target?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
+    };
+
+    try {
+        await act(async () => root.render(
+            <MarkdownView markdown="Open `apps/ui/App.tsx` or run `git status`." resolveInlineCodeActions={resolveInlineCodeActions} />,
+        ));
+
+        setStringAsync.mockResolvedValue(true);
+        await dblclick('git status');
+        expect(resolveInlineCodeActions).toHaveBeenCalledWith('git status');
+        expect(setStringAsync).toHaveBeenCalledWith('git status');
+        expect(container.querySelector('[data-testid="inline-code-menu"]')).toBeNull();
+
+        setStringAsync.mockClear();
+        await dblclick('apps/ui/App.tsx');
+        expect(setStringAsync).not.toHaveBeenCalled();
+        const labels = Array.from(container.querySelectorAll('[data-testid="inline-code-menu"] button')).map((node) => node.textContent);
+        expect(labels).toEqual(['Copy', 'Open file']);
+
+        await act(async () => {
+            container.querySelector<HTMLElement>('[data-testid="menu-open-file"]')?.click();
+        });
+        expect(openFile).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('[data-testid="inline-code-menu"]')).toBeNull();
+
+        await dblclick('apps/ui/App.tsx');
+        await act(async () => {
+            container.querySelector<HTMLElement>('[data-testid="menu-copy"]')?.click();
+        });
+        expect(setStringAsync).toHaveBeenCalledWith('apps/ui/App.tsx');
+        expect(container.querySelector('[data-testid="inline-code-menu"]')).toBeNull();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});

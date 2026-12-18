@@ -6590,6 +6590,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
     },
 
     files: {
+            openFile: "開啟檔案",
+            openFolder: "開啟資料夾",
             revealInFiles: "在檔案中顯示",
             openChanges: "開啟變更",
         searchPlaceholder: '搜尋檔案...',

@@ -7889,6 +7889,8 @@ export const pt: TranslationStructure = {
   },
 
   files: {
+            openFile: "Abrir arquivo",
+            openFolder: "Abrir pasta",
             revealInFiles: "Mostrar em Arquivos",
             openChanges: "Abrir alterações",
     searchPlaceholder: "Buscar arquivos...",
