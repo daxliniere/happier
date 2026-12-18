@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolvePreviousUserMessageSeq, resolveViewportTopSeq } from './nextUserMessageTarget';
+import { resolveViewportTopSeq } from './nextUserMessageTarget';
 
-type Row = Readonly<{ seq: number | null; user?: boolean }>;
+type Row = Readonly<{ seq: number | null }>;
 const seqOf = (row: Row) => row.seq;
-const userSeqOf = (row: Row) => (row.user ? row.seq : null);
 
 const chronological: readonly Row[] = [
-    { seq: 1, user: true },
+    { seq: 1 },
     { seq: 2 },
-    { seq: 3, user: true },
+    { seq: 3 },
     { seq: 4 },
-    { seq: 5, user: true },
+    { seq: 5 },
     { seq: 6 },
 ];
 
@@ -41,23 +40,5 @@ describe('resolveViewportTopSeq', () => {
             orientation: 'standard',
             seqOf,
         })).toBe(1);
-    });
-});
-
-describe('resolvePreviousUserMessageSeq', () => {
-    it('finds the newest user message strictly before the given position', () => {
-        expect(resolvePreviousUserMessageSeq({ rows: chronological, beforeSeq: 5, userSeqOf })).toBe(3);
-    });
-
-    it('does not depend on the order of the rows', () => {
-        expect(resolvePreviousUserMessageSeq({
-            rows: [...chronological].reverse(),
-            beforeSeq: 6,
-            userSeqOf,
-        })).toBe(5);
-    });
-
-    it('returns null when no older user message is loaded', () => {
-        expect(resolvePreviousUserMessageSeq({ rows: chronological, beforeSeq: 1, userSeqOf })).toBeNull();
     });
 });

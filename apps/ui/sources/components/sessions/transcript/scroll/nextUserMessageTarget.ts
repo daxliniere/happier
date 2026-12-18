@@ -22,18 +22,3 @@ export function resolveViewportTopSeq<Row>(params: Readonly<{
     }
     return null;
 }
-
-/** The newest loaded user message strictly older than `beforeSeq`, whatever order `rows` is in. */
-export function resolvePreviousUserMessageSeq<Row>(params: Readonly<{
-    rows: readonly Row[];
-    beforeSeq: number;
-    userSeqOf: (row: Row) => number | null;
-}>): number | null {
-    let best: number | null = null;
-    for (const row of params.rows) {
-        const seq = params.userSeqOf(row);
-        if (seq === null || seq >= params.beforeSeq) continue;
-        if (best === null || seq > best) best = seq;
-    }
-    return best;
-}

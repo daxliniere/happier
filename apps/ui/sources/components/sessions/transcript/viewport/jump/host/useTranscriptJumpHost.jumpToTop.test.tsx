@@ -2,10 +2,12 @@
  * `jumpToTop` loads every older page, then lands on the first row. A second press, a genuine user
  * scroll or a session change abandons the load without landing.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react-test-renderer';
 
 import { flushHookEffects, renderHook } from '@/dev/testkit';
+import { getStorage } from '@/sync/domains/state/storage';
+import { sync } from '@/sync/sync';
 import type { WebTranscriptScrollMetrics } from '@/components/sessions/transcript/webTranscriptScrollMetrics';
 
 import type { ScrollableChatListRef } from '../../transcriptScrollableListTypes';
@@ -248,6 +250,21 @@ describe('useTranscriptJumpHost jumpToTop', () => {
 
 type MessageRow = ReturnType<typeof messageRow>;
 
+function seedStoredMessages(seqs: readonly number[]) {
+    getStorage().setState((state) => ({
+        ...state,
+        sessionMessages: {
+            ...state.sessionMessages,
+            s1: {
+                ...(state.sessionMessages as Record<string, object>).s1,
+                messagesById: Object.fromEntries(seqs.map((seq) => (
+                    [`m${seq}`, { kind: seq % 2 === 1 ? 'user-text' : 'agent-text', id: `m${seq}`, seq }]
+                ))),
+            },
+        },
+    } as never));
+}
+
 function messageRow(seq: number) {
     return { kind: 'message' as const, id: `row-${seq}`, messageId: `m${seq}`, createdAt: seq, seq };
 }
@@ -266,6 +283,9 @@ function setupUserMessageJump(params: Readonly<{
     members.messagesById = Object.fromEntries([1, 2, 3, 4, 5, 6].map((seq) => (
         [`m${seq}`, { kind: seq % 2 === 1 ? 'user-text' : 'agent-text', id: `m${seq}`, seq }]
     )));
+    // The loader writes to the store; React commits rows to `itemsRef` later, so the store is the
+    // fresher truth about what history is loaded.
+    seedStoredMessages(params.loadedSeqs);
     members.resolveTargetWindowItemSeq = vi.fn((item: { seq?: number }) => item.seq ?? null) as never;
     // The landing resolves its target against the whole window, including pages loaded mid-press.
     Object.defineProperty(members.canonicalWindowedItemsRef, 'current', { get: () => items.current });
@@ -295,6 +315,8 @@ async function pressJumpToMessage(deps: JumpHostDeps) {
 }
 
 describe('useTranscriptJumpHost jumpToNextUserMessage', () => {
+    beforeEach(() => { vi.mocked(sync.loadTargetWindowMessages).mockClear(); });
+
     it('lands on the previous user message without loading history', async () => {
         const { members, deps, loadOlder } = setupUserMessageJump({
             loadedSeqs: [1, 2, 3, 4, 5, 6],
@@ -340,6 +362,7 @@ describe('useTranscriptJumpHost jumpToNextUserMessage', () => {
             visibleRange: { startIndex: 0, endIndex: 2 },
             loadOlder: async (items) => {
                 items.current = [messageRow(3), ...items.current];
+                seedStoredMessages(items.current.map((row) => row.seq));
                 return { loaded: 1, hasMore: true, status: 'loaded' };
             },
         });
@@ -348,5 +371,30 @@ describe('useTranscriptJumpHost jumpToNextUserMessage', () => {
 
         expect(loadOlder).toHaveBeenCalledTimes(1);
         expect(landedSeqs(members)).toEqual([3]);
+    });
+
+    it('sees a user message the store already holds before the rendered rows catch up', async () => {
+        const { members, deps, loadOlder } = setupUserMessageJump({
+            loadedSeqs: [4, 5, 6],
+            visibleRange: { startIndex: 0, endIndex: 2 },
+            loadOlder: (() => {
+                let calls = 0;
+                return async () => {
+                    calls += 1;
+                    if (calls > 1) return { loaded: 0, hasMore: false, status: 'no_more' as const };
+                    // The page lands in the store at once; the committed rows have not changed yet.
+                    seedStoredMessages([3, 4, 5, 6]);
+                    return { loaded: 1, hasMore: true, status: 'loaded' as const };
+                };
+            })(),
+        });
+
+        await pressJumpToMessage(deps);
+
+        // Stops after the one page, then brings the row in as a target window (the rail's path for
+        // a row the renderer does not hold yet) rather than paging older history again.
+        expect(loadOlder).toHaveBeenCalledTimes(1);
+        expect(sync.loadTargetWindowMessages).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(vi.mocked(sync.loadTargetWindowMessages).mock.calls[0])).toContain('3');
     });
 });

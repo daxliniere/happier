@@ -13,7 +13,7 @@ import { buildSessionMessageRouteId } from '@/sync/domains/messages/messageRoute
 import { resolveJumpToBottomAffordanceState } from '@/components/sessions/transcript/scroll/jumpToBottomAffordanceState';
 import { resolveJumpToTopAffordanceState } from '@/components/sessions/transcript/scroll/jumpToTopAffordanceState';
 import type { TranscriptListOrientation } from '@/components/sessions/transcript/listOrientation';
-import { resolvePreviousUserMessageSeq, resolveViewportTopSeq } from '@/components/sessions/transcript/scroll/nextUserMessageTarget';
+import { resolveViewportTopSeq } from '@/components/sessions/transcript/scroll/nextUserMessageTarget';
 import { resolveNextJumpToBottomDistanceVisibilityState } from '@/components/sessions/transcript/scroll/jumpToBottomVisibilityDistanceState';
 import { settingsDefaults } from '@/sync/domains/settings/settings';
 import {
@@ -284,6 +284,7 @@ export type TranscriptJumpHostDeps = Readonly<{
     itemsRef: MutableRef<readonly ChatTranscriptListItem[]>;
     /** Orientation of `listData`: native lists are inverted (newest-first). */
     listOrientation: TranscriptListOrientation;
+    forkMessageMetadataById?: TranscriptForkMessageMetadataById | null;
     messagesById: Readonly<Record<string, Message>>;
     onJumpLanded?: (result: Extract<TranscriptJumpResult, { status: 'scrolled' | 'window-rendered' }>) => void;
     onRouteJumpSettled(sessionId: string): void;
@@ -449,6 +450,7 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         webDomObservation,
         wantsPinnedRef,
         listOrientation,
+        forkMessageMetadataById,
     } = deps;
 
     const [jumpToBottomDistanceFromBottom, setJumpToBottomDistanceFromBottom] = React.useState(0);
@@ -1441,16 +1443,27 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         resolveTargetWindowItemSeq,
     ]);
 
-    const resolveUserMessageSeqForItem = React.useCallback((item: ChatTranscriptListItem): number | null => {
-        const isUserRow = collectTranscriptNavigationMessageIdsForItem(item)
-            .some((messageId) => messagesById[messageId]?.kind === 'user-text');
-        // The row-seq owner already excludes fork ancestor rows, which count on another seq axis.
-        return isUserRow ? resolveTargetWindowItemSeq(item) ?? null : null;
-    }, [messagesById, resolveTargetWindowItemSeq]);
+    // Reads the STORE, not the committed rows: a page the loader has finished is in the store at
+    // once, while `itemsRef` only follows after React commits. Searching the rows made the loop
+    // blind to messages it had already loaded, so it kept paging.
+    const findPreviousStoredUserMessageSeq = React.useCallback((beforeSeq: number): number | null => {
+        const session = getStorage().getState()?.sessionMessages?.[sessionId];
+        const stored = (session?.messagesById ?? session?.messagesMap ?? {}) as Readonly<Record<string, Message | undefined>>;
+        let best: number | null = null;
+        for (const [messageId, message] of Object.entries(stored)) {
+            if (message?.kind !== 'user-text') continue;
+            const seq = typeof message.seq === 'number' && Number.isFinite(message.seq) ? Math.trunc(message.seq) : null;
+            if (seq === null || seq >= beforeSeq) continue;
+            // A fork's ancestor messages count on another session's seq axis.
+            if (!isMessageOnSessionSeqAxis(messageId, sessionId, forkMessageMetadataById ?? null)) continue;
+            if (best === null || seq > best) best = seq;
+        }
+        return best;
+    }, [forkMessageMetadataById, sessionId]);
 
     // The reading position is taken ONCE, as a seq, so pages prepending underneath (which shift
-    // row indices) cannot move it. The search then runs over every loaded row, not just the
-    // rendered window. Pages older history in only until a user message older than that exists.
+    // row indices) cannot move it. Pages older history in only until a user message older than
+    // that exists, then lands on it.
     const jumpToNextUserMessage = React.useCallback(async (): Promise<void> => {
         const visibleRange = readRendererVisibleSourceIndexRange(listRef.current);
         const topSeq = visibleRange
@@ -1464,27 +1477,28 @@ export function useTranscriptJumpHost(deps: TranscriptJumpHostDeps): TranscriptJ
         // Without a position there is nothing to search from; do not page in the whole history.
         // Pressing while a load runs must still reach the loader, which treats it as cancel.
         if (topSeq === null && !jumpToTopOperationRef.current) return;
-        const findTarget = (): number | null => (topSeq === null ? null : resolvePreviousUserMessageSeq({
-            rows: itemsRef.current,
-            beforeSeq: topSeq,
-            userSeqOf: resolveUserMessageSeqForItem,
-        }));
+        const findTarget = (): number | null => (
+            topSeq === null ? null : findPreviousStoredUserMessageSeq(topSeq)
+        );
         await loadEntireTranscript(async () => {
             const seq = findTarget();
             if (seq === null) return;
-            await jumpToTranscriptTarget(
-                { kind: 'seq', seq },
-                { align: { kind: 'top-with-item-offset', itemOffsetPx: 0 } },
-            );
+            const target: TranscriptJumpTarget = { kind: 'seq', seq };
+            await jumpToTranscriptTarget(target, {
+                align: { kind: 'top-with-item-offset', itemOffsetPx: 0 },
+                // Same as the navigation rail: a row the renderer does not hold yet is brought in
+                // as a target window, instead of paging older history again to look for it.
+                preferTargetWindow: !isTranscriptJumpTargetInRenderedWindow(target),
+            });
         }, { stopWhen: () => findTarget() !== null, busyKind: 'message' });
     }, [
-        itemsRef,
+        findPreviousStoredUserMessageSeq,
+        isTranscriptJumpTargetInRenderedWindow,
         jumpToTranscriptTarget,
         listOrientation,
         listRef,
         loadEntireTranscript,
         resolveTargetWindowItemSeq,
-        resolveUserMessageSeqForItem,
     ]);
 
     const isTranscriptNavigationTargetInRenderedWindow = React.useCallback((target: TranscriptJumpTarget): boolean => {

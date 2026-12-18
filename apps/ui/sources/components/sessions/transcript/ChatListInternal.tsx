@@ -2207,6 +2207,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
     }, [sessionOpenLatch]);
     const jumpHost = useTranscriptJumpHost({
         listOrientation,
+        forkMessageMetadataById: props.forkMessageMetadataById,
         activeTargetWindowTargetRef,
         applyExplicitJumpTakeoverApplyEffects,
         beginExplicitJumpWriteBarrier,
