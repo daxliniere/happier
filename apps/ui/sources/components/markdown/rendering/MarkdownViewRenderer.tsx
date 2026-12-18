@@ -219,6 +219,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
         actions: readonly MarkdownInlineCodeAction[];
     }> | null>(null);
     const toastRef = React.useRef<HTMLDivElement>(null);
+    const gestureRef = React.useRef(0);
     const resolveActionsRef = React.useRef(resolveActions);
     resolveActionsRef.current = resolveActions;
 
@@ -243,8 +244,10 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
             if (!text) return;
 
             event.stopPropagation();
+            const gesture = ++gestureRef.current;
+            setMenu(null);
             const rect = code.getBoundingClientRect();
-            const isStillMounted = () => content.isConnected && content.contains(code);
+            const isStillMounted = () => gesture === gestureRef.current && content.isConnected && content.contains(code);
             const resolve = resolveActionsRef.current;
             if (!resolve) {
                 copyWithFeedback(text, rect, isStillMounted);

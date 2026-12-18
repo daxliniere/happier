@@ -80,3 +80,41 @@ it('offers Copy plus the resolved actions for an openable span and copies everyt
         container.remove();
     }
 });
+
+it('ignores a slower earlier lookup once a newer double click has taken over', async () => {
+    const { MarkdownView } = await import('./MarkdownView');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const pending: Record<string, (value: { id: string; label: string; onPress: () => void }[] | null) => void> = {};
+    const resolveInlineCodeActions = vi.fn((text: string) => new Promise<{ id: string; label: string; onPress: () => void }[] | null>((resolve) => {
+        pending[text] = resolve;
+    }));
+    const dblclick = async (text: string) => {
+        const target = Array.from(container.querySelectorAll('code')).find((node) => node.textContent === text);
+        await act(async () => {
+            target?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        });
+    };
+    const first = vi.fn();
+    const second = vi.fn();
+
+    try {
+        await act(async () => root.render(
+            <MarkdownView markdown="Open `apps/ui/App.tsx` or run `git status`." resolveInlineCodeActions={resolveInlineCodeActions} />,
+        ));
+        await dblclick('apps/ui/App.tsx');
+        await dblclick('git status');
+        await act(async () => pending['git status']?.([{ id: 'open-file', label: 'Open file', onPress: second }]));
+        await act(async () => pending['apps/ui/App.tsx']?.([{ id: 'open-file', label: 'Open file', onPress: first }]));
+
+        await act(async () => {
+            container.querySelector<HTMLElement>('[data-testid="menu-open-file"]')?.click();
+        });
+        expect(second).toHaveBeenCalledTimes(1);
+        expect(first).not.toHaveBeenCalled();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
