@@ -25,6 +25,9 @@ import { useNavigateToSession } from '@/hooks/session/useNavigateToSession';
 import { buildSessionFileDeepLink } from '@/utils/url/sessionFileDeepLink';
 import { useOpenSessionTarget } from '@/components/sessions/panes/open/useOpenSessionTarget';
 import { sessionStatFile } from '@/sync/ops/sessionFileSystem/pathMetadataMutations';
+import { resolveSessionFileSuggestionScope } from '@/sync/ops/resolveSessionFileSuggestionScope';
+import type { MarkdownInlineCodeActionsResolver } from '@/components/markdown/MarkdownView';
+import { resolveTranscriptInlineCodeActions } from './resolveTranscriptInlineCodeActions';
 import { isSafeWorkspaceRelativePath } from '@/utils/path/isSafeWorkspaceRelativePath';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { Text } from '@/components/ui/text/Text';
@@ -162,6 +165,40 @@ function useTranscriptMarkdownLinkPress(params: Readonly<{
     );
     return true;
   }, [canOpenFiles, navigateToSession, openTarget, router, sessionId, workspacePath]);
+}
+
+function useTranscriptInlineCodeActions(params: Readonly<{
+  canOpenFiles: boolean;
+  sessionId: string;
+  workspacePath: string | null | undefined;
+  router: SessionFileDeepLinkRouter;
+}>): MarkdownInlineCodeActionsResolver | undefined {
+  const openTarget = useOpenSessionTarget({ sessionId: params.sessionId });
+  const { canOpenFiles, sessionId, workspacePath, router } = params;
+  return React.useMemo(() => {
+    if (!canOpenFiles || Platform.OS !== 'web') return undefined;
+    return async (text) => {
+      const actions = await resolveTranscriptInlineCodeActions({
+        text,
+        canOpenFiles,
+        sessionId,
+        workspacePath,
+        statFile: sessionStatFile,
+        resolveFileSuggestionScope: () => resolveSessionFileSuggestionScope(sessionId),
+        openFile: (target) => pushSessionFileDeepLink(router, {
+          sessionId,
+          filePath: target.filePath,
+          ...(target.anchor ? { source: 'file' as const, anchor: target.anchor } : {}),
+        }),
+        openFolder: (path) => openTarget({ kind: 'fileBrowser', revealPath: path, revealDirectory: true }),
+      });
+      return actions?.map((action) => ({
+        id: action.id,
+        label: action.id === 'open-folder' ? t('files.openFolder') : t('files.openFile'),
+        onPress: action.onPress,
+      })) ?? null;
+    };
+  }, [canOpenFiles, openTarget, router, sessionId, workspacePath]);
 }
 
 function useStructuredMessageJumpHandler(
@@ -612,6 +649,12 @@ function UserTextBlock(props: {
     workspacePath: props.messageDisplayCommon.workspacePath,
     router,
   });
+  const resolveInlineCodeActions = useTranscriptInlineCodeActions({
+    sessionId: props.sessionId,
+    canOpenFiles: props.canOpenFiles,
+    workspacePath: props.messageDisplayCommon.workspacePath,
+    router,
+  });
   const provenance = readSessionMessageProvenanceV1(props.message.meta);
   const quoteMarkdownProps = useTranscriptQuoteMarkdownProps(props.sessionId, !isDiscarded && props.historical !== true);
   const handleJumpToAnchor = useStructuredMessageJumpHandler(props.sessionId, props.canOpenFiles);
@@ -904,7 +947,7 @@ function UserTextBlock(props: {
                 interaction={props.interaction}
                 onJumpToAnchor={handleJumpToAnchor}
               />
-              <MarkdownView {...quoteMarkdownProps} codeBlockStateKey={JSON.stringify([props.sessionId, props.message.id])} markdown={renderedMarkdownText} onOptionPress={handleOptionPress} onOptionLongPress={handleOptionLongPress} onLinkPress={handleMarkdownLinkPress} selectable={true} profile="transcript" textStyle={styles.transcriptMarkdownText} />
+              <MarkdownView {...quoteMarkdownProps} codeBlockStateKey={JSON.stringify([props.sessionId, props.message.id])} markdown={renderedMarkdownText} onOptionPress={handleOptionPress} onOptionLongPress={handleOptionLongPress} onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions} selectable={true} profile="transcript" textStyle={styles.transcriptMarkdownText} />
               <SessionMessageMedia
                 sessionId={props.sessionId}
                 media={parsedSessionMediaMeta}
@@ -1041,6 +1084,12 @@ function AgentTextBlock(props: {
   const fallbackTextSelectable = shouldEnableFallbackTextNativeSelection(Platform.OS);
   const router = useRouter();
   const handleMarkdownLinkPress = useTranscriptMarkdownLinkPress({
+    sessionId: props.sessionId,
+    canOpenFiles: props.canOpenFiles,
+    workspacePath: props.messageDisplayCommon.workspacePath,
+    router,
+  });
+  const resolveInlineCodeActions = useTranscriptInlineCodeActions({
     sessionId: props.sessionId,
     canOpenFiles: props.canOpenFiles,
     workspacePath: props.messageDisplayCommon.workspacePath,
@@ -1351,7 +1400,7 @@ function AgentTextBlock(props: {
                     agentTexMath
                     onOptionPress={handleOptionPress}
                     onOptionLongPress={handleOptionLongPress}
-                    onLinkPress={handleMarkdownLinkPress}
+                    onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                     selectable={true}
                     profile="thinking"
                     textStyle={thinkingMarkdownTextStyle}
@@ -1373,7 +1422,7 @@ function AgentTextBlock(props: {
                   agentTexMath
                   onOptionPress={handleOptionPress}
                   onOptionLongPress={handleOptionLongPress}
-                  onLinkPress={handleMarkdownLinkPress}
+                  onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                   selectable={true}
                   profile="transcript"
                   textStyle={styles.transcriptMarkdownText}
@@ -1403,7 +1452,7 @@ function AgentTextBlock(props: {
                     agentTexMath
                     onOptionPress={handleOptionPress}
                     onOptionLongPress={handleOptionLongPress}
-                    onLinkPress={handleMarkdownLinkPress}
+                    onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                     selectable={true}
                     profile="transcript"
                     textStyle={styles.transcriptMarkdownText}
@@ -1417,7 +1466,7 @@ function AgentTextBlock(props: {
                   agentTexMath
                   onOptionPress={handleOptionPress}
                   onOptionLongPress={handleOptionLongPress}
-                  onLinkPress={handleMarkdownLinkPress}
+                  onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                   selectable={true}
                   profile={props.message.isThinking ? 'thinking' : 'transcript'}
                   textStyle={props.message.isThinking ? styles.thinkingMarkdownText : styles.transcriptMarkdownText}

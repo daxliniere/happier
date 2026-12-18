@@ -8035,6 +8035,8 @@ localTailscale: {
   },
 
   files: {
+            openFile: "ファイルを開く",
+            openFolder: "フォルダーを開く",
             revealInFiles: "ファイルで表示",
             openChanges: "変更を開く",
     searchPlaceholder: "ファイルを検索...",
