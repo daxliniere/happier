@@ -120,6 +120,16 @@ export type ConnectedServiceQuotaGaugeViewModel = Readonly<{
 
 export type ConnectedServiceQuotaOutOfDate = Readonly<{ readingAtMs: number; failedAtMs: number }>;
 
+/**
+ * The daemon records a failed check without replacing the reading, so a failure newer than the
+ * reading means the shown figures could not be confirmed since.
+ */
+export function readConnectedServiceQuotaOutOfDate(snapshot: ConnectedServiceQuotaSnapshotV1): ConnectedServiceQuotaOutOfDate | null {
+    const readingAtMs = snapshot.fetchedAtMs ?? snapshot.fetchedAt;
+    const failedAtMs = snapshot.evidence?.observedAtMs;
+    return failedAtMs !== undefined && failedAtMs > readingAtMs ? { readingAtMs, failedAtMs } : null;
+}
+
 /** The part of a gauge a usage ring draws; one account's gauge and a pool's both satisfy it. */
 export type ConnectedServiceQuotaRingGauge = Pick<ConnectedServiceQuotaGaugeViewModel,
     'usedPct' | 'tone' | 'badgeLabel' | 'ringValueLabel' | 'ringValueAccessibilityLabel' | 'usageRings'
@@ -604,11 +614,7 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
     const remainingValueLabel = params.formatter.remaining({ percent: `${roundedRemaining}%` });
     const staleAt = params.snapshot.fetchedAt + params.snapshot.staleAfterMs;
     const isStale = params.nowMs > staleAt;
-    // The daemon records a failed check without replacing the reading, so a failure newer than the
-    // reading means the shown figures could not be confirmed since.
-    const readingAtMs = params.snapshot.fetchedAtMs ?? params.snapshot.fetchedAt;
-    const failedAtMs = params.snapshot.evidence?.observedAtMs;
-    const outOfDate = failedAtMs !== undefined && failedAtMs > readingAtMs ? { readingAtMs, failedAtMs } : null;
+    const outOfDate = readConnectedServiceQuotaOutOfDate(params.snapshot);
     const sourceSubscription = params.snapshot.subscription;
     const subscriptionEndTime = sourceSubscription && typeof sourceSubscription.currentPeriodEndAtMs === 'number'
         ? resolveSubscriptionEndTime({

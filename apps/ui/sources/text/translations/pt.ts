@@ -7400,6 +7400,7 @@ export const pt: TranslationStructure = {
       activeAccount: ({ account }: { account: string }) => `Conta: ${account}`,
       outOfDate: ({ time }: { time: string }) => `A última verificação de uso falhou. A mostrar a leitura de ${time}.`,
       outOfDateAccessibility: 'o uso pode estar desatualizado',
+      limitReached: 'Limite de uso atingido',
       accessibilityLabel: ({ value }: { value: string }) =>
         `Uso do provedor: ${value}`,
       remaining: ({ percent }: { percent: string }) => `${percent} restante`,

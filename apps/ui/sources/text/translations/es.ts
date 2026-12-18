@@ -7270,6 +7270,7 @@ export const es: TranslationStructure = {
       activeAccount: ({ account }: { account: string }) => `Cuenta: ${account}`,
       outOfDate: ({ time }: { time: string }) => `La última comprobación de uso falló. Se muestra la lectura de ${time}.`,
       outOfDateAccessibility: 'el uso puede estar desactualizado',
+      limitReached: 'Límite de uso alcanzado',
       accessibilityLabel: ({ value }: { value: string }) =>
         `Uso del proveedor: ${value}`,
       remaining: ({ percent }: { percent: string }) => `queda ${percent}`,
