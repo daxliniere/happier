@@ -109,6 +109,8 @@ export type ConnectedServiceQuotaGaugeViewModel = Readonly<{
     /** Tone of the center number's window. */
     tone: ConnectedServiceQuotaGaugeTone;
     isStale: boolean;
+    /** Set while the latest check of this account failed: the figures are from the last good reading. */
+    outOfDate: ConnectedServiceQuotaOutOfDate | null;
     recoveryCreditSummary: ConnectedServiceQuotaRecoveryCreditSummary | null;
     effectiveMeter: ConnectedServiceQuotaMeterV1;
     allMeterRows: readonly ConnectedServiceQuotaGaugeMeterRow[];
@@ -116,10 +118,22 @@ export type ConnectedServiceQuotaGaugeViewModel = Readonly<{
     usageRings: readonly ConnectedServiceQuotaGaugeRing[];
 }>;
 
+export type ConnectedServiceQuotaOutOfDate = Readonly<{ readingAtMs: number; failedAtMs: number }>;
+
+/**
+ * The daemon records a failed check without replacing the reading, so a failure newer than the
+ * reading means the shown figures could not be confirmed since.
+ */
+export function readConnectedServiceQuotaOutOfDate(snapshot: ConnectedServiceQuotaSnapshotV1): ConnectedServiceQuotaOutOfDate | null {
+    const readingAtMs = snapshot.fetchedAtMs ?? snapshot.fetchedAt;
+    const failedAtMs = snapshot.evidence?.observedAtMs;
+    return failedAtMs !== undefined && failedAtMs > readingAtMs ? { readingAtMs, failedAtMs } : null;
+}
+
 /** The part of a gauge a usage ring draws; one account's gauge and a pool's both satisfy it. */
 export type ConnectedServiceQuotaRingGauge = Pick<ConnectedServiceQuotaGaugeViewModel,
     'usedPct' | 'tone' | 'badgeLabel' | 'ringValueLabel' | 'ringValueAccessibilityLabel' | 'usageRings'
-> & Readonly<{ remainingPct?: number }>;
+> & Readonly<{ remainingPct?: number; outOfDate?: ConnectedServiceQuotaOutOfDate | null }>;
 
 // The gauge's own headline, not the ring number, which can follow a chosen window.
 function headlineRemainingPct(gauge: ConnectedServiceQuotaRingGauge): number {
@@ -598,6 +612,7 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
     const remainingValueLabel = params.formatter.remaining({ percent: `${roundedRemaining}%` });
     const staleAt = params.snapshot.fetchedAt + params.snapshot.staleAfterMs;
     const isStale = params.nowMs > staleAt;
+    const outOfDate = readConnectedServiceQuotaOutOfDate(params.snapshot);
     const sourceSubscription = params.snapshot.subscription;
     const subscriptionEndTime = sourceSubscription && typeof sourceSubscription.currentPeriodEndAtMs === 'number'
         ? resolveSubscriptionEndTime({
@@ -642,6 +657,7 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
         resetLabel: selectedRow.resetLabel,
         tone: centerRow.tone,
         isStale,
+        outOfDate,
         recoveryCreditSummary: summarizeConnectedServiceQuotaRecoveryCredits(params.snapshot.recoveryCredits, params.nowMs),
         effectiveMeter,
         allMeterRows,

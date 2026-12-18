@@ -67,6 +67,16 @@ describe('usage refresh indicator', () => {
         expect(reset.colours.some((colour) => colour === lightTheme.colors.state.danger.foreground)).toBe(false);
     });
 
+    it('says when the latest check failed and which reading is shown', async () => {
+        const current = await renderScreen(<ProviderUsageDetails viewModel={gauge('work')} />);
+        expect(current.findByTestId('agent-input-provider-usage-out-of-date')).toBeNull();
+        await current.unmount();
+        const screen = await renderScreen(<ProviderUsageDetails
+            viewModel={{ ...gauge('work'), outOfDate: { readingAtMs: 1_000, failedAtMs: 5_000 } }} />);
+        expect(screen.findByTestId('agent-input-provider-usage-out-of-date')).toBeTruthy();
+        await screen.unmount();
+    });
+
     it('hides the spend row when requested and keeps the included allowance visible', async () => {
         const store = getStorage();
         const originalSettings = store.getState().settings;

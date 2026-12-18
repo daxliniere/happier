@@ -145,6 +145,21 @@ describe('computeConnectedServiceQuotaGaugeViewModel', () => {
         expect(vm?.usageRings.map(ring => ring.meterId)).toContain('monthly');
     });
 
+    it('marks a reading as out of date while its latest check has failed', () => {
+        const meters = [meter({ meterId: 'weekly', label: 'Weekly', remainingPct: 11, utilizationPct: 89 })];
+        const compute = (evidence?: ConnectedServiceQuotaSnapshotV1['evidence']) => computeConnectedServiceQuotaGaugeViewModel({
+            snapshot: { ...snapshot(meters), ...(evidence ? { evidence } : {}) },
+            windowMode: 'most_constrained', nowMs: 10_000, formatter,
+        });
+        expect(compute({ kind: 'provider_http', status: 429, observedAtMs: 5_000 })?.outOfDate)
+            .toEqual({ readingAtMs: 1_000, failedAtMs: 5_000 });
+        expect(compute()?.outOfDate).toBeNull();
+        // A failure older than the reading has been superseded by it.
+        expect(compute({ kind: 'provider_http', status: 429, observedAtMs: 500 })?.outOfDate).toBeNull();
+        // The reading itself is unchanged: the ring still shows the last good figure.
+        expect(compute({ kind: 'provider_http', status: 429, observedAtMs: 5_000 })?.ringValueLabel).toBe('11');
+    });
+
     it('leads with a used-up limit that is one of the chosen windows', () => {
         const vm = computeConnectedServiceQuotaGaugeViewModel({
             snapshot: snapshot([

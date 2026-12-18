@@ -117,6 +117,8 @@ function areProviderUsageViewModelsEqual(
         && left.resetLabel === right.resetLabel
         && left.tone === right.tone
         && left.isStale === right.isStale
+        && left.outOfDate?.readingAtMs === right.outOfDate?.readingAtMs
+        && left.outOfDate?.failedAtMs === right.outOfDate?.failedAtMs
         && areProviderUsageRecoveryCreditsEqual(left.recoveryCreditSummary, right.recoveryCreditSummary)
         && areProviderUsageMeterRowsEqual(left.allMeterRows, right.allMeterRows)
         && areProviderUsageWindowRingsEqual(left.usageRings, right.usageRings);

@@ -66,6 +66,7 @@ function viewModel(): ConnectedServiceQuotaGaugeViewModel {
         resetLabel: '2h 0m 0s',
         tone: 'warning',
         isStale: false,
+        outOfDate: null,
         recoveryCreditSummary: {
             availableCount: 1,
             nextExpiresAtMs: null,
@@ -274,6 +275,19 @@ describe('AgentInputProviderUsageBadge', () => {
             <AgentInputProviderUsageBadge viewModel={{ ...firstViewModel }} />,
         );
         expect(screen.findByTestId('agent-input-provider-usage-ring')?.findAll((node) => String(node.type) === 'Circle' && typeof node.props.strokeDashoffset === 'number')[0]?.props.strokeDashoffset).toBe(progressBefore);
+        act(() => screen.tree.unmount());
+    });
+
+    it('redraws the ring as out of date when only a failed check arrives', async () => {
+        const current = viewModel();
+        const outOfDateLabel = t('agentInput.providerUsage.outOfDateAccessibility');
+        const ringLabel = () => String(screen.findAll((node) => typeof node.type === 'string'
+            && node.props.accessibilityRole === 'image')[0]?.props.accessibilityLabel);
+        const screen = await renderScreen(<AgentInputProviderUsageBadge viewModel={current} />);
+        expect(ringLabel()).not.toContain(outOfDateLabel);
+        await screen.update(<AgentInputProviderUsageBadge
+            viewModel={{ ...current, outOfDate: { readingAtMs: FIXTURE_NOW_MS - 60_000, failedAtMs: FIXTURE_NOW_MS } }} />);
+        expect(ringLabel()).toContain(outOfDateLabel);
         act(() => screen.tree.unmount());
     });
 

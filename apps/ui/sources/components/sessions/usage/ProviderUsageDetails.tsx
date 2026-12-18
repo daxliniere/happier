@@ -138,6 +138,13 @@ export function ProviderUsageDetails(props: Readonly<{
                     ) : null}
                 </View>
             ) : null}
+            {props.viewModel.outOfDate ? (
+                <Text testID="agent-input-provider-usage-out-of-date" style={styles.subscriptionNotice}>
+                    {t('agentInput.providerUsage.outOfDate', {
+                        time: new Date(props.viewModel.outOfDate.readingAtMs).toLocaleString(),
+                    })}
+                </Text>
+            ) : null}
             {meterRows.map((row, index) => (
                 <View
                     key={row.meterId}
