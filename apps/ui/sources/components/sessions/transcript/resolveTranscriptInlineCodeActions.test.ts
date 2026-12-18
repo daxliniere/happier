@@ -334,4 +334,52 @@ describe('resolveTranscriptInlineCodeActions', () => {
             anchor: { kind: 'line', filePath: 'src/index.ts', line: 25 },
         });
     });
+
+    it('keeps literal percent sequences instead of decoding them as URL escapes', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'file' as const }));
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: 'docs/100%25-done%41.md',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder: vi.fn(),
+            statFile,
+        });
+
+        expect(statFile).toHaveBeenCalledWith('s1', 'docs/100%25-done%41.md');
+        expect(actions?.[0]?.id).toBe('open-file');
+    });
+
+    it('does not send prose-like spans without a path separator to the machine', async () => {
+        const statFile = vi.fn();
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: 'git status',
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/work/repo',
+            openFile: vi.fn(),
+            openFolder: vi.fn(),
+            statFile,
+        });
+
+        expect(actions).toBeNull();
+        expect(statFile).not.toHaveBeenCalled();
+    });
+
+    it('does not reuse a cached stat across different workspace targets for the same session', async () => {
+        const statFile = vi
+            .fn()
+            .mockResolvedValueOnce({ success: true as const, exists: true, kind: 'file' as const })
+            .mockResolvedValueOnce({ success: true as const, exists: false });
+        const base = { text: 'README.md', canOpenFiles: true, sessionId: 's1', openFile: vi.fn(), openFolder: vi.fn(), statFile };
+
+        const first = await resolveTranscriptInlineCodeActions({ ...base, workspacePath: '/work/a' });
+        const second = await resolveTranscriptInlineCodeActions({ ...base, workspacePath: '/work/b' });
+
+        expect(first?.[0]?.id).toBe('open-file');
+        expect(second).toBeNull();
+        expect(statFile).toHaveBeenCalledTimes(2);
+    });
 });

@@ -15,7 +15,7 @@ type StatKind = 'file' | 'directory';
 
 const DEFAULT_TIMEOUT_MS = 400;
 const CACHE_TTL_MS = 15_000;
-const MAX_TEXT_LENGTH = 1024;
+const MAX_TEXT_LENGTH = 300;
 
 const statCache = new Map<string, Readonly<{ kind: StatKind | null; expiresAt: number }>>();
 
@@ -72,12 +72,16 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     const candidate = text.length > 1 ? text.replace(/\/+$/, '') : text;
     if (candidate === '.' || candidate === '..' || candidate === '') return null;
 
-    const resolved = resolveWorkspaceFileReference({ url: candidate, workspacePath: params.workspacePath });
+    // Inline code is literal text, not a URL: keep `%41` as written instead of decoding it to `A`.
+    const literal = /^file:\/\//i.test(candidate) ? candidate : candidate.replace(/%/g, '%25');
+    const resolved = resolveWorkspaceFileReference({ url: literal, workspacePath: params.workspacePath });
     if (!resolved) return null;
+    // Prose and commands never reach the machine; only a spaced span that contains a separator can be a path.
+    if (/\s/.test(candidate) && !/[\\/]/.test(candidate)) return null;
 
     const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const lookup = async (path: string): Promise<StatKind | null | undefined> => {
-        const key = `${params.sessionId}\u0000${path}`;
+        const key = `${params.sessionId}\u0000${params.workspacePath ?? ''}\u0000${path}`;
         const cached = statCache.get(key);
         if (cached && cached.expiresAt > Date.now()) return cached.kind;
         const stat = await withTimeout(params.statFile(params.sessionId, path), timeoutMs);
