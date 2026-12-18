@@ -6895,6 +6895,7 @@ export const de: TranslationStructure = {
             activeAccount: ({ account }: { account: string }) => `Konto: ${account}`,
             outOfDate: ({ time }: { time: string }) => `Die letzte Nutzungsprüfung ist fehlgeschlagen. Angezeigt wird der Stand von ${time}.`,
             outOfDateAccessibility: 'Nutzung möglicherweise veraltet',
+            limitReached: 'Nutzungslimit erreicht',
             accessibilityLabel: ({ value }: { value: string }) => `Provider-Nutzung: ${value}`,
             remaining: ({ percent }: { percent: string }) => `${percent} übrig`,
             remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) => `${percent} übrig · Reset in ${reset}`,

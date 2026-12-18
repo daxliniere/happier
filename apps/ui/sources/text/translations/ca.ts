@@ -6894,6 +6894,7 @@ deps: {
             activeAccount: ({ account }: { account: string }) => `Compte: ${account}`,
             outOfDate: ({ time }: { time: string }) => `L'última comprovació d'ús ha fallat. Es mostra la lectura de ${time}.`,
             outOfDateAccessibility: "l'ús pot estar desactualitzat",
+            limitReached: "Límit d'ús assolit",
             accessibilityLabel: ({ value }: { value: string }) => `Ús del proveïdor: ${value}`,
             remaining: ({ percent }: { percent: string }) => `queda ${percent}`,
             remainingWithReset: ({ percent, reset }: { percent: string; reset: string }) => `queda ${percent} · es reinicia d'aquí a ${reset}`,
