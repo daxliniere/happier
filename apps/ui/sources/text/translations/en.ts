@@ -7364,6 +7364,8 @@ export const en = {
     },
 
         files: {
+            openFile: "Open file",
+            openFolder: "Open folder",
             revealInFiles: "Reveal in Files",
             openChanges: "Open Changes",
             searchPlaceholder: 'Search files...',

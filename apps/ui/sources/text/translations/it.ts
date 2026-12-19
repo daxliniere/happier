@@ -8109,6 +8109,8 @@ export const it: TranslationStructure = {
   },
 
   files: {
+            openFile: "Apri file",
+            openFolder: "Apri cartella",
             revealInFiles: "Mostra in File",
             openChanges: "Apri modifiche",
     searchPlaceholder: "Cerca file...",

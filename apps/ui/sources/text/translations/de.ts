@@ -7332,6 +7332,8 @@ export const de: TranslationStructure = {
     },
 
         files: {
+            openFile: "Datei öffnen",
+            openFolder: "Ordner öffnen",
             revealInFiles: "In Dateien anzeigen",
             openChanges: "Änderungen öffnen",
             searchPlaceholder: 'Dateien suchen…',

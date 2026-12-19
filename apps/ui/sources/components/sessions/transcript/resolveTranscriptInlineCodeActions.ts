@@ -1,0 +1,123 @@
+import { fileSearchCache, type FileItem, type FileSuggestionScope } from '@/sync/domains/input/suggestionFile';
+import { isSafeWorkspaceRelativePath } from '@/utils/path/isSafeWorkspaceRelativePath';
+import {
+    resolveWorkspaceFileReference,
+    type ResolvedWorkspaceFileReference,
+} from '@/utils/workspaceFileReferences/resolveWorkspaceFileReference';
+
+export type TranscriptInlineCodeAction = Readonly<{
+    id: 'open-file' | 'open-folder';
+    onPress: () => void;
+}>;
+
+type StatResult = Readonly<{ success: boolean; exists?: boolean; kind?: string }>;
+type StatKind = 'file' | 'directory';
+
+const DEFAULT_TIMEOUT_MS = 400;
+const CACHE_TTL_MS = 15_000;
+const MAX_TEXT_LENGTH = 4096;
+
+const statCache = new Map<string, Readonly<{ kind: StatKind | null; expiresAt: number }>>();
+
+export function clearTranscriptInlineCodeResolutionCache(): void {
+    statCache.clear();
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(null), timeoutMs);
+        promise.then(
+            (value) => { clearTimeout(timer); resolve(value); },
+            () => { clearTimeout(timer); resolve(null); },
+        );
+    });
+}
+
+function withFilePath(reference: ResolvedWorkspaceFileReference, filePath: string): ResolvedWorkspaceFileReference {
+    return { ...reference, filePath, ...(reference.anchor ? { anchor: { ...reference.anchor, filePath } } : {}) };
+}
+
+function findUniqueIndexedEntry(files: readonly FileItem[], name: string): FileItem | null {
+    let match: FileItem | null = null;
+    for (const item of files) {
+        if (item.fileName.replace(/\/+$/, '') !== name) continue;
+        if (match) return null;
+        match = item;
+    }
+    return match;
+}
+
+/**
+ * Decides whether a double-clicked inline code span names something that exists on the session's
+ * machine. Returns the actions to offer, or null when the span should simply be copied.
+ *
+ * Costs one capped `stat` per distinct path (cached briefly); a warm in-memory file index is only
+ * consulted for bare names, and never triggers a workspace scan.
+ */
+export async function resolveTranscriptInlineCodeActions(params: Readonly<{
+    text: string;
+    canOpenFiles: boolean;
+    sessionId: string;
+    workspacePath: string | null | undefined;
+    openFile: (target: Readonly<{ filePath: string; anchor?: ResolvedWorkspaceFileReference['anchor'] }>) => void;
+    openFolder: (path: string) => void;
+    statFile: (sessionId: string, path: string) => Promise<StatResult>;
+    resolveFileSuggestionScope?: () => FileSuggestionScope | null;
+    getIndexedFiles?: (scope: FileSuggestionScope) => readonly FileItem[];
+    timeoutMs?: number;
+}>): Promise<readonly TranscriptInlineCodeAction[] | null> {
+    if (!params.canOpenFiles) return null;
+    const text = params.text.trim();
+    if (!text || text.length > MAX_TEXT_LENGTH || /[\r\n]/.test(text) || /^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^file:\/\//i.test(text)) return null;
+    const candidate = text.length > 1 ? text.replace(/\/+$/, '') : text;
+    if (candidate === '.' || candidate === '..' || candidate === '') return null;
+
+    // Inline code is literal text, not a URL: keep `%41` as written instead of decoding it to `A`.
+    const literal = /^file:\/\//i.test(candidate) ? candidate : candidate.replace(/%/g, '%25');
+    const resolved = resolveWorkspaceFileReference({ url: literal, workspacePath: params.workspacePath });
+    if (!resolved) return null;
+    // Network shares are never contacted on a double click; the viewer must open them deliberately.
+    if (/^[\\/]{2}/.test(text) || /^[\\/]{2}/.test(resolved.filePath)) return null;
+    // Prose and commands never reach the machine; only a spaced span that contains a separator can be a path.
+    if (/\s/.test(text) && !/[\\/]/.test(text)) return null;
+
+    const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const scope = params.resolveFileSuggestionScope?.() ?? null;
+    const targetKey = scope ? `${scope.serverId ?? ''}\u0000${scope.machineId}\u0000${scope.path}` : '';
+    const lookup = async (path: string): Promise<StatKind | null | undefined> => {
+        const key = `${params.sessionId}\u0000${targetKey}\u0000${params.workspacePath ?? ''}\u0000${path}`;
+        const cached = statCache.get(key);
+        if (cached && cached.expiresAt > Date.now()) return cached.kind;
+        const stat = await withTimeout(params.statFile(params.sessionId, path), timeoutMs);
+        // Timeouts and RPC failures are transient: undefined means "unknown", never cached.
+        if (!stat || !stat.success) return undefined;
+        const kind = stat.exists && (stat.kind === 'file' || stat.kind === 'directory') ? stat.kind : null;
+        statCache.set(key, { kind, expiresAt: Date.now() + CACHE_TTL_MS });
+        return kind;
+    };
+
+    const toActions = (reference: ResolvedWorkspaceFileReference, kind: StatKind): readonly TranscriptInlineCodeAction[] | null => {
+        if (kind === 'file') {
+            return [{
+                id: 'open-file',
+                onPress: () => params.openFile({
+                    filePath: reference.filePath,
+                    ...(reference.anchor ? { anchor: reference.anchor } : {}),
+                }),
+            }];
+        }
+        // The file browser only reveals workspace-relative folders.
+        if (!isSafeWorkspaceRelativePath(reference.filePath)) return null;
+        return [{ id: 'open-folder', onPress: () => params.openFolder(reference.filePath) }];
+    };
+
+    const kind = await lookup(resolved.filePath);
+    if (kind) return toActions(resolved, kind);
+    if (kind === undefined || resolved.filePath.includes('/')) return null;
+
+    if (!scope) return null;
+    const indexed = (params.getIndexedFiles ?? ((s) => fileSearchCache.getAllFiles(s)))(scope);
+    const entry = findUniqueIndexedEntry(indexed, resolved.filePath);
+    if (!entry) return null;
+    return toActions(withFilePath(resolved, entry.fullPath.replace(/\/+$/, '')), entry.fileType === 'folder' ? 'directory' : 'file');
+}
