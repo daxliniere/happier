@@ -76,6 +76,7 @@ type RuntimeForLoop = {
     message: string,
     identity?: InFlightSteerPromptOptions & Readonly<{
       onProviderPromptAccepted?: () => void;
+      onProviderPromptUnconfirmed?: () => void;
     }>,
   ) => Promise<void>;
   flushTurn: () => void | ProviderTurnCompletionResult | Promise<void | ProviderTurnCompletionResult>;
@@ -392,15 +393,21 @@ export async function runStandardAcpProvider(
             ...(identity?.localId === undefined ? [] : [identity.localId]),
             ...(identity?.localIds ?? []),
           ].map(readPendingLocalId).filter((value): value is string => value !== null))];
+          const observe = providerInputOutcomeObserver;
           const onProviderPromptAccepted = (): void => {
             callbacks?.onProviderPromptAccepted?.();
             if (localIds.length === 1) {
-              providerInputOutcomeObserver?.({ kind: 'accepted', localId: localIds[0] });
+              observe?.({ kind: 'accepted', localId: localIds[0] });
             }
           };
           await runtime.steerPrompt!(text, {
             ...(identity ?? {}),
             onProviderPromptAccepted,
+            ...(localIds.length ? {
+              onProviderPromptUnconfirmed: () => {
+                for (const localId of localIds) observe?.({ kind: 'effect_may_have_occurred', localId });
+              },
+            } : {}),
           });
         },
       });

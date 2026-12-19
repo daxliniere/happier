@@ -324,6 +324,7 @@ export type AcpRuntime = Readonly<{
 
 export type AcpRuntimeSteerPromptOptions = InFlightSteerPromptOptions & Readonly<{
   onProviderPromptAccepted?: () => void;
+  onProviderPromptUnconfirmed?: () => void;
 }>;
 
 export type AcpRuntimeBackend = Omit<AgentBackend, 'waitForResponseComplete' | 'dispose'> & {
@@ -690,8 +691,10 @@ export function createAcpRuntime(params: {
       'ACP session startup completed after the runtime generation was reset',
     );
   };
-  const inFlightSteerEnabled = params.inFlightSteer?.enabled === true;
+  const supportsInFlightSteer = (): boolean =>
+    (sessionId ? backend?.negotiatedMidTurnPrompts : undefined) ?? (params.inFlightSteer?.enabled === true);
   const publishInFlightSteerCapabilities = (available: boolean): void => {
+    const inFlightSteerEnabled = supportsInFlightSteer();
     const sessionWithAgentState = params.session as unknown as {
       updateAgentState?: (updater: (state: AgentState) => AgentState) => Promise<void> | void;
     };
@@ -2556,6 +2559,9 @@ export function createAcpRuntime(params: {
     } catch (error) {
       rethrowAcpPromptSubmissionError(error, turn);
     }
+    if (b.negotiatedMidTurnPrompts && turn === turnState && turn.turnInFlight && !turn.turnAborted) {
+      publishInFlightSteerCapabilities(true);
+    }
     await callbacks.onProviderPromptSubmitted?.();
 
     let responseCompletion: Promise<AcpTurnOutcome | void> | null = null;
@@ -2600,7 +2606,7 @@ export function createAcpRuntime(params: {
 
   return {
     getSessionId: () => sessionId,
-    supportsInFlightSteer: () => inFlightSteerEnabled,
+    supportsInFlightSteer,
     isTurnInFlight: () => turnState.turnInFlight,
 
     async isProviderNativeCommand(prompt: string): Promise<boolean> {
@@ -2618,7 +2624,7 @@ export function createAcpRuntime(params: {
       }
       turnState.turnInFlight = true;
       hostCallerTurn = turnState;
-      publishInFlightSteerCapabilities(true);
+      publishInFlightSteerCapabilities(backend?.negotiatedMidTurnPrompts === undefined);
       ensureCurrentTurnId();
       startPendingPumpIfNeeded();
       params.onThinkingChange(true);
@@ -2769,6 +2775,7 @@ export function createAcpRuntime(params: {
         });
         assertRuntimeGeneration(operationGeneration);
         sessionId = opened.identity.vendorSessionId;
+        if (backend?.negotiatedMidTurnPrompts) publishInFlightSteerCapabilities(false);
         flushPendingProviderSessionInfo();
 
         const replay = Array.isArray(opened.result.replay) ? opened.result.replay : null;
@@ -2900,7 +2907,7 @@ export function createAcpRuntime(params: {
     },
 
     async steerPrompt(prompt: string, options?: AcpRuntimeSteerPromptOptions): Promise<void> {
-      if (!inFlightSteerEnabled) {
+      if (!supportsInFlightSteer()) {
         throw new Error(`${params.provider} runtime does not support in-flight steer`);
       }
       if (!sessionId) {
@@ -2927,7 +2934,8 @@ export function createAcpRuntime(params: {
       if (!b.sendSteerPrompt && !b.sendSteerPromptWithEvidence) {
         throw new Error(`${params.provider} ACP backend does not support in-flight steer`);
       }
-      const { onProviderPromptAccepted, ...deliveryIdentity } = options ?? {};
+      const { onProviderPromptAccepted, onProviderPromptUnconfirmed, ...deliveryIdentity } = options ?? {};
+      const steerTurn = turnState;
       let submissionEvidence: AcpPromptSubmissionEvidence | null = null;
       if (b.sendSteerPromptWithEvidence) {
         submissionEvidence = await b.sendSteerPromptWithEvidence(
@@ -2943,7 +2951,10 @@ export function createAcpRuntime(params: {
       if (submissionEvidence?.kind === 'effect_may_have_occurred') {
         void submissionEvidence.finalResponseEvidence.then(
           () => onProviderPromptAccepted?.(),
-          () => undefined,
+          () => {
+            onProviderPromptUnconfirmed?.();
+            if (turnState === steerTurn && !steerTurn.turnAborted) publishInFlightSteerCapabilities(false);
+          },
         );
       } else {
         onProviderPromptAccepted?.();

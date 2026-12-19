@@ -1,4 +1,5 @@
 import type { ExecutionBudgetRegistry } from '@/daemon/executionBudget/ExecutionBudgetRegistry';
+import { isAcpPromptRejectedBeforeEffect } from '@/agent/acp/AcpPromptSubmissionPhaseError';
 
 import type { ACPProvider } from '@/api/session/sessionMessageTypes';
 import type { AcpSendFn } from '@/agent/acp/bridge/acpSessionForwarding';
@@ -156,8 +157,7 @@ export async function sendPreparedBackendLongLivedRun(
     if (ctrl2.turnCancelReason === 'outcome_unknown') {
       return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
     }
-    const hasSteer = typeof ctrl2.backend.sendSteerPrompt === 'function';
-    const action = resolveInFlightDeliveryAction({ delivery, hasSteer });
+    const action = resolveInFlightDeliveryAction({ delivery, backend: ctrl2.backend });
     if (action === 'busy') {
       return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
     }
@@ -165,7 +165,10 @@ export async function sendPreparedBackendLongLivedRun(
       const activeEpoch = ctrl2.turnEpoch;
       try {
         await ctrl2.backend.sendSteerPrompt!(childSessionId, args.params.message);
-      } catch {
+      } catch (error) {
+        if (isAcpPromptRejectedBeforeEffect(error)) {
+          return { ok: false, errorCode: 'execution_run_busy', error: 'Run is busy' };
+        }
         if (
           isCurrentController()
           && ctrl2.turnInFlight

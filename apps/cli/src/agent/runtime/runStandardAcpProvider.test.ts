@@ -855,6 +855,8 @@ describe('runStandardAcpProvider', () => {
 
   it('in-flight steer controller forwards delivery identity to runtime steerPrompt', async () => {
     const harness = createHarness();
+    const observe = vi.fn();
+    harness.session.bindProviderInputOutcomeProducer.mockReturnValue(observe);
 
     const runtime = {
       beginTurn: vi.fn(),
@@ -867,7 +869,7 @@ describe('runStandardAcpProvider', () => {
       setSessionMode: vi.fn(async () => undefined),
       setSessionConfigOption: vi.fn(async () => undefined),
       setSessionModel: vi.fn(async () => undefined),
-      steerPrompt: vi.fn(async () => undefined),
+      steerPrompt: vi.fn(async (_text: string, _options: { onProviderPromptUnconfirmed: () => void }) => {}),
     };
 
     harness.config.createRuntime = () => runtime as any;
@@ -895,6 +897,9 @@ describe('runStandardAcpProvider', () => {
         userMessageSeq: 1,
         userMessageSeqs: [1],
       });
+      const [, options] = runtime.steerPrompt.mock.calls[0];
+      options.onProviderPromptUnconfirmed();
+      expect(observe).toHaveBeenCalledWith({ kind: 'effect_may_have_occurred', localId: 'local-1' });
       params.sendReady();
     };
 
@@ -904,6 +909,7 @@ describe('runStandardAcpProvider', () => {
       localId: 'local-1',
       localIds: ['local-1'],
       onProviderPromptAccepted: expect.any(Function),
+      onProviderPromptUnconfirmed: expect.any(Function),
       userMessageSeq: 1,
       userMessageSeqs: [1],
     });

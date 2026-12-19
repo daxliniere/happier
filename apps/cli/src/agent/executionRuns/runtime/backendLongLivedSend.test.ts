@@ -1,3 +1,5 @@
+import { AcpPromptSubmissionPhaseError } from '@/agent/acp/AcpPromptSubmissionPhaseError';
+
 import { describe, expect, it, vi } from 'vitest';
 
 import type { AgentBackend, SessionId, StartSessionResult } from '@/agent/core/AgentBackend';
@@ -289,6 +291,13 @@ describe('sendBackendLongLivedRun (resume)', () => {
       terminalRuntimeActivityAfterFailedAdmission: async () => undefined,
     } as const;
 
+    sendSteerPrompt.mockRejectedValueOnce(new AcpPromptSubmissionPhaseError('rejected_before_effect', 'closed'));
+    await expect(sendBackendLongLivedRun({
+      ...sendArgs,
+      params: { message: 'before dispatch', delivery: 'steer_if_supported' },
+    })).resolves.toMatchObject({ ok: false, errorCode: 'execution_run_busy' });
+    expect(controller.turnCancelReason).toBeNull();
+    sendSteerPrompt.mockClear();
     await expect(sendBackendLongLivedRun({
       ...sendArgs,
       params: { message: 'steer once', delivery: 'steer_if_supported' },

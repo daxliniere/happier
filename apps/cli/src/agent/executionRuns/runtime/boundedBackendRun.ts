@@ -1,4 +1,5 @@
 import { resolveExecutionRunIntentProfile } from '@/agent/executionRuns/profiles/intentRegistry';
+import { isAcpPromptRejectedBeforeEffect } from '@/agent/acp/AcpPromptSubmissionPhaseError';
 import type { ACPProvider } from '@/api/session/sessionMessageTypes';
 import type { AcpSendFn } from '@/agent/acp/bridge/acpSessionForwarding';
 import type { ExecutionRunManagerStartParams } from '@/agent/executionRuns/runtime/executionRunTypes';
@@ -154,9 +155,8 @@ export async function executeBoundedBackendRun(args: Readonly<{
         const next = backendCtrl.pendingExternalMessages.shift() ?? null;
         if (!next) continue;
 
-        const hasSteer = typeof backendCtrl.backend.sendSteerPrompt === 'function';
         const delivery = normalizeExecutionRunSendDelivery(next.delivery);
-        const action = resolveInFlightDeliveryAction({ delivery, hasSteer });
+        const action = resolveInFlightDeliveryAction({ delivery, backend: backendCtrl.backend });
 
         if (action === 'busy') {
           next.reject(new Error('Run is busy'));
@@ -167,7 +167,11 @@ export async function executeBoundedBackendRun(args: Readonly<{
           try {
             await backendCtrl.backend.sendSteerPrompt!(backendCtrl.childSessionId!, next.message);
             next.resolve();
-          } catch {
+          } catch (error) {
+            if (isAcpPromptRejectedBeforeEffect(error)) {
+              next.reject(new Error('Run is busy'));
+              continue;
+            }
             // The provider operation was invoked, so a rejection alone cannot prove the steer was
             // refused before effect. Preserve exclusive custody and tell the caller not to retry.
             if (backendCtrl.turnEpoch === activeEpoch) {
