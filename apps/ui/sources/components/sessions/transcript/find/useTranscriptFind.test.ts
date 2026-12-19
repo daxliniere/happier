@@ -37,6 +37,21 @@ const MESSAGES = [
 ];
 
 describe('useTranscriptFind', () => {
+    it('steps through repeated literal hits, preserves the occurrence on append and resets on query changes', async () => {
+        const messages = [user('a', 1, 'A.b a.b axb'), user('b', 2, 'a.b')];
+        const { hook } = await renderFind({ messages, query: 'a.b' });
+        expect(hook.getCurrent()).toMatchObject({ total: 3, activeMatch: { messageId: 'a', occurrence: 0 } });
+        await act(async () => { hook.getCurrent().goNewer(); });
+        await hook.rerender({ messages: [...messages, user('c', 3, 'a.b')], query: 'a.b' });
+        expect(hook.getCurrent()).toMatchObject({ total: 4, activeIndex: 1, activeMatch: { messageId: 'a', occurrence: 1 } });
+        await act(async () => { hook.getCurrent().goOlder(); });
+        await act(async () => { hook.getCurrent().goOlder(); });
+        expect(hook.getCurrent().activeMatch?.messageId).toBe('c');
+        await hook.rerender({ messages, query: 'axb' });
+        await hook.rerender({ messages, query: 'a.b' });
+        expect(hook.getCurrent().activeIndex).toBe(0);
+    });
+
     it('jumps to the first match as soon as the query matches', async () => {
         const { hook, jumped } = await renderFind({ messages: MESSAGES, query: '' });
         expect(hook.getCurrent().total).toBe(0);

@@ -21,6 +21,13 @@ function corpus(messages: readonly Message[]) {
 }
 
 describe('findTranscriptMessageMatches', () => {
+    it('counts visible non-overlapping occurrences across Markdown spans and code, not link destinations', () => {
+        const messages = corpus([agent('m1', 1, 'go **now** [go now](https://go.now)\n\n```\ngo now\n```')]);
+        expect(findTranscriptMessageMatches({ ...messages, query: 'go now' }).map(hit => hit.occurrence)).toEqual([0, 1, 2]);
+        expect(findTranscriptMessageMatches({ ...messages, query: 'go.now' })).toEqual([]);
+        expect(findTranscriptMessageMatches({ ...corpus([user('a', 2, 'aaaaa')]), query: 'aa' })).toHaveLength(2);
+    });
+
     it('matches user and agent text case-insensitively, oldest first, with jumpable identities', () => {
         const matches = findTranscriptMessageMatches({
             ...corpus([

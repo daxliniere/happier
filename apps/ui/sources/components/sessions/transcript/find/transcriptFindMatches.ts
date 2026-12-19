@@ -1,3 +1,4 @@
+import { parseMarkdown, type MarkdownSpan } from '@/components/markdown/parseMarkdown';
 import { buildMessageRouteId } from '@/sync/domains/messages/messageRouteIds';
 import type { Message } from '@/sync/domains/messages/messageTypes';
 
@@ -7,8 +8,11 @@ import {
 } from '../navigation/buildTranscriptNavigationLoadedMessages';
 import type { TranscriptJumpTargetRole } from '../viewport/jump/transcriptJumpTargetTypes';
 
-/** One message containing the query, with the identity the transcript jump needs to reveal it. */
+/** One occurrence, with the identity the transcript jump needs to reveal its message. */
 export type TranscriptFindMatch = Readonly<{
+    occurrence: number;
+    start: number;
+    text: string;
     messageId: string;
     routeMessageId: string;
     seq: number;
@@ -16,7 +20,7 @@ export type TranscriptFindMatch = Readonly<{
     role: TranscriptJumpTargetRole;
 }>;
 
-// Lower-cased searchable text per message object. Message objects are replaced when they change,
+// Searchable text per message object. Message objects are replaced when they change,
 // so a streaming transcript only recomputes the rows that actually moved.
 const searchableTextByMessage = new WeakMap<Message, string>();
 
@@ -32,15 +36,42 @@ function collectToolSearchText(message: Extract<Message, { kind: 'tool-call' }>)
     return parts.join('\n');
 }
 
+function spanText(spans: MarkdownSpan[]): string {
+    return spans.map(span => span.text).join('');
+}
+
+// Unmounted rows have no DOM. Use the transcript parser so formatting and link destinations
+// don't shift occurrence numbers relative to the text the reader sees.
+export function readableMarkdown(source: string): string {
+    if (!source || !/[*`[~#|]/.test(source)) return source;
+    return parseMarkdown(source).map(block => {
+        switch (block.type) {
+            case 'header':
+            case 'text': return spanText(block.content);
+            case 'list':
+            case 'numbered-list': return block.items.map(item => spanText(item.spans)).join('\n');
+            case 'code-block':
+            case 'mermaid': return block.content;
+            case 'options': return block.items.join('\n');
+            case 'table': return [...block.headers, ...block.rows.flat()].join('\n');
+            case 'horizontal-rule': return '';
+        }
+    }).join('\n');
+}
+
 function readSearchableText(message: Message): string {
     const cached = searchableTextByMessage.get(message);
     if (cached !== undefined) return cached;
     const text = message.kind === 'tool-call'
         ? collectToolSearchText(message)
-        : resolveTranscriptMessageText(message) ?? '';
-    const lowered = text.toLowerCase();
-    searchableTextByMessage.set(message, lowered);
-    return lowered;
+        : readableMarkdown(resolveTranscriptMessageText(message) ?? '');
+    searchableTextByMessage.set(message, text);
+    return text;
+}
+
+// Match against the original string: case conversion can change UTF-16 offsets.
+export function transcriptFindPattern(query: string): RegExp {
+    return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'giu');
 }
 
 export function findTranscriptMessageMatches(params: Readonly<{
@@ -48,22 +79,30 @@ export function findTranscriptMessageMatches(params: Readonly<{
     messagesById: Readonly<Record<string, Message>>;
     query: string;
 }>): TranscriptFindMatch[] {
-    const needle = params.query.trim().toLowerCase();
+    const needle = params.query.trim();
     if (needle.length === 0) return [];
 
     const matches: TranscriptFindMatch[] = [];
+    const pattern = transcriptFindPattern(needle);
     for (const messageId of params.messageIdsOldestFirst) {
         const message = params.messagesById[messageId];
         // A message without a seq is not yet committed and cannot be a jump target.
         if (!message || typeof message.seq !== 'number' || !Number.isFinite(message.seq)) continue;
-        if (!readSearchableText(message).includes(needle)) continue;
-        matches.push({
-            messageId,
-            routeMessageId: buildMessageRouteId(message),
-            seq: Math.trunc(message.seq),
-            transcriptBlockIndex: typeof message.transcriptBlockIndex === 'number' ? message.transcriptBlockIndex : null,
-            role: resolveTranscriptMessageRole(message),
-        });
+        const text = readSearchableText(message);
+        let hit = pattern.exec(text);
+        if (!hit) continue;
+        const routeMessageId = buildMessageRouteId(message);
+        let occurrence = 0;
+        while (hit) {
+            matches.push({
+                messageId, routeMessageId, text, occurrence, start: hit.index,
+                seq: Math.trunc(message.seq),
+                transcriptBlockIndex: typeof message.transcriptBlockIndex === 'number' ? message.transcriptBlockIndex : null,
+                role: resolveTranscriptMessageRole(message),
+            });
+            occurrence++;
+            hit = pattern.exec(text);
+        }
     }
     return matches;
 }

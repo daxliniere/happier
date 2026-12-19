@@ -175,6 +175,7 @@ import { t } from '@/text';
 import { ComposerKeyboardFloatingInset } from '@/components/sessions/keyboardAvoidance';
 import { TranscriptNavigationRail } from '@/components/sessions/transcript/navigation/TranscriptNavigationRail';
 import { TranscriptFind } from '@/components/sessions/transcript/find/TranscriptFind';
+import { TranscriptFindTextProvider } from '@/components/sessions/transcript/find/TranscriptFindText';
 import {
     TranscriptListShell,
     type TranscriptListShellRef,
@@ -2590,6 +2591,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
     return (
         <SessionTranscriptAgentAttributionProvider value={agentAttributionIndex}>
         <TranscriptMotionProvider sessionKey={props.sessionId} config={motionConfig}>
+            <TranscriptFindTextProvider>
               <View
                 style={{ flex: 1 }}
               >
@@ -2646,6 +2648,8 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
                     sessionId={props.sessionId}
                     enabled={props.surfaceFocused && props.isWarmKeepAliveInstance !== true}
                     revealMessage={revealTranscriptMessage}
+                    resolveWebScrollMetrics={resolveWebScrollMetrics}
+                    webDomObservation={webDomObservation}
                     hasMoreOlder={olderPagination.hasMore}
                     loadingOlder={jumpToTopLoading}
                     loadEntireTranscript={loadEntireTranscript}
@@ -2703,6 +2707,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
                     </ComposerKeyboardFloatingInset>
                 ) : null}
               </View>
+            </TranscriptFindTextProvider>
         </TranscriptMotionProvider>
         </SessionTranscriptAgentAttributionProvider>
     );
