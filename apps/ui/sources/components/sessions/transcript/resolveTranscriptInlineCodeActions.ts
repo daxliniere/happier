@@ -15,7 +15,7 @@ type StatKind = 'file' | 'directory';
 
 const DEFAULT_TIMEOUT_MS = 400;
 const CACHE_TTL_MS = 15_000;
-const MAX_TEXT_LENGTH = 300;
+const MAX_TEXT_LENGTH = 4096;
 
 const statCache = new Map<string, Readonly<{ kind: StatKind | null; expiresAt: number }>>();
 
@@ -76,12 +76,16 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     const literal = /^file:\/\//i.test(candidate) ? candidate : candidate.replace(/%/g, '%25');
     const resolved = resolveWorkspaceFileReference({ url: literal, workspacePath: params.workspacePath });
     if (!resolved) return null;
+    // Network shares are never contacted on a double click; the viewer must open them deliberately.
+    if (/^[\\/]{2}/.test(text) || /^[\\/]{2}/.test(resolved.filePath)) return null;
     // Prose and commands never reach the machine; only a spaced span that contains a separator can be a path.
-    if (/\s/.test(candidate) && !/[\\/]/.test(candidate)) return null;
+    if (/\s/.test(text) && !/[\\/]/.test(text)) return null;
 
     const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const scope = params.resolveFileSuggestionScope?.() ?? null;
+    const targetKey = scope ? `${scope.serverId ?? ''}\u0000${scope.machineId}\u0000${scope.path}` : '';
     const lookup = async (path: string): Promise<StatKind | null | undefined> => {
-        const key = `${params.sessionId}\u0000${params.workspacePath ?? ''}\u0000${path}`;
+        const key = `${params.sessionId}\u0000${targetKey}\u0000${params.workspacePath ?? ''}\u0000${path}`;
         const cached = statCache.get(key);
         if (cached && cached.expiresAt > Date.now()) return cached.kind;
         const stat = await withTimeout(params.statFile(params.sessionId, path), timeoutMs);
@@ -111,7 +115,6 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     if (kind) return toActions(resolved, kind);
     if (kind === undefined || resolved.filePath.includes('/')) return null;
 
-    const scope = params.resolveFileSuggestionScope?.() ?? null;
     if (!scope) return null;
     const indexed = (params.getIndexedFiles ?? ((s) => fileSearchCache.getAllFiles(s)))(scope);
     const entry = findUniqueIndexedEntry(indexed, resolved.filePath);
