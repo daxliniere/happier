@@ -94,7 +94,11 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                     setOpen((previous) => !previous);
                 }}
             >
-                <HorizontalOverflowScrollView contentContainerStyle={styles.providers} showsHorizontalScrollIndicator={false}>
+                <HorizontalOverflowScrollView
+                    contentContainerStyle={styles.providers}
+                    showsHorizontalScrollIndicator={false}
+                    scrollHorizontallyOnWheel
+                >
                     {entries.map((entry) => (
                         <View
                             key={entry.key}

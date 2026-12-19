@@ -17,6 +17,8 @@ type HorizontalOverflowScrollViewProps = Readonly<{
     style?: StyleProp<ViewStyle>;
     contentContainerStyle?: StyleProp<ViewStyle>;
     showsHorizontalScrollIndicator?: boolean;
+    /** On web, let a vertical mouse wheel move this horizontal strip. */
+    scrollHorizontallyOnWheel?: boolean;
     /**
      * Keep native text selection on Android. Only for content with no other copy affordance, since
      * selection there competes with the horizontal drag (see below).
@@ -39,6 +41,28 @@ const NativeHorizontalOverflowContainer = Platform.OS === 'android'
 const NATIVE_CONTAINER_CHILD_STYLE: ViewStyle = { flexGrow: 1, flexShrink: 1, alignSelf: 'stretch' };
 
 export const HorizontalOverflowScrollView = React.memo<HorizontalOverflowScrollViewProps>((props) => {
+    const webScrollRef = React.useRef<ScrollView>(null);
+    React.useEffect(() => {
+        if (Platform.OS !== 'web' || !props.scrollHorizontallyOnWheel) return;
+        const viewport = webScrollRef.current?.getScrollableNode() as HTMLElement | null | undefined;
+        if (typeof viewport?.addEventListener !== 'function') return;
+
+        const onWheel = (event: WheelEvent) => {
+            if (event.defaultPrevented || event.ctrlKey || event.shiftKey) return;
+            const mode = event.deltaMode;
+            // Leave horizontal trackpad motion and modified wheel gestures to the browser.
+            if (Math.abs(event.deltaX) >= Math.abs(event.deltaY) || viewport.scrollWidth <= viewport.clientWidth) return;
+
+            const unit = mode === 1 ? 16 : mode === 2 ? viewport.clientWidth : 1;
+            const before = viewport.scrollLeft;
+            viewport.scrollLeft += event.deltaY * unit;
+            // At either edge the wheel can still scroll the surrounding page.
+            if (viewport.scrollLeft !== before) event.preventDefault();
+        };
+        viewport.addEventListener('wheel', onWheel, { passive: false });
+        return () => viewport.removeEventListener('wheel', onWheel);
+    }, [props.scrollHorizontallyOnWheel]);
+
     const sharedProps: ScrollViewProps = {
         testID: props.testID,
         horizontal: true,
@@ -73,7 +97,7 @@ export const HorizontalOverflowScrollView = React.memo<HorizontalOverflowScrollV
     }
 
     if (Platform.OS === 'web') {
-        return <ScrollView {...sharedProps} />;
+        return <ScrollView {...sharedProps} ref={props.scrollHorizontallyOnWheel ? webScrollRef : undefined} />;
     }
 
     if (Platform.OS === 'android') return <ScrollView {...sharedProps} />;
