@@ -163,7 +163,7 @@ describe('provider ring refresh', () => {
         });
     });
 
-    it('automatic requests cover every configured account and wait for an exhausted account reset', async () => {
+    it('automatic requests cover every configured account, including exhausted accounts', async () => {
         vi.useFakeTimers();
         try {
             vi.setSystemTime(1_000);
@@ -185,9 +185,15 @@ describe('provider ring refresh', () => {
             }) });
             runProviderUsageRefresh(context, { connectedProfileRef: null, recordIds: [] }, { automatic: true });
             await flushHookEffects();
-            // An account no session is running on is still checked; the used-up one waits for its reset.
-            expect(api.quotaPlain.mock.calls.map((call) => call[1])).toEqual([{ serviceId: 'claude-subscription', profileId: 'inactive' }]);
-            expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([{ recordId: 'paug_v1_ijklmnop' }]);
+            // A provider reset may happen before Happier's previously reported reset time.
+            expect(api.quotaPlain.mock.calls.map((call) => call[1])).toEqual([
+                { serviceId: 'openai-codex', profileId: 'active' },
+                { serviceId: 'claude-subscription', profileId: 'inactive' },
+            ]);
+            expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([
+                { recordId: active.recordIds[0] },
+                { recordId: 'paug_v1_ijklmnop' },
+            ]);
             api.quotaPlain.mockClear();
             api.accountPlain.mockClear();
 

@@ -6,13 +6,10 @@ import {
     isConnectedServiceCredentialHealthStatusUsable,
     readProviderAccountUsageRecordIdsFromMetadata,
     type AccountProfile,
-    type ConnectedServiceQuotaMeterV1,
     type SessionRuntimeIssueV1,
 } from '@happier-dev/protocol';
 
 import { resolveConnectedServiceQuotaProfileRefForSession } from '@/components/sessions/shell/resolveConnectedServiceQuotaProfileRefForSession';
-import { readProviderAccountUsageSnapshotFromCache } from '@/sync/domains/connectedServices/accountUsage/cache';
-import { deriveQuotaMeterValues } from '@/sync/domains/connectedServices/deriveQuotaUtilizationPct';
 import type { Session } from '@/sync/domains/state/storageTypes';
 import { nowServerMs } from '@/sync/runtime/time';
 import { useAuth } from '@/auth/context/AuthContext';
@@ -27,7 +24,6 @@ import { getStorage } from '@/sync/domains/state/storageStore';
 import { useLatestProviderUsageRecordIdsByAgent } from '@/sync/store/hooks';
 import {
     buildQuotaSnapshotScopeKey,
-    getQuotaSnapshotEntry,
     refreshQuotaSnapshot,
     type CredentialScopedAccountMode,
 } from '@/sync/domains/connectedServices/connectedServiceQuotaSnapshotStore';
@@ -75,60 +71,10 @@ export function collectAutomaticProviderUsageRefreshTargets(params: Readonly<{
     return targets;
 }
 
-function readExhaustedMeterResets(meters: readonly ConnectedServiceQuotaMeterV1[]): (number | null)[] {
-    return meters.flatMap((meter) => {
-        const remainingPct = deriveQuotaMeterValues(meter).remainingPct;
-        return remainingPct != null && remainingPct <= 0 ? [meter.resetAtMs ?? meter.resetsAt ?? null] : [];
-    });
-}
-
-function hasHealthyUsageObservation(meters: readonly ConnectedServiceQuotaMeterV1[]): boolean {
-    return meters.length > 0 && meters.every((meter) => (
-        meter.status === 'ok' && (deriveQuotaMeterValues(meter).remainingPct ?? 0) > 0
-    ));
-}
-
 function selectAutomaticTargets(context: ProviderUsageRefreshContext): readonly ProviderUsageRefreshTarget[] {
-    const nowMs = nowServerMs();
-    // Every account the rings show is eligible; Session targets add their usage-limit reports.
-    const targets: readonly AutomaticRefreshTarget[] = [...(context.automaticTargets ?? []), ...(context.configuredTargets ?? [])];
-    const blockedProfiles = new Set<string>();
-    const blockedRecords = new Set<string>();
-    for (const target of targets) {
-        const profile = target.connectedProfileRef;
-        const serviceId = ConnectedServiceIdSchema.safeParse(profile?.serviceId);
-        const quota = profile && serviceId.success
-            ? getQuotaSnapshotEntry(buildQuotaSnapshotScopeKey(context.credentialScope, serviceId.data, profile.profileId)).snapshot
-            : null;
-        const accountUsage = target.recordIds.map((recordId) => readProviderAccountUsageSnapshotFromCache({
-            credentialScope: context.credentialScope, recordId,
-        }));
-        const latestHealthyObservationAtMs = Math.max(
-            quota && hasHealthyUsageObservation(quota.meters) ? quota.fetchedAt : 0,
-            ...accountUsage.map((snapshot) => snapshot?.state === 'loaded_data' && hasHealthyUsageObservation(snapshot.meters)
-                ? snapshot.observedAtMs : 0),
-        );
-        const exhaustedResets = readExhaustedMeterResets([
-            ...(quota?.meters ?? []), ...accountUsage.flatMap((snapshot) => snapshot?.meters ?? []),
-        ]);
-        const snapshotResetAtMs = exhaustedResets.length > 0 && !exhaustedResets.includes(null)
-            ? Math.max(...exhaustedResets.map((reset) => reset ?? 0)) : null;
-        const issue = target.usageLimitIssue;
-        const applicableSnapshotResetAtMs = snapshotResetAtMs != null && snapshotResetAtMs > (issue?.occurredAt ?? 0)
-            ? snapshotResetAtMs : null;
-        const resetAtMs = (issue ? readUsageLimitResetAtMs(issue) : null) ?? applicableSnapshotResetAtMs;
-        // A newer healthy observation can clear a failure; until then its reset is authoritative even without cached meters.
-        // Cached exhausted windows can supply the reset when the failure itself had no timing.
-        const issueExhausted = issue && latestHealthyObservationAtMs <= issue.occurredAt && (resetAtMs == null || resetAtMs > nowMs);
-        const exhausted = issueExhausted || exhaustedResets.some((reset) => reset == null || reset > nowMs);
-        if (!exhausted) continue;
-        if (profile) blockedProfiles.add(connectedServiceProfileKey(profile));
-        for (const recordId of target.recordIds) blockedRecords.add(recordId);
-    }
-    return targets.filter((target) => (
-        (!target.connectedProfileRef || !blockedProfiles.has(connectedServiceProfileKey(target.connectedProfileRef)))
-        && !target.recordIds.some((recordId) => blockedRecords.has(recordId))
-    ));
+    // A user can reset usage directly at the provider, before Happier's reported reset time.
+    // Scheduled checks must still query exhausted accounts so that reset becomes visible.
+    return [...(context.automaticTargets ?? []), ...(context.configuredTargets ?? [])];
 }
 
 /** When a reported limit ends: its reset time, else the wait it named counted from the report. */
@@ -184,7 +130,8 @@ const refreshedLimitKeys = new Set<string>();
 /**
  * Asks for an account's figures the moment its reported limit ends: when its reset time passes,
  * or when the report is cleared (the Session continued). Until then the figures still show the
- * limit, and the periodic refresh skips an exhausted account until well after its reset.
+ * limit. Periodic refresh also checks exhausted accounts, so an external reset is detected before
+ * the previously reported reset time.
  */
 export function useRefreshWhenUsageLimitsLift(context: ProviderUsageRefreshContext | null): void {
     const connectedServices = useProfile()?.connectedServicesV2 ?? EMPTY_CONNECTED_SERVICES;
@@ -273,7 +220,7 @@ export function useProviderUsageRefreshContext(): ProviderUsageRefreshContext | 
  * "Query the provider now" includes all configured providers: refreshes connected-service quota profiles and
  * each provider account usage record it reads from. Both routes ask the server to have the
  * owning daemon re-query the provider; the new figures arrive through the usual snapshot caches.
- * Automatic calls select live account targets and apply exhaustion/reset eligibility before either route.
+ * Scheduled checks include exhausted accounts because usage may be reset directly at the provider.
  */
 export function runProviderUsageRefresh(context: ProviderUsageRefreshContext, target: ProviderUsageRefreshTarget, options?: Readonly<{ automatic: boolean }>): void {
     const profiles = new Map<string, NonNullable<ProviderUsageRefreshTarget['connectedProfileRef']>>();

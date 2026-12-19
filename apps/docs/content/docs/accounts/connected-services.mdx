@@ -588,8 +588,9 @@ account is re-checked this way at most once every five minutes, so a run of shor
 provoke the provider's rate limits. While
 the app is open, every account is also re-checked every three hours, to catch use
 outside Happier; change this under **Settings → Usage → Usage auto-refresh (minutes)**. That
-three-hourly check skips a used-up account until its reset time. Tapping the usage rings re-checks
-every account at once.
+three-hourly check also checks used-up accounts, so a reset applied directly at the provider can be
+detected before the previously reported reset time. Tapping the usage rings re-checks every account
+at once.
 
 If the latest check of an account fails, for example because the provider is
 rate-limiting usage requests, its ring is drawn faded and keeps the last good
