@@ -1001,6 +1001,16 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         if (!surfaceDataActiveRef.current) return;
         fireAndForget(sync.fetchMoreSessions(), { tag: 'SessionsList.fetchMoreSessions' });
     }, []);
+    // Sessions are grouped by project, so rows from a later page land inside groups far from the
+    // list end and an end-reached/scroll trigger never reliably asks for them. Load every remaining
+    // page (shells only, no transcripts) while this list is the data-active surface.
+    const loadAllSessionPages = props.storageKind === 'direct' ? false : surfaceOwnership.dataActive;
+    React.useEffect(() => {
+        if (!loadAllSessionPages) return;
+        const controller = new AbortController();
+        fireAndForget(sync.fetchSessionListSearchHistory(controller.signal), { tag: 'SessionsList.loadAllSessionPages' });
+        return () => controller.abort();
+    }, [loadAllSessionPages]);
     const handleRefreshSessions = React.useCallback(async () => {
         if (!surfaceDataActiveRef.current) return;
         if (refreshingSessionsRef.current) return;

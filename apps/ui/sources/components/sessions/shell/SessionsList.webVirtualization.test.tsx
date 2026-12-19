@@ -367,6 +367,7 @@ vi.mock('@/hooks/ui/useHappyAction', () => ({
 vi.mock('@/sync/sync', () => ({
     sync: {
         fetchMoreSessions: fetchMoreSessionsMock,
+        fetchSessionListSearchHistory: vi.fn(async () => undefined),
         markSessionListScrollActivity: markSessionListScrollActivityMock,
     },
 }));

@@ -24,6 +24,7 @@ const resolveWorkspaceFaviconMock = vi.hoisted(() => vi.fn());
 const routerPushSpy = vi.hoisted(() => vi.fn());
 const navigateToSessionSpy = vi.hoisted(() => vi.fn());
 const fetchMoreSessionsMock = vi.hoisted(() => vi.fn(async () => undefined));
+const fetchSessionListHistoryMock = vi.hoisted(() => vi.fn(async (_signal: AbortSignal) => undefined));
 const refreshSessionsMock = vi.hoisted(() => vi.fn<() => Promise<void>>(async () => undefined));
 const markSessionListScrollActivityMock = vi.hoisted(() => vi.fn());
 const sessionOrganizationOps = vi.hoisted(() => ({
@@ -574,6 +575,7 @@ vi.mock('@/sync/ops', async (importOriginal) => {
 vi.mock('@/sync/sync', () => ({
     sync: {
         fetchMoreSessions: fetchMoreSessionsMock,
+        fetchSessionListSearchHistory: fetchSessionListHistoryMock,
         refreshSessions: refreshSessionsMock,
         markSessionListScrollActivity: markSessionListScrollActivityMock,
     },
@@ -865,6 +867,7 @@ describe('SessionsList (native virtualization)', () => {
         setSessionListOrderingModeV1.mockClear();
         navigateToSessionSpy.mockClear();
         fetchMoreSessionsMock.mockClear();
+        fetchSessionListHistoryMock.mockClear();
         refreshSessionsMock.mockReset();
         refreshSessionsMock.mockResolvedValue(undefined);
         markSessionListScrollActivityMock.mockClear();
@@ -2582,6 +2585,29 @@ describe('SessionsList (native virtualization)', () => {
 
         expect(markSessionListScrollActivityMock).toHaveBeenCalledTimes(1);
         expect(fetchMoreSessionsMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('loads every remaining session page while the list is data-active, without needing a scroll', async () => {
+        await renderSessionsListWithSurfaceOwnership({
+            ownerKey: 'phone-root',
+            visible: true,
+            interactive: true,
+            dataActive: true,
+        });
+
+        expect(fetchSessionListHistoryMock).toHaveBeenCalledTimes(1);
+        expect(fetchSessionListHistoryMock.mock.calls[0]?.[0].aborted).toBe(false);
+    });
+
+    it('does not load remaining session pages for a data-inactive list', async () => {
+        await renderSessionsListWithSurfaceOwnership({
+            ownerKey: 'phone-root',
+            visible: false,
+            interactive: false,
+            dataActive: false,
+        });
+
+        expect(fetchSessionListHistoryMock).not.toHaveBeenCalled();
     });
 
     it('ignores stale load-more callbacks after the surface becomes inactive', async () => {
