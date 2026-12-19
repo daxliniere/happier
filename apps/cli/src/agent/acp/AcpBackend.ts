@@ -9,6 +9,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { isDeepStrictEqual } from 'node:util';
 import spawn from 'cross-spawn';
+import { AcpPromptSubmissionPhaseError, type AcpPromptSubmissionPhase } from './AcpPromptSubmissionPhaseError';
 import type {
   SessionNotification,
   RequestPermissionRequest,
@@ -160,21 +161,7 @@ async function applyAcpSessionControl<T>(operation: () => Promise<T>): Promise<T
   }
 }
 
-export type AcpPromptSubmissionPhase =
-  | 'rejected_before_effect'
-  | 'effect_may_have_occurred';
-
-export class AcpPromptSubmissionPhaseError extends Error {
-  readonly phase: AcpPromptSubmissionPhase;
-  override readonly cause: unknown;
-
-  constructor(phase: AcpPromptSubmissionPhase, cause: unknown) {
-    super(cause instanceof Error ? cause.message : String(cause));
-    this.name = 'AcpPromptSubmissionPhaseError';
-    this.phase = phase;
-    this.cause = cause;
-  }
-}
+export { AcpPromptSubmissionPhaseError, type AcpPromptSubmissionPhase };
 
 type AcpPromptExactFinalResponseEvidence = Readonly<{
   kind: 'exact_final_response';
@@ -3915,7 +3902,7 @@ export class AcpBackend implements AgentBackend {
         return { kind: 'exact_final_response', response };
       })
       .catch((error: unknown) => {
-        if (!this.disposed && this.waitingForResponse && this.turnGeneration === turnGeneration) {
+        if (!sharedTurn && !this.disposed && this.waitingForResponse && this.turnGeneration === turnGeneration) {
           const normalizedError = error instanceof Error ? error : new Error(String(error));
           this.failPendingResponseWait(normalizedError);
           this.emit({ type: 'status', status: 'error', detail: normalizedError.message, error: normalizedError });

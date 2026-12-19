@@ -146,6 +146,9 @@ export interface AgentBackend {
    */
   compactContext?(sessionId: SessionId, command: string): Promise<void>;
 
+  /** Undefined for backends with static steering support; false overrides method presence. */
+  readonly negotiatedMidTurnPrompts?: boolean;
+
   /**
    * Send additional user input into an already in-flight turn, when supported.
    *
