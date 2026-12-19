@@ -63,3 +63,37 @@ describe('filterCollapsedSessionListItems', () => {
         ]);
     });
 });
+
+describe('filterCollapsedSessionListItems collapsed counts', () => {
+    const headerOf = (items: SessionListViewItem[], title: string) =>
+        items.find((item) => item.type === 'header' && item.title === title) as Extract<SessionListViewItem, { type: 'header' }>;
+
+    it('reports how many sessions a collapsed project or section hides', () => {
+        const items: SessionListViewItem[] = [
+            { type: 'header', headerKind: 'active', title: 'Active', groupKey: 'active:server-a', serverId: 'server-a' },
+            { type: 'header', headerKind: 'project', title: 'Happier', groupKey: 'project-a', serverId: 'server-a' },
+            session('a', 'project-a', null, 0),
+            session('b', 'project-a', null, 0),
+            { type: 'header', headerKind: 'project', title: 'Other', groupKey: 'project-b', serverId: 'server-a' },
+            session('c', 'project-b', null, 0),
+        ];
+        const projectCollapsed = filterCollapsedSessionListItems(items, { 'project-a': true });
+        expect(headerOf(projectCollapsed, 'Happier').collapsedSessionCount).toBe(2);
+        expect(headerOf(projectCollapsed, 'Other').collapsedSessionCount).toBeUndefined();
+        const sectionCollapsed = filterCollapsedSessionListItems(items, { 'active:server-a': true });
+        expect(headerOf(sectionCollapsed, 'Active').collapsedSessionCount).toBe(3);
+    });
+
+    it('counts subfolder sessions in a collapsed parent folder', () => {
+        const parent = 'folder:parent';
+        const child = 'folder:child';
+        const items: SessionListViewItem[] = [
+            { type: 'header', headerKind: 'active', title: 'Active', serverId: 'server-a' },
+            { type: 'header', headerKind: 'folder', title: 'Parent', groupKey: parent, serverId: 'server-a', folderId: 'parent', parentFolderId: null, depth: 1, sessionCount: 1 },
+            session('p', parent, 'parent', 1),
+            { type: 'header', headerKind: 'folder', title: 'Child', groupKey: child, serverId: 'server-a', folderId: 'child', parentFolderId: 'parent', depth: 2, sessionCount: 1 },
+            session('c', child, 'child', 2),
+        ];
+        expect(headerOf(filterCollapsedSessionListItems(items, { [parent]: true }), 'Parent').collapsedSessionCount).toBe(2);
+    });
+});

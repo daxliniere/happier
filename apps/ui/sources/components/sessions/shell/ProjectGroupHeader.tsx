@@ -185,6 +185,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     const reorderHandleKey = item.groupKey ?? workspaceKey;
     const customLabel = item.workspaceLabel;
     const displayTitle = customLabel || item.title;
+    const shownTitle = collapsed && item.collapsedSessionCount !== undefined ? `${displayTitle} (${item.collapsedSessionCount})` : displayTitle;
     const hasCustomLabel = Boolean(customLabel);
     const shouldUseStartEllipsis = !hasCustomLabel && isWeb;
     const nativeEllipsizeMode = !isWeb && !hasCustomLabel ? 'head' : 'tail';
@@ -393,9 +394,9 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                         >
                             {shouldUseStartEllipsis ? (
                                 <Text style={styles.pathTitleTextWeb}>
-                                    {displayTitle}
+                                    {shownTitle}
                                 </Text>
-                            ) : displayTitle}
+                            ) : shownTitle}
                         </Text>
                         <View
                             style={styles.inlineActions}

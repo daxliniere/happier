@@ -2023,10 +2023,13 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
 
         const collapseKey = item.groupKey || `${item.headerKind ?? ''}:${item.serverId ?? 'local'}`;
         const isCollapsed = Boolean(collapsedKeys[collapseKey]);
-        const title =
+        const baseTitle =
             item.headerKind === 'server'
                 ? t('sessionsList.serverHeader', { server: item.title })
                 : item.title;
+        const title = isCollapsed && item.collapsedSessionCount !== undefined
+            ? `${baseTitle} (${item.collapsedSessionCount})`
+            : baseTitle;
 
         return (
             <SessionListHeaderFrame

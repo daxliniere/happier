@@ -41,6 +41,8 @@ export type SessionListViewItem =
         parentFolderId?: string | null;
         depth?: number;
         sessionCount?: number;
+        /** Set only on a collapsed header: how many session rows its collapse hides. */
+        collapsedSessionCount?: number;
         workspaceScopeHint?: Readonly<{ serverId: string; machineId: string; rootPath: string }> | null;
         seedSessionId?: string | null;
         serverId?: string;

@@ -37,6 +37,12 @@ export function filterCollapsedSessionListItems(
     let result: SessionListViewItem[] | undefined;
     let skipUntilNextSection = false;
     const collapsedFolderIds = new Set<string>();
+    // Sessions hidden under each collapsed header, keyed by that header's collapse key, so it can show a count.
+    const hiddenCounts = new Map<string, number>();
+    const bump = (key: string) => hiddenCounts.set(key, (hiddenCounts.get(key) ?? 0) + 1);
+    let sectionKey = '';
+    const folderKeyById = new Map<string, string>();
+    const folderParentById = new Map<string, string | null>();
 
     const ensureResult = (index: number): SessionListViewItem[] => {
         if (result !== undefined) return result;
@@ -54,6 +60,7 @@ export function filterCollapsedSessionListItems(
                 skipUntilNextSection = false;
                 collapsedFolderIds.clear();
                 const collapseKey = item.groupKey || `${kind}:${item.serverId ?? 'local'}`;
+                sectionKey = collapseKey;
                 if (keys[collapseKey]) {
                     ensureResult(index).push(item);
                     skipUntilNextSection = true;
@@ -71,6 +78,8 @@ export function filterCollapsedSessionListItems(
                 const folderId = readFolderId(item);
                 const parentFolderId = readParentFolderId(item);
                 if (folderId) {
+                    folderKeyById.set(folderId, item.groupKey ?? '');
+                    folderParentById.set(folderId, parentFolderId);
                     if (parentFolderId && collapsedFolderIds.has(parentFolderId)) {
                         collapsedFolderIds.add(folderId);
                         ensureResult(index);
@@ -88,6 +97,7 @@ export function filterCollapsedSessionListItems(
 
         if (skipUntilNextSection) {
             ensureResult(index);
+            bump(sectionKey);
             continue;
         }
 
@@ -95,10 +105,26 @@ export function filterCollapsedSessionListItems(
         const folderId = readFolderId(item);
         if ((folderId && collapsedFolderIds.has(folderId)) || (groupKey && keys[groupKey])) {
             ensureResult(index);
+            if (folderId && collapsedFolderIds.has(folderId)) {
+                // Count it for every collapsed folder above it, so a parent folder includes its subfolders.
+                for (let id: string | null = folderId; id; id = folderParentById.get(id) ?? null) {
+                    const key = folderKeyById.get(id);
+                    if (key && keys[key]) bump(key);
+                }
+            } else {
+                bump(groupKey);
+            }
             continue;
         }
         if (result !== undefined) result.push(item);
     }
 
-    return result ?? (items as SessionListViewItem[]);
+    if (result === undefined) return items as SessionListViewItem[];
+    return result.map((item) => {
+        if (item.type !== 'header') return item;
+        const key = item.groupKey || `${item.headerKind ?? ''}:${item.serverId ?? 'local'}`;
+        if (!keys[key]) return item;
+        const collapsedSessionCount = hiddenCounts.get(key) ?? 0;
+        return item.collapsedSessionCount === collapsedSessionCount ? item : { ...item, collapsedSessionCount };
+    });
 }

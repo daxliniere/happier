@@ -202,7 +202,9 @@ export function FolderGroupHeader(props: Readonly<{
                     onPress={props.disabled ? undefined : props.onFocus}
                 >
                     <Icon name="folder" size={14} color={iconColor} />
-                    <Text style={styles.title} numberOfLines={1}>{props.item.title}</Text>
+                    <Text style={styles.title} numberOfLines={1}>
+                        {props.collapsed && props.item.collapsedSessionCount !== undefined ? `${props.item.title} (${props.item.collapsedSessionCount})` : props.item.title}
+                    </Text>
                 </Pressable>
                 {props.dragHandleGesture ? (
                     <GestureDetector gesture={props.dragHandleGesture}>
