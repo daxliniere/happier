@@ -224,7 +224,7 @@ describe('provider ring refresh', () => {
             { connectedProfileRef: null, recordIds: ['paug_v1_abcdefgh'] },
         ]);
     });
-    it('holds a connected account with no known reset while preserving its manual refresh', async () => {
+    it('automatically refreshes an exhausted connected account even with no known reset', async () => {
         const active = { connectedProfileRef: { serviceId: 'openai-codex', profileId: 'active' }, recordIds: ['paug_v1_abcdefgh'] };
         const context = {
             credentials: { token: 'test-token', secret: 'test-secret' }, credentialScope: 'test-scope',
@@ -246,14 +246,14 @@ describe('provider ring refresh', () => {
         expect(api.getQuota).toHaveBeenCalled();
         runProviderUsageRefresh(context, active, { automatic: true });
         await flushHookEffects();
-        expect(api.quotaPlain).not.toHaveBeenCalled();
-        expect(api.accountPlain).not.toHaveBeenCalled();
-        runProviderUsageRefresh(context, active);
-        await flushHookEffects();
         expect(api.quotaPlain.mock.calls.map((call) => call[1])).toEqual([{ serviceId: 'openai-codex', profileId: 'active' }]);
         expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([{ recordId: active.recordIds[0] }]);
+        runProviderUsageRefresh(context, active);
+        await flushHookEffects();
+        expect(api.quotaPlain).toHaveBeenCalledTimes(2);
+        expect(api.accountPlain).toHaveBeenCalledTimes(2);
     });
-    it.each([false, true])('honours a live usage-limit failure and resumes from known reset evidence (snapshot refinement: %s)', async (refineResetFromSnapshot) => {
+    it.each([false, true])('still refreshes a live usage-limit failure before its reported reset (snapshot refinement: %s)', async (refineResetFromSnapshot) => {
         vi.useFakeTimers();
         try {
             vi.setSystemTime(1_000);
@@ -280,34 +280,7 @@ describe('provider ring refresh', () => {
             });
             runProviderUsageRefresh(context, { connectedProfileRef: null, recordIds: [] }, { automatic: true });
             await flushHookEffects();
-            expect(api.accountPlain).not.toHaveBeenCalled();
-            if (!refineResetFromSnapshot) {
-                vi.setSystemTime(1_500);
-                writeProviderAccountUsageSnapshotToCache({ credentialScope: context.credentialScope,
-                    snapshot: ProviderAccountUsageSnapshotV1Schema.parse({
-                        v: 1, recordId, recordKey, providerId: 'codex', accountSubject: { kind: 'providerSubject', id: 'account' },
-                        observedAtMs: 1_500, fetchedAtMs: 1_500, staleAfterMs: 60_000, source: 'providerHttp', confidence: 'confirmed', state: 'loaded_empty', meters: [],
-                    }),
-                });
-                runProviderUsageRefresh(context, { connectedProfileRef: null, recordIds: [] }, { automatic: true });
-                await flushHookEffects();
-                expect(api.accountPlain).not.toHaveBeenCalled();
-            }
-            vi.setSystemTime(2_000);
-            runProviderUsageRefresh(context, { connectedProfileRef: null, recordIds: [] }, { automatic: true });
-            await flushHookEffects();
             expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([{ recordId }]);
-            if (refineResetFromSnapshot) {
-                vi.setSystemTime(3_000);
-                const nextTargets = collectAutomaticProviderUsageRefreshTargets({ connectedServices: [], sessions: [{
-                    active: true, latestTurnStatus: 'failed', lastRuntimeIssue: { ...issue, occurredAt: 3_000 },
-                    metadata: { flavor: 'codex', path: '/tmp', host: 'local', providerAccountUsageRefsV1: { v: 1, recordIds: [recordId], updatedAtMs: 3_000 } },
-                }] });
-                runProviderUsageRefresh({ ...context, automaticTargets: nextTargets }, { connectedProfileRef: null, recordIds: [] }, { automatic: true });
-                await flushHookEffects();
-                // An old, elapsed reset cannot reopen a newly exhausted allowance with unknown timing.
-                expect(api.accountPlain.mock.calls.map((call) => call[1])).toEqual([{ recordId }]);
-            }
         } finally {
             vi.useRealTimers();
         }
