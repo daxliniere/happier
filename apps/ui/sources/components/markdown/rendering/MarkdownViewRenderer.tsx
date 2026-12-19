@@ -205,6 +205,9 @@ export const MarkdownViewRenderer = React.memo((props: MarkdownViewRendererProps
     );
 });
 
+// Shared across Markdown views so a lookup from an earlier message can never replace a newer gesture's result.
+let latestInlineCodeGesture = 0;
+
 function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
     contentRef: React.RefObject<View | null>;
     resolveActions?: MarkdownInlineCodeActionsResolver;
@@ -219,7 +222,6 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
         actions: readonly MarkdownInlineCodeAction[];
     }> | null>(null);
     const toastRef = React.useRef<HTMLDivElement>(null);
-    const gestureRef = React.useRef(0);
     const resolveActionsRef = React.useRef(resolveActions);
     resolveActionsRef.current = resolveActions;
 
@@ -244,10 +246,10 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
             if (!text) return;
 
             event.stopPropagation();
-            const gesture = ++gestureRef.current;
+            const gesture = ++latestInlineCodeGesture;
             setMenu(null);
             const rect = code.getBoundingClientRect();
-            const isStillMounted = () => gesture === gestureRef.current && content.isConnected && content.contains(code);
+            const isStillMounted = () => gesture === latestInlineCodeGesture && content.isConnected && content.contains(code);
             const resolve = resolveActionsRef.current;
             if (!resolve) {
                 copyWithFeedback(text, rect, isStillMounted);

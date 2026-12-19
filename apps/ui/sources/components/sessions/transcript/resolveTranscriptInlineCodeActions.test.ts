@@ -382,4 +382,38 @@ describe('resolveTranscriptInlineCodeActions', () => {
         expect(second).toBeNull();
         expect(statFile).toHaveBeenCalledTimes(2);
     });
+
+    it('never stats network shares or UNC paths', async () => {
+        const statFile = vi.fn();
+        const base = { canOpenFiles: true, sessionId: 's1', workspacePath: '/work/repo', openFile: vi.fn(), openFolder: vi.fn(), statFile };
+
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '\\\\server\\share\\a.txt' })).resolves.toBeNull();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '//server/share/a.txt' })).resolves.toBeNull();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: 'file://server/share/a.txt' })).resolves.toBeNull();
+        expect(statFile).not.toHaveBeenCalled();
+    });
+
+    it('accepts spaced folder names with a trailing slash and paths longer than 300 characters', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'directory' as const }));
+        const base = { canOpenFiles: true, sessionId: 's1', workspacePath: '/work/repo', openFile: vi.fn(), openFolder: vi.fn(), statFile };
+        const long = `${'segment/'.repeat(50)}leaf`;
+
+        expect((await resolveTranscriptInlineCodeActions({ ...base, text: 'my folder/' }))?.[0]?.id).toBe('open-folder');
+        expect((await resolveTranscriptInlineCodeActions({ ...base, text: long }))?.[0]?.id).toBe('open-folder');
+    });
+
+    it('does not reuse a cached stat across machines that share a session and workspace path', async () => {
+        const statFile = vi
+            .fn()
+            .mockResolvedValueOnce({ success: true as const, exists: true, kind: 'file' as const })
+            .mockResolvedValueOnce({ success: true as const, exists: false });
+        const base = { text: 'README.md', canOpenFiles: true, sessionId: 's1', workspacePath: '/work/a', openFile: vi.fn(), openFolder: vi.fn(), statFile };
+
+        const first = await resolveTranscriptInlineCodeActions({ ...base, resolveFileSuggestionScope: () => ({ machineId: 'm1', path: '/work/a' }) });
+        const second = await resolveTranscriptInlineCodeActions({ ...base, resolveFileSuggestionScope: () => ({ machineId: 'm2', path: '/work/a' }) });
+
+        expect(first?.[0]?.id).toBe('open-file');
+        expect(second).toBeNull();
+        expect(statFile).toHaveBeenCalledTimes(2);
+    });
 });
