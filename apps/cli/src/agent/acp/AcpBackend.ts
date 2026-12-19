@@ -814,6 +814,8 @@ export interface AcpBackendOptions {
 
   /** Provider-owned in-flight steer extension. Omit to retain the ACP session/prompt contract. */
   inFlightSteer?: AcpInFlightSteerAdapter;
+  /** ACP agentCapabilities._meta key for prompts sharing the primary turn and its final result. */
+  midTurnPromptCapability?: string;
 
   /** Provider-owned projection for non-standard prompt usage fields and accounting semantics. */
   promptUsageAdapter?: AcpPromptUsageAdapter;
@@ -924,6 +926,12 @@ export class AcpBackend implements AgentBackend {
   private connection: AcpClientConnection | null = null;
   private acpSessionId: string | null = null;
   private negotiatedSessionCapabilities: NegotiatedAcpSessionCapabilities = NO_NEGOTIATED_ACP_SESSION_CAPABILITIES;
+  private midTurnPromptsAdvertised = false;
+
+  get negotiatedMidTurnPrompts(): boolean | undefined {
+    if (!this.options.midTurnPromptCapability) return undefined;
+    return Boolean(this.connection && this.acpSessionId && this.midTurnPromptsAdvertised && !this.disposed);
+  }
   private negotiatedSessionLoadSupport: boolean | null = null;
   private disposed = false;
   private disposePromise: Promise<void> | null = null;
@@ -2096,6 +2104,8 @@ export class AcpBackend implements AgentBackend {
     logger.debug(`[AcpBackend] Initialize completed`);
     const initResponseRecord = asRecord(initResponse);
     const agentCapabilities = asRecord(initResponseRecord?.agentCapabilities);
+    const midTurnKey = this.options.midTurnPromptCapability;
+    this.midTurnPromptsAdvertised = !!midTurnKey && asRecord(agentCapabilities?._meta)?.[midTurnKey] === true;
     const negotiatedSessionLoadSupport = agentCapabilities?.loadSession === true;
     const negotiatedSessionCapabilities = readAcpNegotiatedSessionCapabilities(agentCapabilities);
     this.negotiatedSessionCapabilities = negotiatedSessionCapabilities;
@@ -3851,6 +3861,7 @@ export class AcpBackend implements AgentBackend {
     const turnGeneration = this.turnGeneration;
     // Native extensions may queue input between turns; projection must not outlive a turn that was open.
     const turnWasClosed = this.isTurnGenerationClosed(turnGeneration);
+    const sharedTurn = this.negotiatedMidTurnPrompts;
     const { metadata, ...deliveryIdentity } = options ?? {};
     const content = await buildAcpPromptContentBlocks({
       cwd: this.options.cwd,
@@ -3862,6 +3873,8 @@ export class AcpBackend implements AgentBackend {
       || this.connection !== connection
       || this.acpSessionId !== normalizedSessionId
       || this.turnGeneration !== turnGeneration
+      || (sharedTurn !== undefined && (!sharedTurn || turnWasClosed || !this.waitingForResponse
+        || this.activePromptRpc?.generation !== turnGeneration))
       || (!turnWasClosed && this.isTurnGenerationClosed(turnGeneration))
     ) {
       throw toAcpPromptSubmissionPhaseError(
@@ -3897,11 +3910,12 @@ export class AcpBackend implements AgentBackend {
     const promptPromise = connection.peer.prompt(promptRequest);
     const finalResponseEvidence: Promise<AcpPromptExactFinalResponseEvidence> = promptPromise
       .then((response): AcpPromptExactFinalResponseEvidence => {
-        this.handlePromptResponseForTurn(response, turnGeneration, () => {});
+        // A shared result acknowledges this input, but only the primary RPC owns usage and completion.
+        if (!sharedTurn) this.handlePromptResponseForTurn(response, turnGeneration, () => {});
         return { kind: 'exact_final_response', response };
       })
       .catch((error: unknown) => {
-        if (!this.disposed && this.waitingForResponse) {
+        if (!this.disposed && this.waitingForResponse && this.turnGeneration === turnGeneration) {
           const normalizedError = error instanceof Error ? error : new Error(String(error));
           this.failPendingResponseWait(normalizedError);
           this.emit({ type: 'status', status: 'error', detail: normalizedError.message, error: normalizedError });

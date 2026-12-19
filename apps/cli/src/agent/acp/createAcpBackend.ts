@@ -76,6 +76,7 @@ export interface CreateAcpBackendOptions {
 
   /** Provider-owned projection/application for model metadata not standardized by ACP. */
   sessionModelAdapter?: AcpSessionModelAdapter;
+  midTurnPromptCapability?: AcpBackendOptions['midTurnPromptCapability'];
   sessionModesEnabled?: AcpBackendOptions['sessionModesEnabled'];
   initialSessionModeId?: AcpBackendOptions['initialSessionModeId'];
 
@@ -128,6 +129,7 @@ export function createAcpBackend(options: CreateAcpBackendOptions): AcpBackend {
     initializeClientCapabilitiesMeta: options.initializeClientCapabilitiesMeta,
     extensionHandlers: options.extensionHandlers,
     sessionModelAdapter: options.sessionModelAdapter,
+    midTurnPromptCapability: options.midTurnPromptCapability,
     sessionModesEnabled: options.sessionModesEnabled,
     initialSessionModeId: options.initialSessionModeId,
     declaredSessionLoadSupport: options.declaredSessionLoadSupport,

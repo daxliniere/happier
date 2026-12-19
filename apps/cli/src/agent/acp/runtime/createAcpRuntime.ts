@@ -327,6 +327,7 @@ export type AcpRuntimeSteerPromptOptions = InFlightSteerPromptOptions & Readonly
 }>;
 
 export type AcpRuntimeBackend = Omit<AgentBackend, 'waitForResponseComplete' | 'dispose'> & {
+  readonly negotiatedMidTurnPrompts?: boolean;
   dispose: AcpBackend['dispose'];
   waitForResponseComplete?: (timeoutMs?: number | null) => Promise<AcpTurnOutcome | void>;
   /**
@@ -690,8 +691,10 @@ export function createAcpRuntime(params: {
       'ACP session startup completed after the runtime generation was reset',
     );
   };
-  const inFlightSteerEnabled = params.inFlightSteer?.enabled === true;
+  const supportsInFlightSteer = (): boolean =>
+    (sessionId ? backend?.negotiatedMidTurnPrompts : undefined) ?? (params.inFlightSteer?.enabled === true);
   const publishInFlightSteerCapabilities = (available: boolean): void => {
+    const inFlightSteerEnabled = supportsInFlightSteer();
     const sessionWithAgentState = params.session as unknown as {
       updateAgentState?: (updater: (state: AgentState) => AgentState) => Promise<void> | void;
     };
@@ -2556,6 +2559,9 @@ export function createAcpRuntime(params: {
     } catch (error) {
       rethrowAcpPromptSubmissionError(error, turn);
     }
+    if (b.negotiatedMidTurnPrompts && turn === turnState && turn.turnInFlight && !turn.turnAborted) {
+      publishInFlightSteerCapabilities(true);
+    }
     await callbacks.onProviderPromptSubmitted?.();
 
     let responseCompletion: Promise<AcpTurnOutcome | void> | null = null;
@@ -2600,7 +2606,7 @@ export function createAcpRuntime(params: {
 
   return {
     getSessionId: () => sessionId,
-    supportsInFlightSteer: () => inFlightSteerEnabled,
+    supportsInFlightSteer,
     isTurnInFlight: () => turnState.turnInFlight,
 
     async isProviderNativeCommand(prompt: string): Promise<boolean> {
@@ -2618,7 +2624,7 @@ export function createAcpRuntime(params: {
       }
       turnState.turnInFlight = true;
       hostCallerTurn = turnState;
-      publishInFlightSteerCapabilities(true);
+      publishInFlightSteerCapabilities(backend?.negotiatedMidTurnPrompts === undefined);
       ensureCurrentTurnId();
       startPendingPumpIfNeeded();
       params.onThinkingChange(true);
@@ -2769,6 +2775,7 @@ export function createAcpRuntime(params: {
         });
         assertRuntimeGeneration(operationGeneration);
         sessionId = opened.identity.vendorSessionId;
+        if (backend?.negotiatedMidTurnPrompts) publishInFlightSteerCapabilities(false);
         flushPendingProviderSessionInfo();
 
         const replay = Array.isArray(opened.result.replay) ? opened.result.replay : null;
@@ -2900,7 +2907,7 @@ export function createAcpRuntime(params: {
     },
 
     async steerPrompt(prompt: string, options?: AcpRuntimeSteerPromptOptions): Promise<void> {
-      if (!inFlightSteerEnabled) {
+      if (!supportsInFlightSteer()) {
         throw new Error(`${params.provider} runtime does not support in-flight steer`);
       }
       if (!sessionId) {
