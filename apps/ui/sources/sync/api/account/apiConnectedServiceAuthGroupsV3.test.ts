@@ -78,6 +78,28 @@ function createGroupResponse() {
 }
 
 describe('apiConnectedServiceAuthGroupsV3', () => {
+    it('never sends a pool request with a preceding account or server scope', async () => {
+        mockServerConfig();
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify({ groups: [createGroupResponse().group] })));
+        vi.stubGlobal('fetch', fetchMock);
+        const { TokenStorage } = await import('@/auth/storage/tokenStorage');
+        const activeCredentials = vi.spyOn(TokenStorage, 'getCredentials').mockResolvedValue({ token: 'next', secret: 's' });
+        const { listConnectedServiceAuthGroupsV3 } = await import('./apiConnectedServiceAuthGroupsV3');
+        const expectedServer = { serverId: 'test', serverUrl: 'https://api.example.test', generation: 1 };
+        try {
+            await expect(listConnectedServiceAuthGroupsV3(credentials, {
+                serviceId: 'openai-codex', expectedServer,
+            })).rejects.toMatchObject({ name: 'AbortError' });
+            activeCredentials.mockResolvedValue(credentials);
+            await expect(listConnectedServiceAuthGroupsV3(credentials, {
+                serviceId: 'openai-codex', expectedServer: { ...expectedServer, generation: 0 },
+            })).rejects.toMatchObject({ name: 'AbortError' });
+            expect(fetchMock).not.toHaveBeenCalled();
+        } finally {
+            activeCredentials.mockRestore();
+        }
+    });
+
     it('negotiates response policy fields without adding custom CORS request headers', async () => {
         mockServerConfig();
         const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {

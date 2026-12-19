@@ -7396,6 +7396,10 @@ export const pt: TranslationStructure = {
       title: "Uso do provedor",
       titleForProvider: ({ provider }: { provider: string }) => `Uso de ${provider}`,
       activeAccount: ({ account }: { account: string }) => `Conta: ${account}`,
+      outOfDate: ({ time }: { time: string }) => `A última verificação de uso falhou. A mostrar a leitura de ${time}.`,
+      outOfDateAccessibility: 'o uso pode estar desatualizado',
+      firstCheckFailed: 'A última verificação de uso falhou. Ainda não há uma leitura confirmada.',
+      limitReached: 'Limite de uso atingido',
       accessibilityLabel: ({ value }: { value: string }) =>
         `Uso do provedor: ${value}`,
       remaining: ({ percent }: { percent: string }) => `${percent} restante`,

@@ -25,6 +25,7 @@ import { resolveConnectedServiceSubscriptionStatus, type ConnectedServiceSubscri
 
 import { isAutomaticQuotaGaugeWindowSelection, resolveQuotaGaugeWindowModes, type ConnectedServiceQuotaGaugeWindowMode } from './quotaGaugeWindows';
 import { projectConnectedServiceQuotaSnapshotForLimitSelection } from './projectConnectedServiceQuotaSnapshotForLimitSelection';
+import { POOL_EXHAUSTED_METER_ID } from './poolQuotaExhaustion';
 
 export type { ConnectedServiceQuotaGaugeWindowMode } from './quotaGaugeWindows';
 
@@ -109,6 +110,8 @@ export type ConnectedServiceQuotaGaugeViewModel = Readonly<{
     /** Tone of the center number's window. */
     tone: ConnectedServiceQuotaGaugeTone;
     isStale: boolean;
+    /** Set while the latest check of this account failed: the figures are from the last good reading. */
+    outOfDate: ConnectedServiceQuotaOutOfDate | null;
     recoveryCreditSummary: ConnectedServiceQuotaRecoveryCreditSummary | null;
     effectiveMeter: ConnectedServiceQuotaMeterV1;
     allMeterRows: readonly ConnectedServiceQuotaGaugeMeterRow[];
@@ -116,10 +119,24 @@ export type ConnectedServiceQuotaGaugeViewModel = Readonly<{
     usageRings: readonly ConnectedServiceQuotaGaugeRing[];
 }>;
 
+export type ConnectedServiceQuotaOutOfDate = Readonly<{ readingAtMs: number | null; failedAtMs: number }>;
+
+/**
+ * The daemon records a failed check without replacing the reading, so a failure newer than the
+ * reading means the shown figures could not be confirmed since.
+ */
+export function readConnectedServiceQuotaOutOfDate(snapshot: ConnectedServiceQuotaSnapshotV1): ConnectedServiceQuotaOutOfDate | null {
+    if (snapshot.evidence?.kind !== 'provider_http'
+        && !(snapshot.evidence?.kind === 'unavailable' && snapshot.evidence.code === 'quota_refresh_failed')) return null;
+    const readingAtMs = snapshot.fetchedAtMs ?? snapshot.fetchedAt;
+    const failedAtMs = snapshot.evidence.observedAtMs;
+    return failedAtMs !== undefined && failedAtMs > readingAtMs ? { readingAtMs: readingAtMs || null, failedAtMs } : null;
+}
+
 /** The part of a gauge a usage ring draws; one account's gauge and a pool's both satisfy it. */
 export type ConnectedServiceQuotaRingGauge = Pick<ConnectedServiceQuotaGaugeViewModel,
     'usedPct' | 'tone' | 'badgeLabel' | 'ringValueLabel' | 'ringValueAccessibilityLabel' | 'usageRings'
-> & Readonly<{ remainingPct?: number }>;
+> & Readonly<{ remainingPct?: number; outOfDate?: ConnectedServiceQuotaOutOfDate | null }>;
 
 // The gauge's own headline, not the ring number, which can follow a chosen window.
 function headlineRemainingPct(gauge: ConnectedServiceQuotaRingGauge): number {
@@ -161,6 +178,10 @@ export function combineConnectedServicePoolRingGauges(
     });
     const rounded = Math.round(pool.remainingPct);
     const label = formatter.remaining({ percent: `${rounded}%` });
+    // Any stale member can affect the combined capacity, even when others checked successfully.
+    const outOfDate = gauges.reduce<ConnectedServiceQuotaOutOfDate | null>((latest, gauge) => (
+        gauge.outOfDate && (!latest || gauge.outOfDate.failedAtMs > latest.failedAtMs) ? gauge.outOfDate : latest
+    ), null);
     return {
         usedPct: 100 - pool.remainingPct,
         remainingPct: pool.remainingPct,
@@ -169,6 +190,7 @@ export function combineConnectedServicePoolRingGauges(
         ringValueLabel: String(rounded),
         ringValueAccessibilityLabel: label,
         usageRings,
+        outOfDate,
     };
 }
 
@@ -513,10 +535,14 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
             : meter.scope !== 'model' && meter.limitScope !== 'model'),
     };
     const params = { ..._params, snapshot };
-
-    const rankableMeters = selectComparableConnectedServiceQuotaMeters(params.snapshot.meters);
+    const measuredMeters = snapshot.meters.filter((meter) => meter.meterId !== POOL_EXHAUSTED_METER_ID);
+    const rankableMeters = selectComparableConnectedServiceQuotaMeters(measuredMeters);
+    const isExhausted = (meter: ConnectedServiceQuotaMeterV1) => deriveQuotaMeterValues(meter).remainingPct === 0;
+    // Pool exhaustion is an account fact, not a competing allowance family.
+    const poolLimit = rankableMeters.some(meter => isExhausted(meter) && (meter.resetAtMs ?? meter.resetsAt ?? 0) > params.nowMs)
+        ? undefined : snapshot.meters.find(meter => meter.meterId === POOL_EXHAUSTED_METER_ID);
     const allMeterRows = buildConnectedServiceQuotaGaugeMeterRows(
-        [...rankableMeters, ...params.snapshot.meters], params.nowMs, params.formatter, params.additionalMeterIds,
+        [...(poolLimit ? [poolLimit] : []), ...rankableMeters, ...measuredMeters], params.nowMs, params.formatter, params.additionalMeterIds,
     );
     if (allMeterRows.length === 0) return null;
 
@@ -558,8 +584,7 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
     // Window preferences cannot hide confirmed exhaustion: a used-up limit is drawn whichever
     // windows the user chose (an OpenCode monthly limit matches no window choice), and it leads
     // even when it is a chosen window listed after another. A runtime failure may name only that limit.
-    const isExhausted = (meter: ConnectedServiceQuotaMeterV1) => deriveQuotaMeterValues(meter).remainingPct === 0;
-    const unselectedExhausted = rankableMeters.filter((meter) => isExhausted(meter)
+    const unselectedExhausted = [...(poolLimit ? [poolLimit] : []), ...rankableMeters].filter((meter) => isExhausted(meter)
         && !selectedMeters.some((selected) => selected.meter.meterId === meter.meterId));
     selectedMeters.splice(0, selectedMeters.length,
         ...selectedMeters.filter(({ meter }) => isExhausted(meter)),
@@ -598,6 +623,7 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
     const remainingValueLabel = params.formatter.remaining({ percent: `${roundedRemaining}%` });
     const staleAt = params.snapshot.fetchedAt + params.snapshot.staleAfterMs;
     const isStale = params.nowMs > staleAt;
+    const outOfDate = readConnectedServiceQuotaOutOfDate(params.snapshot);
     const sourceSubscription = params.snapshot.subscription;
     const subscriptionEndTime = sourceSubscription && typeof sourceSubscription.currentPeriodEndAtMs === 'number'
         ? resolveSubscriptionEndTime({
@@ -642,6 +668,7 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
         resetLabel: selectedRow.resetLabel,
         tone: centerRow.tone,
         isStale,
+        outOfDate,
         recoveryCreditSummary: summarizeConnectedServiceQuotaRecoveryCredits(params.snapshot.recoveryCredits, params.nowMs),
         effectiveMeter,
         allMeterRows,

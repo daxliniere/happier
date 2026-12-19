@@ -522,6 +522,7 @@ describe('AgentInput (context usage badge)', () => {
             resetLabel: '2h',
             tone: 'warning',
             isStale: false,
+            outOfDate: null,
             recoveryCreditSummary: {
                 availableCount: 1,
                 nextExpiresAtMs: null,
@@ -632,6 +633,7 @@ describe('AgentInput (context usage badge)', () => {
             resetLabel: '2h',
             tone: 'warning',
             isStale: false,
+            outOfDate: null,
             recoveryCreditSummary: null,
             effectiveMeter: {
                 meterId: 'weekly',

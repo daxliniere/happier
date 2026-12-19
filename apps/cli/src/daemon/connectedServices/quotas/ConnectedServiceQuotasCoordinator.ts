@@ -294,7 +294,7 @@ export class ConnectedServiceQuotasCoordinator {
   private readonly discoveryIntervalMs: number;
   private readonly runtimeQuotaSnapshots: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore | null;
   private readonly accountUsageStore: AccountUsageStoreForQuotaPolicy | null;
-  private readonly accountUsagePersistence: Pick<ProviderAccountUsagePersistenceScheduler, 'recordInBandSnapshot'> | null;
+  private readonly accountUsagePersistence: Pick<ProviderAccountUsagePersistenceScheduler, 'recordInBandSnapshot' | 'retryPausedSource'> | null;
   private readonly machineIdProvider: (() => string | null | undefined) | null;
   private readonly ownerIdProvider: (() => string | null | undefined) | null;
   private readonly quotaFetchLeaseMs: number;
@@ -363,7 +363,7 @@ export class ConnectedServiceQuotasCoordinator {
     discoveryIntervalMs?: number;
     runtimeQuotaSnapshots?: ConnectedServiceAuthGroupRuntimeQuotaSnapshotStore | null;
     accountUsageStore?: AccountUsageStoreForQuotaPolicy | null;
-    accountUsagePersistence?: Pick<ProviderAccountUsagePersistenceScheduler, 'recordInBandSnapshot'> | null;
+    accountUsagePersistence?: Pick<ProviderAccountUsagePersistenceScheduler, 'recordInBandSnapshot' | 'retryPausedSource'> | null;
     refreshConnectedServiceCredentialForQuota?: RefreshConnectedServiceCredentialForQuota;
     credentialRefreshWindowMs?: number;
     machineIdProvider?: () => string | null | undefined;
@@ -4533,6 +4533,7 @@ export class ConnectedServiceQuotasCoordinator {
         let failureCredential: ConnectedServiceCredentialRecordV1 | null = null;
         let quotaAttemptStarted = false;
         let recordsRefreshOutcome = false;
+        let retryUndeliveredOutcome: (() => void) | undefined;
         let completeScheduledRefresh: (() => void) | undefined;
         try {
           const bindingKey = this.makeBindingKey({ serviceId, profileId });
@@ -4548,7 +4549,17 @@ export class ConnectedServiceQuotasCoordinator {
             ? () => this.clearScheduledCurrentSourceRefreshes(scheduledRefreshes) : undefined;
           const forcedRefresh = this.shouldForceQuotaRefresh(existing.existing, existing.preopenedSnapshot)
             || scheduledRefreshes.length > 0;
-          recordsRefreshOutcome = forcedRefresh;
+          // A requested refresh always settles with its outcome. A routine check records only the
+          // first failure of a run, so readers can tell the shown reading is out of date; the next
+          // success replaces it.
+          const usageSource = { serviceId, profileId, bindingKind: 'profile' as const };
+          const localUsage = this.accountUsageStore?.resolveBySource(usageSource);
+          const relayRecordedError = existing.existing?.metadata?.status === 'error';
+          recordsRefreshOutcome = forcedRefresh || (!relayRecordedError && localUsage?.state !== 'error_last_known_good');
+          if (!forcedRefresh && !relayRecordedError && localUsage?.state === 'error_last_known_good') {
+            // Retry the original payload if relay delivery parked it, without creating a new provider failure.
+            retryUndeliveredOutcome = () => this.accountUsagePersistence?.retryPausedSource?.(localUsage.recordId, usageSource);
+          }
           failureStorageMode = existing.storageMode;
 
           const failureState = this.failureStateByBindingKey.get(bindingKey);
@@ -4643,7 +4654,6 @@ export class ConnectedServiceQuotasCoordinator {
             force: forcedRefresh,
           });
           if (raced.type === 'timeout') {
-            if (!forcedRefresh) continue;
             throw new ConnectedServiceQuotaFetchError('Quota refresh timed out', { quotaFetchErrorCode: 'network' });
           }
 
@@ -4716,6 +4726,7 @@ export class ConnectedServiceQuotasCoordinator {
           const code = error instanceof ConnectedServiceQuotaFetchError ? error.quotaFetchErrorCode : 'network';
           const status = error instanceof ConnectedServiceQuotaFetchError ? error.status : null;
           logger.infoFile('[ConnectedServices] Quota refresh unavailable', { serviceId, profileId, code, status });
+          if (quotaAttemptStarted) retryUndeliveredOutcome?.();
           if (quotaAttemptStarted && recordsRefreshOutcome && failureCredential && failureStorageMode !== null) {
             const identity = readCredentialAccountIdentity(failureCredential);
             const failureAt = Math.max(0, Math.trunc(this.now()));

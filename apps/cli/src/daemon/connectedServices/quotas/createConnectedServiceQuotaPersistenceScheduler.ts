@@ -19,6 +19,7 @@ export type ConnectedServiceQuotaPersistenceFlushResult = Readonly<{
 export type ConnectedServiceQuotaPersistenceScheduler<TKey extends string, TPayload extends ConnectedServiceQuotaPersistencePayload> =
   Omit<KeyedLatestWorkScheduler<TKey, TPayload>, 'flushAll'> & Readonly<{
     flushAll: (timeoutMs: number) => Promise<ConnectedServiceQuotaPersistenceFlushResult>;
+    retryPausedKey: (key: TKey) => void;
   }>;
 
 type PausedQuotaPersistencePayload<TPayload extends ConnectedServiceQuotaPersistencePayload> = {
@@ -156,6 +157,16 @@ export function createConnectedServiceQuotaPersistenceScheduler<
   }
 
   return {
+    retryPausedKey: (key) => {
+      const paused = pausedByKey.get(key);
+      if (paused?.reason !== 'retryable_failures' || paused.consecutiveFailures < maxConsecutiveFailures) return;
+      forceFlushKeys.add(key);
+      if (scheduler.enqueue(key, paused.payload).type === 'suppressed') {
+        forceFlushKeys.delete(key);
+      } else {
+        pausedByKey.delete(key);
+      }
+    },
     enqueue: (key, payload, opts): KeyedLatestWorkEnqueueResult => {
       const paused = pausedByKey.get(key);
       if (paused && paused.materialFingerprint === payload.materialFingerprint) {

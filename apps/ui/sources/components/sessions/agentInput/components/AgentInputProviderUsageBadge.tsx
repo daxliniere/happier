@@ -4,6 +4,7 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import { Text } from '@/components/ui/text/Text';
 import { ProviderUsageRing } from '@/components/sessions/usage/ProviderUsageRing';
+import { formatProviderUsageAccessibilityValue } from '@/components/sessions/usage/connectedServiceQuotaGaugeFormatter';
 import { ProviderUsageDetails } from '@/components/sessions/usage/ProviderUsageDetails';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
@@ -117,6 +118,8 @@ function areProviderUsageViewModelsEqual(
         && left.resetLabel === right.resetLabel
         && left.tone === right.tone
         && left.isStale === right.isStale
+        && left.outOfDate?.readingAtMs === right.outOfDate?.readingAtMs
+        && left.outOfDate?.failedAtMs === right.outOfDate?.failedAtMs
         && areProviderUsageRecoveryCreditsEqual(left.recoveryCreditSummary, right.recoveryCreditSummary)
         && areProviderUsageMeterRowsEqual(left.allMeterRows, right.allMeterRows)
         && areProviderUsageWindowRingsEqual(left.usageRings, right.usageRings);
@@ -152,7 +155,9 @@ export const AgentInputProviderUsageBadge = React.memo(function AgentInputProvid
         ? [props.viewModel.badgeLabel]
         : rings.map((ring) => `${ring.label} ${ring.valueLabel}`);
     const accessibilityLabel = t('agentInput.providerUsage.accessibilityLabel', {
-        value: [props.viewModel.ringValueAccessibilityLabel, ...ringAccessibilityValues].filter(Boolean).join(', '),
+        value: formatProviderUsageAccessibilityValue(
+            [props.viewModel.ringValueAccessibilityLabel, ...ringAccessibilityValues], props.viewModel.outOfDate,
+        ),
     });
 
 
