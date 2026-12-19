@@ -45,3 +45,46 @@ describe('HorizontalOverflowScrollView (native text selection)', () => {
         expect(await renderSelectableTextInScroller('android', { keepNativeTextSelection: true })).toEqual({ selectable: true, wrapped: true });
     });
 });
+
+describe('HorizontalOverflowScrollView (web wheel scrolling)', () => {
+    it('converts a vertical wheel to horizontal movement only while the strip can scroll', async () => {
+        vi.resetModules();
+        vi.doMock('react-native', async () => {
+            const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
+            return createReactNativeWebMock({ Platform: { OS: 'web' } });
+        });
+        const { HorizontalOverflowScrollView } = await import('./HorizontalOverflowScrollView');
+        const viewport = Object.assign(new EventTarget(), { clientWidth: 100, scrollWidth: 140 });
+        let offset = 0;
+        const scrollNode = Object.defineProperty(viewport, 'scrollLeft', {
+            get: () => offset,
+            set: (value: number) => { offset = Math.max(0, Math.min(value, viewport.scrollWidth - viewport.clientWidth)); },
+        });
+        const screen = await renderScreen(
+            <HorizontalOverflowScrollView testID="wheel-strip" scrollHorizontallyOnWheel>
+                wide content
+            </HorizontalOverflowScrollView>,
+            { createNodeMock: (element) => element.props.testID === 'wheel-strip'
+                ? { getScrollableNode: () => scrollNode }
+                : null },
+        );
+        const wheel = (deltaY: number, extra = {}) => {
+            const event = Object.assign(new Event('wheel', { cancelable: true }), { deltaMode: 0, deltaX: 0, deltaY, ...extra });
+            viewport.dispatchEvent(event);
+            return event.defaultPrevented;
+        };
+
+        expect(wheel(20)).toBe(true);
+        expect(offset).toBe(20);
+        expect(wheel(4, { deltaX: 15 })).toBe(false);
+        expect(wheel(20, { ctrlKey: true })).toBe(false);
+        expect(offset).toBe(20);
+        expect(wheel(30)).toBe(true);
+        expect(offset).toBe(40);
+        expect(wheel(20)).toBe(false);
+        expect(wheel(-20)).toBe(true);
+        expect(offset).toBe(20);
+        await screen.unmount();
+        expect(wheel(20)).toBe(false);
+    });
+});
