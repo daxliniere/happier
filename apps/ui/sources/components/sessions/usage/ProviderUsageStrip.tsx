@@ -16,6 +16,7 @@ import { useSetting } from '@/sync/domains/state/storage';
 import { t } from '@/text';
 
 import { arrangeProviderUsageStripEntries } from './arrangeProviderUsageStrip';
+import { formatProviderUsageAccessibilityValue } from './connectedServiceQuotaGaugeFormatter';
 import { ProviderUsageDetails } from './ProviderUsageDetails';
 import { ProviderUsageRing } from './ProviderUsageRing';
 import { useProviderUsageStripAccounts } from './useProviderUsageStripAccounts';
@@ -87,7 +88,9 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                 accessibilityRole="button"
                 accessibilityState={{ expanded: open }}
                 accessibilityLabel={t('agentInput.providerUsage.accessibilityLabel', {
-                    value: entries.map((entry) => `${entry.label} ${entry.gauge?.badgeLabel ?? t('common.unavailable')}`).join(', '),
+                    value: entries.map((entry) => formatProviderUsageAccessibilityValue(
+                        [`${entry.label} ${entry.gauge?.badgeLabel ?? t('common.unavailable')}`], entry.gauge?.outOfDate,
+                    )).join(', '),
                 })}
                 onPress={() => {
                     onRefresh(firstAgentId);

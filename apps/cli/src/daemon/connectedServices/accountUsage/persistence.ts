@@ -88,6 +88,7 @@ export type ProviderAccountUsagePersistenceScheduler = Readonly<{
     | Readonly<{ status: 'enqueued'; enqueue: 'accepted' | 'coalesced' }>
     | Readonly<{ status: 'already_persisted'; reason: string }>
   >;
+  retryPausedSource?: (recordId: ProviderAccountUsageRecordId, source: ConnectedServiceUsageSourceV1) => void;
   flush(timeoutMs: number): Promise<unknown>;
   dispose(): void;
 }>;
@@ -293,6 +294,7 @@ export function createProviderAccountUsagePersistenceScheduler(params: Readonly<
   });
 
   return {
+    retryPausedSource: (recordId, source) => scheduler.retryPausedKey(`${recordId}\u0000${sourcePersistenceKey(source)}`),
     recordInBandSnapshot: async (inputSnapshot, options) => {
       const parsedSnapshot = ProviderAccountUsageSnapshotV1Schema.parse(inputSnapshot);
       const snapshot = params.isSubscriptionEnabled?.() === true

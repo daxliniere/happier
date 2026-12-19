@@ -71,9 +71,11 @@ describe('combineConnectedServicePoolRingGauges', () => {
         const pool = combineConnectedServicePoolRingGauges([{
             usedPct: 0, remainingPct: 100, tone: 'neutral', badgeLabel: '100% left', ringValueLabel: '100',
             ringValueAccessibilityLabel: '100% left', usageRings: [ring('weekly', 0), ring('session', 100)],
+            outOfDate: { readingAtMs: 1_000, failedAtMs: 5_000 },
         }], formatter);
         expect(pool?.ringValueLabel).toBe('0');
         expect(pool?.usageRings.map((usage) => usage.remainingPct)).toEqual([0, 0]);
+        expect(pool?.outOfDate).toEqual({ readingAtMs: 1_000, failedAtMs: 5_000 });
     });
 });
 
@@ -159,8 +161,8 @@ describe('computeConnectedServiceQuotaGaugeViewModel', () => {
 
     it('marks a reading as out of date while its latest check has failed', () => {
         const meters = [meter({ meterId: 'weekly', label: 'Weekly', remainingPct: 11, utilizationPct: 89 })];
-        const compute = (evidence?: ConnectedServiceQuotaSnapshotV1['evidence']) => computeConnectedServiceQuotaGaugeViewModel({
-            snapshot: { ...snapshot(meters), ...(evidence ? { evidence } : {}) },
+        const compute = (evidence?: ConnectedServiceQuotaSnapshotV1['evidence'], fetchedAt = 1_000) => computeConnectedServiceQuotaGaugeViewModel({
+            snapshot: { ...snapshot(meters), fetchedAt, ...(evidence ? { evidence } : {}) },
             windowMode: 'most_constrained', nowMs: 10_000, formatter,
         });
         expect(compute({ kind: 'provider_http', status: 429, observedAtMs: 5_000 })?.outOfDate)
@@ -168,6 +170,10 @@ describe('computeConnectedServiceQuotaGaugeViewModel', () => {
         expect(compute()?.outOfDate).toBeNull();
         // A failure older than the reading has been superseded by it.
         expect(compute({ kind: 'provider_http', status: 429, observedAtMs: 500 })?.outOfDate).toBeNull();
+        // Hitting a runtime limit is not a failed usage check.
+        expect(compute({ kind: 'runtime_usage_limit', observedAtMs: 5_000 })?.outOfDate).toBeNull();
+        expect(compute({ kind: 'provider_http', status: 429, observedAtMs: 5_000 }, 0)?.outOfDate)
+            .toEqual({ readingAtMs: null, failedAtMs: 5_000 });
         // The reading itself is unchanged: the ring still shows the last good figure.
         expect(compute({ kind: 'provider_http', status: 429, observedAtMs: 5_000 })?.ringValueLabel).toBe('11');
     });

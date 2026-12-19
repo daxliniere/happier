@@ -6929,6 +6929,7 @@ export const en = {
             activeAccount: ({ account }: { account: string }) => `Account: ${account}`,
             outOfDate: ({ time }: { time: string }) => `The latest usage check failed. Showing the reading from ${time}.`,
             outOfDateAccessibility: 'usage may be out of date',
+            firstCheckFailed: 'The latest usage check failed. No successful reading yet.',
             limitReached: 'Usage limit reached',
             accessibilityLabel: ({ value }: { value: string }) => `Provider usage: ${value}`,
             remaining: ({ percent }: { percent: string }) => `${percent} left`,

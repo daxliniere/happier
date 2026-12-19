@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installAgentAssetLoader } from '@/dev/testkit/mocks/agentAssets';
 import { renderScreen } from '@/dev/testkit';
 import { computeConnectedServiceQuotaGaugeViewModel } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
+import { t } from '@/text';
 import { connectedServiceQuotaGaugeFormatter } from './connectedServiceQuotaGaugeFormatter';
 import { ProviderUsageStripContent } from './ProviderUsageStrip';
 
@@ -48,7 +49,9 @@ describe('ProviderUsageStrip', () => {
         const refresh = vi.fn();
         const screen = await renderScreen(<ProviderUsageStripContent
             entries={[
-                { key: 'codex', agentId: 'codex', label: 'Codex', gauge: gauge('openai-codex', 'weekly', 100) },
+                { key: 'codex', agentId: 'codex', label: 'Codex', gauge: {
+                    ...gauge('openai-codex', 'weekly', 100), outOfDate: { readingAtMs: now - 1000, failedAtMs: now },
+                } },
                 { key: 'claude', agentId: 'claude', label: 'Claude', gauge: gauge('anthropic', 'five_hour', 30) },
             ]}
             onRefresh={refresh}
@@ -56,6 +59,7 @@ describe('ProviderUsageStrip', () => {
         expect(screen.findByTestId('agent-input-provider-usage-meter:weekly')).toBeNull();
         const hud = () => screen.findHostByTestId('sessions-provider-usage-strip')!;
         expect(hud().props.accessibilityRole).toBe('button');
+        expect(hud().props.accessibilityLabel).toContain(t('agentInput.providerUsage.outOfDateAccessibility'));
         act(() => hud().props.onPress());
         expect(screen.findByTestId('agent-input-provider-usage-meter:weekly')).toBeTruthy();
         expect(screen.findByTestId('agent-input-provider-usage-meter:five_hour')).toBeTruthy();

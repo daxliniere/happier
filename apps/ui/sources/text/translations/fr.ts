@@ -6884,6 +6884,7 @@ export const fr: TranslationStructure = {
             activeAccount: ({ account }: { account: string }) => `Compte : ${account}`,
             outOfDate: ({ time }: { time: string }) => `La dernière vérification de l'utilisation a échoué. Relevé affiché : ${time}.`,
             outOfDateAccessibility: 'utilisation peut-être obsolète',
+            firstCheckFailed: "La dernière vérification de l’utilisation a échoué. Aucun relevé n’a encore été confirmé.",
             limitReached: "Limite d'utilisation atteinte",
             accessibilityLabel: ({ value }: { value: string }) => `Usage du provider : ${value}`,
             remaining: ({ percent }: { percent: string }) => `${percent} restant`,

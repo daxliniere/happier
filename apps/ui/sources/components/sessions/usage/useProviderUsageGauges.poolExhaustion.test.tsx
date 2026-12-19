@@ -4,6 +4,8 @@ import { AccountProfileSchema, type ConnectedServiceQuotaSnapshotV1 } from '@hap
 import { renderHook, standardCleanup } from '@/dev/testkit';
 import { storage } from '@/sync/domains/state/storageStore';
 import { useProviderUsageGauge } from '@/hooks/server/connectedServices/useProviderUsageGauge';
+import { useConnectedServiceQuotaGauges } from '@/hooks/server/connectedServices/useConnectedServiceQuotaGauges';
+import { useProviderUsageSources } from '@/hooks/server/connectedServices/useProviderUsageSources';
 import { useProviderUsageGauges } from './useProviderUsageGauges';
 
 // Display configuration is independent of sign-in/network activity in this test.
@@ -40,13 +42,52 @@ function reading(patch: Partial<ConnectedServiceQuotaSnapshotV1>, fetchedAt: num
 async function renderHud() {
     return await renderHook(() => ({
         header: useProviderUsageGauges({ agentIds: ['claude'], accountProfileConnectedServicesV2: connected,
-            windowMode: 'most_constrained', fetchEnabled: false }),
+            windowMode: 'most_constrained', fetchEnabled: true }),
         composer: useProviderUsageGauge({ providerId: 'claude', modelId: null,
             profileRef: { serviceId: 'claude-subscription', profileId: 'work', provenance: 'connected_binding_profile' } }),
     }));
 }
 
 describe('a ring whose reading could not be confirmed', () => {
+    it('shows the same account exhaustion in the connected account picker', async () => {
+        const now = Date.now();
+        quotaSnapshots.current = {
+            'claude-subscription/work': reading({ evidence: { kind: 'provider_http', status: 429, observedAtMs: now - 200 } }, now - 600),
+        };
+        listGroups.mockResolvedValue([{ members: [{
+            profileId: 'work', updatedAt: now - 100, state: { quotaExhaustedUntilMs: now + 3_600_000 },
+        }] }]);
+        const hook = await renderHook(() => useConnectedServiceQuotaGauges([{ serviceId: 'claude-subscription', profileId: 'work' }]));
+        expect(hook.getCurrent()['claude-subscription/work']?.remainingPct).toBe(0);
+        await hook.unmount();
+    });
+
+    it('does not let a failed check affect a healthy profile of the same service', async () => {
+        const now = Date.now();
+        const work = { serviceId: 'claude-subscription', profileId: 'work', provenance: 'connected_binding_profile' } as const;
+        const other = { ...work, profileId: 'other' };
+        quotaSnapshots.current = {
+            'claude-subscription/work': reading({ evidence: { kind: 'provider_http', status: 429, observedAtMs: now - 200 } }, now - 600),
+            'claude-subscription/other': reading({ profileId: 'other' }, now - 400),
+        };
+        listGroups.mockResolvedValue([{ members: [work, other].map(({ profileId }) => ({
+            profileId, updatedAt: now - 100, state: { quotaExhaustedUntilMs: now + 3_600_000, lastObservedAtMs: now - 100 },
+        })) }]);
+        const hook = await renderHook((fetchEnabled: boolean) => useProviderUsageSources({
+            fetchEnabled, connectedServices: connected,
+            requests: [work, other].map(profileRef => ({ providerId: 'claude', profileRef })),
+        }), { initialProps: false });
+        await act(async () => { await Promise.resolve(); });
+        expect(listGroups).not.toHaveBeenCalled();
+        await hook.rerender(true);
+        expect(hook.getCurrent()[0]?.gaugeSource?.snapshot.meters).toHaveLength(2);
+        expect(hook.getCurrent()[1]?.gaugeSource?.snapshot.meters).toHaveLength(1);
+        await hook.rerender(false);
+        expect(hook.getCurrent()[0]?.gaugeSource?.snapshot.meters).toHaveLength(2);
+        expect(listGroups).toHaveBeenCalledTimes(1);
+        await hook.unmount();
+    });
+
     it('shows the account as used up when its pool says so, and asks the pool only for such accounts', async () => {
         const previous = storage.getState();
         const nowMs = Date.now();

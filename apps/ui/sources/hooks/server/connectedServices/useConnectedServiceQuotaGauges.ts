@@ -18,6 +18,7 @@ import {
 } from '@happier-dev/protocol';
 
 import { useConnectedServiceQuotaSnapshots } from './useConnectedServiceQuotaSnapshots';
+import { usePoolAdjustedQuotaSnapshots } from './usePoolAdjustedQuotaSnapshots';
 
 type ProfileRef = Readonly<{ serviceId: string; profileId: string; credentialHealthStatus?: unknown }>;
 type NormalizedProfileRef = Readonly<{
@@ -73,6 +74,7 @@ export function useConnectedServiceQuotaGauges(
 
     const normalizedProfiles = React.useMemo(() => normalizeProfileRefs(profiles), [profiles]);
     const { snapshotsByKey } = useConnectedServiceQuotaSnapshots(normalizedProfiles, { fetchPolicy: 'poll' });
+    const { adjustedSnapshots } = usePoolAdjustedQuotaSnapshots(snapshotsByKey, quotasEnabled);
 
     return React.useMemo(() => {
         const gaugesByKey: Record<string, ConnectedServiceQuotaGaugeViewModel> = {};
@@ -81,7 +83,7 @@ export function useConnectedServiceQuotaGauges(
         for (const profile of normalizedProfiles) {
             if (!profile.credentialHealthUsable) continue;
             const gauge = computeConnectedServiceQuotaGaugeViewModel({
-                snapshot: snapshotsByKey[profile.key] ?? null,
+                snapshot: adjustedSnapshots[profile.key] ?? null,
                 windowMode,
                 windowModes,
                 numberWindowMode,
@@ -92,5 +94,5 @@ export function useConnectedServiceQuotaGauges(
             if (gauge) gaugesByKey[profile.key] = gauge;
         }
         return gaugesByKey;
-    }, [normalizedProfiles, numberWindowMode, pinnedByKey, quotasEnabled, snapshotsByKey, windowMode, windowModes]);
+    }, [adjustedSnapshots, normalizedProfiles, numberWindowMode, pinnedByKey, quotasEnabled, windowMode, windowModes]);
 }

@@ -6215,6 +6215,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             activeAccount: ({ account }: { account: string }) => `帳號：${account}`,
             outOfDate: ({ time }: { time: string }) => `最近一次用量檢查失敗。顯示的是 ${time} 的讀數。`,
             outOfDateAccessibility: '用量可能已過時',
+            firstCheckFailed: '最近一次用量檢查失敗，尚無已確認的讀數。',
             limitReached: '已達到用量上限',
             accessibilityLabel: ({ value }: { value: string }) => `提供者使用量：${value}`,
             remaining: ({ percent }: { percent: string }) => `剩餘 ${percent}`,
