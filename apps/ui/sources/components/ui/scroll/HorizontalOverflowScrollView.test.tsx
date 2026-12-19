@@ -64,7 +64,7 @@ describe('HorizontalOverflowScrollView (web wheel scrolling)', () => {
             <HorizontalOverflowScrollView testID="wheel-strip" scrollHorizontallyOnWheel>
                 wide content
             </HorizontalOverflowScrollView>,
-            { createNodeMock: (element) => element.props.testID === 'wheel-strip'
+            { createNodeMock: (element) => element.type === 'ScrollView'
                 ? { getScrollableNode: () => scrollNode }
                 : null },
         );
