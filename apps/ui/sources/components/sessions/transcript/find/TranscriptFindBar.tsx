@@ -13,6 +13,7 @@ import { ESCAPE_LAYER_PRIORITIES, useEscapeLayer } from '@/keyboard/escape';
 import { shadowLevelStyle } from '@/shadowElevation';
 import { t } from '@/text';
 
+import { TranscriptFindExcerpt } from './TranscriptFindText';
 import type { TranscriptFindState } from './useTranscriptFind';
 
 // The bar floats over the transcript, so it needs a concrete width; React Native has no rem.
@@ -86,6 +87,7 @@ export function TranscriptFindBar(props: Readonly<{
     query: string;
     onChangeQuery: (query: string) => void;
     find: TranscriptFindState;
+    showExcerpt?: boolean;
     /** Increments each time Find is requested, so a repeat shortcut refocuses the field. */
     focusRequest: number;
     onClose: () => void;
@@ -179,6 +181,11 @@ export function TranscriptFindBar(props: Readonly<{
                     <Icon name="x" size={16} color={iconColor} />
                 </IconAction>
             </View>
+            {props.showExcerpt && find.activeMatch ? (
+                <View style={styles.expand}>
+                    <TranscriptFindExcerpt match={find.activeMatch} length={props.query.trim().length} />
+                </View>
+            ) : null}
             {showExpand ? (
                 <PressableSurface
                     style={styles.expand}

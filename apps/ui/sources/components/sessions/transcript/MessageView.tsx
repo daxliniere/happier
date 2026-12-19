@@ -95,6 +95,7 @@ import {
   useTranscriptSessionCommon,
 } from '@/components/sessions/transcript/transcriptSessionCommon';
 import { TranscriptJumpAttention } from '@/components/sessions/transcript/navigation/TranscriptJumpHighlightOverlay';
+import { TranscriptFindText } from './find/TranscriptFindText';
 import { getCachedIntlDateTimeFormat } from '@/utils/datetime/cachedIntlFormatters';
 import type { TranscriptEventEmphasis } from '@/components/sessions/transcript/events/transcriptEventEmphasis';
 import {
@@ -927,7 +928,9 @@ function UserTextBlock(props: {
                 interaction={props.interaction}
                 onJumpToAnchor={handleJumpToAnchor}
               />
-              <MarkdownView {...quoteMarkdownProps} codeBlockStateKey={JSON.stringify([props.sessionId, props.message.id])} markdown={renderedMarkdownText} onOptionPress={handleOptionPress} onOptionLongPress={handleOptionLongPress} onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions} selectable={true} profile="transcript" textStyle={styles.transcriptMarkdownText} />
+              <TranscriptFindText message={props.message} markdown={renderedMarkdownText} style={styles.transcriptMarkdownText}>
+                <MarkdownView {...quoteMarkdownProps} codeBlockStateKey={JSON.stringify([props.sessionId, props.message.id])} markdown={renderedMarkdownText} onOptionPress={handleOptionPress} onOptionLongPress={handleOptionLongPress} onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions} selectable={true} profile="transcript" textStyle={styles.transcriptMarkdownText} />
+              </TranscriptFindText>
               <SessionMessageMedia
                 sessionId={props.sessionId}
                 media={parsedSessionMediaMeta}
@@ -1356,6 +1359,7 @@ function AgentTextBlock(props: {
         ) : null}
         {structuredNode}
         <MarkdownOptionsHiddenContext.Provider value={replyOptionsHideAll ? true : replyOptionsHiddenOptionTitles}>
+        <TranscriptFindText message={props.message} markdown={isStructuredOnly || props.message.isThinking ? null : markdown} style={styles.transcriptMarkdownText}>
         {isStructuredOnly ? null : (
           renderThinkingAsToolCard ? (
             <ToolView
@@ -1470,6 +1474,7 @@ function AgentTextBlock(props: {
             )
           )
         )}
+        </TranscriptFindText>
         </MarkdownOptionsHiddenContext.Provider>
         {replyOptionsDismissal === 'recorded' ? (
           <Text style={styles.replyOptionsDismissedText}>{t('tools.askUserQuestion.replyOptionsDismissed')}</Text>
