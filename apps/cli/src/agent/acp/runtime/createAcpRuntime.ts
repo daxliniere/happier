@@ -324,10 +324,10 @@ export type AcpRuntime = Readonly<{
 
 export type AcpRuntimeSteerPromptOptions = InFlightSteerPromptOptions & Readonly<{
   onProviderPromptAccepted?: () => void;
+  onProviderPromptUnconfirmed?: () => void;
 }>;
 
 export type AcpRuntimeBackend = Omit<AgentBackend, 'waitForResponseComplete' | 'dispose'> & {
-  readonly negotiatedMidTurnPrompts?: boolean;
   dispose: AcpBackend['dispose'];
   waitForResponseComplete?: (timeoutMs?: number | null) => Promise<AcpTurnOutcome | void>;
   /**
@@ -2934,7 +2934,8 @@ export function createAcpRuntime(params: {
       if (!b.sendSteerPrompt && !b.sendSteerPromptWithEvidence) {
         throw new Error(`${params.provider} ACP backend does not support in-flight steer`);
       }
-      const { onProviderPromptAccepted, ...deliveryIdentity } = options ?? {};
+      const { onProviderPromptAccepted, onProviderPromptUnconfirmed, ...deliveryIdentity } = options ?? {};
+      const steerTurn = turnState;
       let submissionEvidence: AcpPromptSubmissionEvidence | null = null;
       if (b.sendSteerPromptWithEvidence) {
         submissionEvidence = await b.sendSteerPromptWithEvidence(
@@ -2950,7 +2951,10 @@ export function createAcpRuntime(params: {
       if (submissionEvidence?.kind === 'effect_may_have_occurred') {
         void submissionEvidence.finalResponseEvidence.then(
           () => onProviderPromptAccepted?.(),
-          () => undefined,
+          () => {
+            onProviderPromptUnconfirmed?.();
+            if (turnState === steerTurn && !steerTurn.turnAborted) publishInFlightSteerCapabilities(false);
+          },
         );
       } else {
         onProviderPromptAccepted?.();

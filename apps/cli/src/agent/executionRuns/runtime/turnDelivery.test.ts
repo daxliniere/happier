@@ -12,10 +12,14 @@ describe('turnDelivery', () => {
   });
 
   it('resolves in-flight actions deterministically', () => {
-    expect(resolveInFlightDeliveryAction({ delivery: 'prompt', hasSteer: true })).toBe('busy');
-    expect(resolveInFlightDeliveryAction({ delivery: 'steer_if_supported', hasSteer: true })).toBe('steer');
-    expect(resolveInFlightDeliveryAction({ delivery: 'steer_if_supported', hasSteer: false })).toBe('cancel_and_send');
-    expect(resolveInFlightDeliveryAction({ delivery: 'interrupt', hasSteer: true })).toBe('cancel_and_send');
+    const backend = { sendSteerPrompt: async () => {} };
+    expect(resolveInFlightDeliveryAction({ delivery: 'prompt', backend })).toBe('busy');
+    expect(resolveInFlightDeliveryAction({ delivery: 'steer_if_supported', backend })).toBe('steer');
+    expect(resolveInFlightDeliveryAction({ delivery: 'steer_if_supported', backend: {} })).toBe('cancel_and_send');
+    expect(resolveInFlightDeliveryAction({
+      delivery: 'steer_if_supported', backend: { ...backend, negotiatedMidTurnPrompts: false },
+    })).toBe('cancel_and_send');
+    expect(resolveInFlightDeliveryAction({ delivery: 'interrupt', backend })).toBe('cancel_and_send');
   });
 
   it('detects abort-like errors', () => {
@@ -27,4 +31,3 @@ describe('turnDelivery', () => {
     expect(isAbortLikeError(abortErr)).toBe(true);
   });
 });
-

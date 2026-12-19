@@ -23,6 +23,10 @@ const peer = `
     } else if (method === 'session/new') {
       send({ id, result: { sessionId: 'test' } });
     } else if (method === 'session/prompt') {
+      if (params.prompt[0].text === 'reject') {
+        send({ id, error: { code: -32602, message: 'steer rejected' } });
+        return;
+      }
       send({ method: 'session/update', params: { sessionId: params.sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: params.prompt[0] } } });
       if (primary == null) { primary = id; return; }
@@ -71,6 +75,16 @@ it.each([true, false])('negotiates Devin mid-turn prompts (advertised: %s)', asy
     const turn = runtime.sendPrompt('first');
     await vi.waitFor(() => expect(output).toContain('first'), { timeout: 5000 });
     expect(state.capabilities?.inFlightSteerAvailable).toBe(true);
+    const unconfirmed = vi.fn();
+    const accepted = vi.fn();
+    await runtime.steerPrompt('reject', {
+      onProviderPromptUnconfirmed: unconfirmed,
+      onProviderPromptAccepted: accepted,
+    });
+    await vi.waitFor(() => expect(unconfirmed).toHaveBeenCalledOnce());
+    expect(accepted).not.toHaveBeenCalled();
+    expect(state.capabilities?.inFlightSteerAvailable).toBe(false);
+    expect(completions).toBe(0);
     await runtime.steerPrompt('second');
     await turn;
     await runtime.flushTurn();
