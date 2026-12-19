@@ -46,7 +46,9 @@ export function TranscriptJumpAttention(props: Readonly<{
         seq: props.seq ?? null,
     });
     return (
-        <View {...(props.viewProps ?? null)} style={props.style}>
+        <View {...(props.viewProps ?? null)} style={props.style}
+            {...(Platform.OS === 'web' && props.routeMessageId ? { dataSet: { findRoute: props.routeMessageId } } : null)}
+        >
             {token != null ? <TranscriptJumpAttentionRing key={token} radius={props.radius} /> : null}
             {props.children}
         </View>
