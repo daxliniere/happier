@@ -284,10 +284,13 @@ describe('AgentInputProviderUsageBadge', () => {
         const ringLabel = () => String(screen.findAll((node) => typeof node.type === 'string'
             && node.props.accessibilityRole === 'image')[0]?.props.accessibilityLabel);
         const screen = await renderScreen(<AgentInputProviderUsageBadge viewModel={current} />);
+        const buttonLabel = () => String(screen.findByTestId('agent-input-provider-usage-badge')?.props.accessibilityLabel);
         expect(ringLabel()).not.toContain(outOfDateLabel);
+        expect(buttonLabel()).not.toContain(outOfDateLabel);
         await screen.update(<AgentInputProviderUsageBadge
             viewModel={{ ...current, outOfDate: { readingAtMs: FIXTURE_NOW_MS - 60_000, failedAtMs: FIXTURE_NOW_MS } }} />);
         expect(ringLabel()).toContain(outOfDateLabel);
+        expect(buttonLabel()).toContain(outOfDateLabel);
         act(() => screen.tree.unmount());
     });
 

@@ -6,6 +6,7 @@ import { CapacityRing, getConcentricCapacityRingSize } from '@/components/ui/pro
 import { TokenUsageRing, type TokenUsageRingProps } from './TokenUsageRing';
 import type { ConnectedServiceQuotaRingGauge } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
 import { t } from '@/text';
+import { formatProviderUsageAccessibilityValue } from './connectedServiceQuotaGaugeFormatter';
 
 const RAIL_RING_SIZE = 18;
 // Faded, not hidden: the last good figures stay readable while marked as unconfirmed.
@@ -49,9 +50,9 @@ export function ProviderUsageRing(props: Readonly<{
         tone: ring.tone === 'critical' ? 'critical' : ring.tone === 'warning' ? 'warning' : 'neutral',
     } satisfies NonNullable<TokenUsageRingProps['rings']>[number]));
     const label = t('agentInput.providerUsage.accessibilityLabel', {
-        value: [gauge.ringValueAccessibilityLabel, gauge.usageRings.length > 1
+        value: formatProviderUsageAccessibilityValue([gauge.ringValueAccessibilityLabel, gauge.usageRings.length > 1
             ? gauge.usageRings.map((ring) => `${ring.label} ${ring.valueLabel}`).join(', ')
-            : gauge.badgeLabel, gauge.outOfDate ? t('agentInput.providerUsage.outOfDateAccessibility') : null].filter(Boolean).join(', '),
+            : gauge.badgeLabel], gauge.outOfDate),
     });
     const ring = (
         <TokenUsageRing

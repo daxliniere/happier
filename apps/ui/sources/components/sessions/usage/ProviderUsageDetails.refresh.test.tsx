@@ -77,6 +77,14 @@ describe('usage refresh indicator', () => {
         await screen.unmount();
     });
 
+    it('does not invent a date when the first check failed', async () => {
+        const screen = await renderScreen(<ProviderUsageDetails
+            viewModel={{ ...gauge('work'), outOfDate: { readingAtMs: null, failedAtMs: 5_000 } }} />);
+        expect(screen.findByTestId('agent-input-provider-usage-out-of-date')).toBeTruthy();
+        expect(screen.getTextContent()).not.toContain(new Date(0).toLocaleString());
+        await screen.unmount();
+    });
+
     it('hides the spend row when requested and keeps the included allowance visible', async () => {
         const store = getStorage();
         const originalSettings = store.getState().settings;

@@ -7548,6 +7548,7 @@ localTailscale: {
       activeAccount: ({ account }: { account: string }) => `アカウント: ${account}`,
       outOfDate: ({ time }: { time: string }) => `最新の使用量の確認に失敗しました。${time} 時点の値を表示しています。`,
       outOfDateAccessibility: '使用量が古い可能性があります',
+      firstCheckFailed: '最新の使用量チェックに失敗しました。確認済みの使用量はまだありません。',
       limitReached: '使用上限に達しました',
       accessibilityLabel: ({ value }: { value: string }) =>
         `プロバイダー使用量: ${value}`,

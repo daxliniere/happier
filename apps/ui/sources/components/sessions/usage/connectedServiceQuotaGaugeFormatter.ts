@@ -1,5 +1,13 @@
 import { t } from '@/text';
-import type { ConnectedServiceQuotaGaugeLabelFormatter } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
+import type { ConnectedServiceQuotaGaugeLabelFormatter, ConnectedServiceQuotaOutOfDate } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
+
+export function formatProviderUsageAccessibilityValue(
+    values: readonly (string | undefined)[],
+    outOfDate?: ConnectedServiceQuotaOutOfDate | null,
+): string {
+    return [...values, outOfDate ? t('agentInput.providerUsage.outOfDateAccessibility') : undefined]
+        .filter(Boolean).join(', ');
+}
 
 export const connectedServiceQuotaGaugeFormatter: ConnectedServiceQuotaGaugeLabelFormatter = {
     unavailable: () => t('common.unavailable'),

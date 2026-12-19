@@ -11958,7 +11958,7 @@ describe('ConnectedServiceQuotasCoordinator', () => {
     } finally { accountUsagePersistence.dispose(); }
   });
 
-  it('records the first failed routine check once, so readers can tell the shown reading is out of date', async () => {
+  it.each(['provider error', 'deadline', 'relay outage'] as const)('records the first failed routine check once (%s)', async (failure) => {
     let now = 10_000_000;
     const observedAt = now - 40 * 60_000;
     const accountUsageStore = createProviderAccountUsageStore();
@@ -11977,7 +11977,11 @@ describe('ConnectedServiceQuotasCoordinator', () => {
         raw: { claudeAiOauth: { organizationUuid: 'org' } } },
     });
     const persisted: ProviderUsageRegisterPlainArgs[] = [];
-    const registerProviderAccountUsageSnapshotPlain = async (args: ProviderUsageRegisterPlainArgs) => { persisted.push(args); };
+    let relayAvailable = failure !== 'relay outage';
+    const registerProviderAccountUsageSnapshotPlain = vi.fn(async (args: ProviderUsageRegisterPlainArgs) => {
+      if (!relayAvailable) throw new Error('relay unavailable');
+      persisted.push(args);
+    });
     const api = {
       getAccountEncryptionMode: async () => 'plain' as const,
       getConnectedServiceQuotaSnapshotPlain: async () => ({
@@ -11994,28 +11998,47 @@ describe('ConnectedServiceQuotasCoordinator', () => {
       api: { getAccountEncryptionMode: api.getAccountEncryptionMode, registerProviderAccountUsageSnapshotPlain },
       now: () => now, fingerprintKey: new Uint8Array(32).fill(1),
     });
-    const providerHttp = vi.fn(async () => new Response('{}', { status: 429, headers: { 'retry-after': '120' } }));
-    vi.stubGlobal('fetch', providerHttp);
+    vi.useFakeTimers();
+    const fetch = vi.fn(async ({ signal }: Parameters<ConnectedServiceQuotaFetcher['fetch']>[0]) => {
+      if (failure === 'deadline') {
+        return await new Promise<null>((resolve) => signal?.addEventListener('abort', () => resolve(null), { once: true }));
+      }
+      throw new ConnectedServiceQuotaFetchError('Rate limited', { status: 429, quotaFetchErrorCode: 'provider_backoff' });
+    });
     const coordinator = new ConnectedServiceQuotasCoordinator({
       api, credentials, accountUsageStore, accountUsagePersistence,
-      quotaFetchers: [createClaudeSubscriptionQuotaFetcher({ staleAfterMs: 300_000 })], now: () => now, randomBytes,
+      quotaFetchers: [{ serviceId: 'claude-subscription', fetch }], now: () => now, randomBytes, fetchTimeoutMs: 50,
     });
     coordinator.registerSpawnTarget({ pid: 123, connectedServicesBindingsRaw: {
       v: 1, bindingsByServiceId: { 'claude-subscription': { source: 'connected', profileId: 'work' } },
     } });
     try {
-      await coordinator.tickOnce();
-      await accountUsagePersistence.flush(1_000);
-      expect(providerHttp).toHaveBeenCalledTimes(1);
+      const tick = async () => {
+        const work = coordinator.tickOnce();
+        await vi.advanceTimersByTimeAsync(50);
+        await work;
+      };
+      const failedAt = now;
+      await tick();
+      expect(fetch).toHaveBeenCalledTimes(1);
+      if (failure === 'relay outage') {
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(registerProviderAccountUsageSnapshotPlain).toHaveBeenCalledTimes(5);
+        expect(persisted).toHaveLength(0);
+        relayAvailable = true;
+        now += 2 * 60 * 60_000;
+        await tick();
+      }
+      await vi.advanceTimersByTimeAsync(10);
       expect(persisted).toHaveLength(1);
       expect(persisted[0]!.content.v).toMatchObject({ state: 'error_last_known_good', fetchedAtMs: observedAt,
-        diagnostics: [expect.objectContaining({ kind: 'provider_http', status: 429, observedAtMs: now })] });
+        diagnostics: [expect.objectContaining({ kind: 'provider_http', observedAtMs: failedAt,
+          ...(failure === 'deadline' ? { code: 'network' } : { status: 429 }) })] });
 
       // Later routine failures in the same run keep the first record rather than writing again.
       now += 2 * 60 * 60_000;
-      await coordinator.tickOnce();
-      await accountUsagePersistence.flush(1_000);
-      expect(providerHttp).toHaveBeenCalledTimes(2);
+      await tick();
+      expect(fetch).toHaveBeenCalledTimes(failure === 'relay outage' ? 3 : 2);
       expect(persisted).toHaveLength(1);
     } finally { accountUsagePersistence.dispose(); }
   });

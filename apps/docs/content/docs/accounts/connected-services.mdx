@@ -584,12 +584,13 @@ every account at once.
 
 If the latest check of an account fails, for example because the provider is
 rate-limiting usage requests, its ring is drawn faded and keeps the last good
-figures. The usage popup says the check failed and when that reading was taken.
+figures. The usage popup says the check failed and when that reading was taken, if any check has succeeded.
 The ring returns to normal after the next successful check.
 
 In that case Happier also asks the account's pools whether they have recorded the
 account as used up since that reading. If so, the ring shows it as used up until the pool
-expects it back. Pools are read only for an account whose latest check failed.
+expects it back, without changing the measured allowance figures. The pool observation only
+applies to the same account while its latest check remains unconfirmed.
 
 ### Composer gauges in development builds
 

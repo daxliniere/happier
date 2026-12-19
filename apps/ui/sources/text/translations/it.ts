@@ -7616,8 +7616,9 @@ export const it: TranslationStructure = {
       title: "Utilizzo provider",
       titleForProvider: ({ provider }: { provider: string }) => `Utilizzo ${provider}`,
       activeAccount: ({ account }: { account: string }) => `Account: ${account}`,
-      outOfDate: ({ time }: { time: string }) => `L'ultimo controllo dell'utilizzo non è riuscito. Viene mostrata la lettura delle ${time}.`,
+      outOfDate: ({ time }: { time: string }) => `L'ultimo controllo dell'utilizzo non è riuscito. Viene mostrata la lettura registrata in data ${time}.`,
       outOfDateAccessibility: 'utilizzo forse non aggiornato',
+      firstCheckFailed: "L'ultimo controllo dell'utilizzo non è riuscito. Non c'è ancora una lettura confermata.",
       limitReached: 'Limite di utilizzo raggiunto',
       accessibilityLabel: ({ value }: { value: string }) =>
         `Utilizzo provider: ${value}`,

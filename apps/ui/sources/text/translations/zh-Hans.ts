@@ -7062,6 +7062,7 @@ export const zhHans: TranslationStructure = {
       activeAccount: ({ account }: { account: string }) => `账号：${account}`,
       outOfDate: ({ time }: { time: string }) => `最近一次用量检查失败。显示的是 ${time} 的读数。`,
       outOfDateAccessibility: '用量可能已过时',
+      firstCheckFailed: '最近一次用量检查失败，尚无已确认的读数。',
       limitReached: '已达到用量上限',
       accessibilityLabel: ({ value }: { value: string }) =>
         `提供商使用量：${value}`,

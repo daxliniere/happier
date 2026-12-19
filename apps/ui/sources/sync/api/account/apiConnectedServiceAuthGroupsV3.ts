@@ -1,4 +1,5 @@
-import type { AuthCredentials } from '@/auth/storage/tokenStorage';
+import { TokenStorage, type AuthCredentials } from '@/auth/storage/tokenStorage';
+import { getActiveServerSnapshot, type ActiveServerSnapshot } from '@/sync/domains/server/serverRuntime';
 import { connectedServiceFetch } from './connectedServiceNetworkError';
 import { HappyError } from '@/utils/errors/errors';
 import { backoff } from '@/utils/timing/time';
@@ -101,14 +102,31 @@ export async function createConnectedServiceAuthGroupV3(
 
 export async function listConnectedServiceAuthGroupsV3(
     credentials: AuthCredentials,
-    params: Readonly<{ serviceId: ConnectedServiceId }>,
+    params: Readonly<{
+        serviceId: ConnectedServiceId;
+        expectedServer?: Pick<ActiveServerSnapshot, 'serverId' | 'serverUrl' | 'generation'>;
+        signal?: AbortSignal;
+    }>,
 ): Promise<ReadonlyArray<ConnectedServiceAuthGroupV1>> {
+    const scopeChanged = () => Object.assign(new Error('Account pool request scope changed'), { name: 'AbortError' });
     return await backoff(async () => {
+        if (params.signal?.aborted) throw scopeChanged();
+        if (params.expectedServer) {
+            const activeCredentials = await TokenStorage.getCredentials();
+            const active = getActiveServerSnapshot();
+            // AuthContext can still hold the preceding server's token during a switch.
+            if (activeCredentials?.token !== credentials.token || active.serverId !== params.expectedServer.serverId
+                || active.serverUrl !== params.expectedServer.serverUrl || active.generation !== params.expectedServer.generation) {
+                throw scopeChanged();
+            }
+        }
+        if (params.signal?.aborted) throw scopeChanged();
         const response = await connectedServiceFetch(
             'listConnectedServiceAuthGroupsV3',
             appendConnectedServiceAuthGroupReaderCapabilities(`/v3/connect/${encodeURIComponent(params.serviceId)}/groups`),
             {
                 method: 'GET',
+                signal: params.signal,
                 headers: {
                     [CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER]: CONNECTED_SERVICE_AUTO_QUOTA_RESET_HEADER_VALUE,
                     Authorization: `Bearer ${credentials.token}`,

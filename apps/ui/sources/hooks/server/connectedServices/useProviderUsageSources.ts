@@ -1,22 +1,17 @@
 import * as React from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { storage } from '@/sync/domains/state/storage';
-import type { AccountProfile, ConnectedServiceQuotaRecoveryCreditsV1, SessionRuntimeIssueV1 } from '@happier-dev/protocol';
+import type { AccountProfile, ConnectedServiceQuotaRecoveryCreditsV1 } from '@happier-dev/protocol';
 
 import { resolveDefaultProviderUsageProfileRef } from '@/components/sessions/usage/resolveDefaultProviderUsageProfileRef';
 import { selectProviderUsageDisplaySnapshot, type ProviderUsageDisplayConnectedServiceProfileRef } from '@/sync/domains/connectedServices/accountUsage/selectors';
-import {
-    readConnectedServiceQuotaOutOfDate,
-    selectConnectedServiceSessionProviderUsageGaugeSource,
-} from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
-import { applyPoolQuotaExhaustion, selectAccountPoolQuotaExhaustion, type PoolQuotaExhaustion } from '@/sync/domains/connectedServices/poolQuotaExhaustion';
+import { selectConnectedServiceSessionProviderUsageGaugeSource } from '@/sync/domains/connectedServices/connectedServiceQuotaGauge';
 import { connectedServiceProfileKey } from '@/sync/domains/connectedServices/connectedServiceProfilePreferences';
 import { nowServerMs } from '@/sync/runtime/time';
 import { selectProviderUsageRecordIds, selectProviderUsageRuntimeIssuesForAccounts } from '@/sync/store/hooks';
-import { t } from '@/text';
 import { useConnectedServiceQuotaSnapshots } from './useConnectedServiceQuotaSnapshots';
+import { usePoolAdjustedQuotaSnapshots } from './usePoolAdjustedQuotaSnapshots';
 import { useProviderAccountUsageSnapshots } from './useProviderAccountUsageSnapshots';
-import { useUnconfirmedReadingPoolGroups, type UnconfirmedReading } from './useUnconfirmedReadingPoolGroups';
 
 type UsageRequest = Readonly<{
     providerId: string | null;
@@ -56,18 +51,9 @@ export function useProviderUsageSources(params: Readonly<{
     ])], [knownRecordIds, targets]);
     const nativeViews = useProviderAccountUsageSnapshots(recordIds, { fetchEnabled: params.fetchEnabled });
     const runtimeIssues = storage(useShallow(state => selectProviderUsageRuntimeIssuesForAccounts(state.sessions, targets)));
-    // An account whose latest check failed shows its last reading; its pool may know more (see poolQuotaExhaustion).
-    const unconfirmedReadings = React.useMemo(() => targets.flatMap((target): UnconfirmedReading[] => {
-        const snapshot = target.profileRef ? quotaViews.snapshotsByKey[connectedServiceProfileKey(target.profileRef)] : null;
-        const outOfDate = snapshot ? readConnectedServiceQuotaOutOfDate(snapshot) : null;
-        return target.profileRef && outOfDate ? [{ serviceId: target.profileRef.serviceId, failedAtMs: outOfDate.failedAtMs }] : [];
-    }), [targets, quotaViews.snapshotsByKey]);
-    const poolGroupsByService = useUnconfirmedReadingPoolGroups(unconfirmedReadings);
-    const poolExhaustions = React.useMemo(() => targets.map((target) => {
-        const groups = target.profileRef ? poolGroupsByService.get(target.profileRef.serviceId) : undefined;
-        return groups && target.profileRef ? selectAccountPoolQuotaExhaustion(groups, target.profileRef.profileId, nowServerMs()) : null;
-    }), [targets, poolGroupsByService]);
-    const limitLiftedAt = useEarliestLimitLift(runtimeIssues, poolExhaustions);
+    const { adjustedSnapshots, limitLiftedAt } = usePoolAdjustedQuotaSnapshots(
+        quotaViews.snapshotsByKey, params.fetchEnabled, runtimeIssues.map((issue) => issue?.usageLimit?.resetAtMs),
+    );
 
     return React.useMemo(() => targets.map((target, index) => {
         const profileKey = target.profileRef ? connectedServiceProfileKey(target.profileRef) : null;
@@ -83,14 +69,9 @@ export function useProviderUsageSources(params: Readonly<{
         });
         const gaugeSource = selectConnectedServiceSessionProviderUsageGaugeSource({
             providerId: target.providerId,
-            connectedServiceSnapshot: displaySnapshotSource?.snapshot
-                ? applyPoolQuotaExhaustion({
-                    snapshot: displaySnapshotSource.snapshot,
-                    exhaustion: poolExhaustions[index] ?? null,
-                    nowMs: nowServerMs(),
-                    label: t('agentInput.providerUsage.limitReached'),
-                })
-                : null,
+            connectedServiceSnapshot: profileKey && displaySnapshotSource?.kind === 'connected_service_quota_view'
+                ? adjustedSnapshots[profileKey] ?? null
+                : displaySnapshotSource?.snapshot ?? null,
             connectedServiceRefProvenance: displaySnapshotSource?.connectedServiceRefProvenance,
             runtimeIssue: runtimeIssues[index],
             sessionCheckNowSupported: target.sessionCheckNowSupported,
@@ -99,37 +80,5 @@ export function useProviderUsageSources(params: Readonly<{
         });
         return { profileRef: target.profileRef, profileKey, quotaDisplaySnapshot,
             displaySnapshotSource, gaugeSource, recordIds };
-    }), [targets, quotaViews.snapshotsByKey, nativeViews, runtimeIssues, recordIds, limitLiftedAt, poolExhaustions]);
-}
-
-// Browsers fire a longer timeout at once; a longer wait re-arms from the cap.
-const MAX_TIMER_DELAY_MS = 2_147_483_647;
-
-/**
- * A reported limit, or a pool's used-up time, stops counting at its reset time, which no store update announces. Re-render
- * once at the earliest pending reset so every reader drops it then, not at its next unrelated change.
- */
-function useEarliestLimitLift(
-    issues: readonly (SessionRuntimeIssueV1 | null)[],
-    poolExhaustions: readonly (PoolQuotaExhaustion | null)[],
-): number | null {
-    const [liftedAt, setLiftedAt] = React.useState<number | null>(null);
-    const resetTimes = [...issues.map((issue) => issue?.usageLimit?.resetAtMs), ...poolExhaustions.map((exhaustion) => exhaustion?.untilMs)];
-    const nextResetAtMs = resetTimes.reduce<number | null>((earliest, resetAtMs) => (
-        typeof resetAtMs === 'number' && resetAtMs > nowServerMs() && (earliest === null || resetAtMs < earliest)
-            ? resetAtMs : earliest
-    ), null);
-    React.useEffect(() => {
-        if (nextResetAtMs === null) return;
-        let timer: ReturnType<typeof setTimeout>;
-        // Server time can be recalibrated backwards; publish only once the reset has really passed.
-        const arm = () => {
-            const remainingMs = nextResetAtMs - nowServerMs();
-            if (remainingMs < 0) setLiftedAt(nextResetAtMs);
-            else timer = setTimeout(arm, Math.min(remainingMs + 1, MAX_TIMER_DELAY_MS));
-        };
-        arm();
-        return () => clearTimeout(timer);
-    }, [nextResetAtMs]);
-    return liftedAt;
+    }), [targets, quotaViews.snapshotsByKey, nativeViews, runtimeIssues, recordIds, limitLiftedAt, adjustedSnapshots]);
 }

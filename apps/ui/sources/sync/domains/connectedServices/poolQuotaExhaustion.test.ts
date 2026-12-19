@@ -11,7 +11,7 @@ function snapshot(patch: Partial<ConnectedServiceQuotaSnapshotV1> = {}): Connect
     return {
         v: 1, serviceId: 'claude-subscription', profileId: 'work', fetchedAt: NOW - HOUR, staleAfterMs: 60_000,
         planLabel: null, accountLabel: null,
-        meters: [{ meterId: 'weekly', label: 'Weekly', used: null, limit: null, unit: 'unknown', utilizationPct: 89,
+        meters: [{ meterId: 'weekly', label: 'Weekly', used: null, limit: null, unit: 'requests', utilizationPct: 89,
             remainingPct: 11, resetsAt: NOW + 5 * HOUR, status: 'ok', details: {} }],
         ...patch,
     };
@@ -40,9 +40,18 @@ describe('selectAccountPoolQuotaExhaustion', () => {
                 { profileId: 'other', state: { quotaExhaustedUntilMs: NOW + 9 * HOUR } }]),
             group([{ profileId: 'work', state: { quotaExhaustedUntilMs: NOW + 3 * HOUR }, updatedAt: NOW - 500 }]),
         ];
-        expect(selectAccountPoolQuotaExhaustion(groups, 'work', NOW)).toEqual({ untilMs: NOW + 3 * HOUR, observedAtMs: NOW - 500 });
-        expect(selectAccountPoolQuotaExhaustion([group([{ profileId: 'work', state: { quotaExhaustedUntilMs: NOW - 1 } }])], 'work', NOW)).toBeNull();
-        expect(selectAccountPoolQuotaExhaustion(groups, 'missing', NOW)).toBeNull();
+        expect(selectAccountPoolQuotaExhaustion(groups, 'work', NOW, NOW - HOUR)).toEqual({ untilMs: NOW + 3 * HOUR, observedAtMs: NOW - 500 });
+        expect(selectAccountPoolQuotaExhaustion([group([{ profileId: 'work', state: { quotaExhaustedUntilMs: NOW - 1 } }])], 'work', NOW, 0)).toBeNull();
+        expect(selectAccountPoolQuotaExhaustion(groups, 'missing', NOW, 0)).toBeNull();
+    });
+
+    it('ignores a longer exhaustion report that predates the reading', () => {
+        const groups = [
+            group([{ profileId: 'work', state: { quotaExhaustedUntilMs: NOW + 3 * HOUR, lastObservedAtMs: NOW - HOUR } }]),
+            group([{ profileId: 'work', state: { quotaExhaustedUntilMs: NOW + HOUR, lastObservedAtMs: NOW - 100 } }]),
+        ];
+        expect(selectAccountPoolQuotaExhaustion(groups, 'work', NOW, NOW - 500))
+            .toEqual({ untilMs: NOW + HOUR, observedAtMs: NOW - 100 });
     });
 });
 
@@ -56,6 +65,7 @@ describe('applyPoolQuotaExhaustion', () => {
         const overlaid = apply(snapshot());
         const gauge = computeConnectedServiceQuotaGaugeViewModel({
             snapshot: overlaid, windowMode: 'most_constrained', nowMs: NOW, formatter,
+            quotaLimitSelection: { mode: 'selected', providerLimitIds: ['weekly'] },
         });
         expect(gauge?.remainingPct).toBe(0);
         expect(gauge?.ringValueLabel).toBe('0');
@@ -64,12 +74,23 @@ describe('applyPoolQuotaExhaustion', () => {
         expect(gauge?.allMeterRows.find((row) => row.meterId === 'weekly')?.remainingPct).toBe(11);
     });
 
-    it('leaves the reading alone when it is newer than the pool report, already shows a used-up limit, or the time has passed', () => {
+    it('leaves the reading alone when it is newer than the pool report or the time has passed', () => {
         const fresh = snapshot({ fetchedAt: NOW });
         expect(apply(fresh)).toBe(fresh);
-        const alreadyZero = snapshot({ meters: [{ ...snapshot().meters[0]!, remainingPct: 0, utilizationPct: 100 }] });
-        expect(apply(alreadyZero)).toBe(alreadyZero);
         const input = snapshot();
         expect(apply(input, { untilMs: NOW - 1, observedAtMs: NOW - 60_000 })).toBe(input);
+    });
+
+    it('only deduplicates account exhaustion against measured limits that are actually displayed', () => {
+        const input = snapshot({ meters: [...snapshot().meters, {
+            ...snapshot().meters[0]!, meterId: 'daily', remainingPct: 0, utilizationPct: 100,
+        }] });
+        const params = { snapshot: apply(input), windowMode: 'most_constrained' as const, nowMs: NOW, formatter };
+        expect(computeConnectedServiceQuotaGaugeViewModel(params)?.allMeterRows.map(row => row.meterId))
+            .toEqual(expect.arrayContaining(['daily', 'weekly']));
+        expect(computeConnectedServiceQuotaGaugeViewModel(params)?.allMeterRows.map(row => row.meterId)).not.toContain('pool_exhausted');
+        expect(computeConnectedServiceQuotaGaugeViewModel({
+            ...params, quotaLimitSelection: { mode: 'selected', providerLimitIds: ['weekly'] },
+        })?.allMeterRows.map(row => row.meterId)).toEqual(['pool_exhausted', 'weekly']);
     });
 });
