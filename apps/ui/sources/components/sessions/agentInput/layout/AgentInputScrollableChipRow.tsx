@@ -5,7 +5,7 @@ import { ScrollEdgeFades } from '@/components/ui/scroll/ScrollEdgeFades';
 import { ScrollEdgeIndicators } from '@/components/ui/scroll/ScrollEdgeIndicators';
 import { useScrollEdgeFades } from '@/components/ui/scroll/useScrollEdgeFades';
 
-import { attachActionBarMouseDragScroll } from './attachActionBarMouseDragScroll';
+import { attachHorizontalMouseDragScroll } from '@/components/ui/scroll/attachHorizontalMouseDragScroll';
 
 const ACTION_BAR_SCROLL_END_GUTTER_WIDTH = 24;
 // Solid, click-absorbing strip under the right scroll caret so chips scrolled beneath it stay clear and unclickable.
@@ -143,7 +143,7 @@ export function AgentInputScrollableChipRow(props: AgentInputScrollableChipRowPr
         const animationFrameId = requestAnimationFrameSafe(() => {
             const node = getScrollNode() as any;
             if (!node || typeof node.addEventListener !== 'function') return;
-            cleanup = attachActionBarMouseDragScroll({
+            cleanup = attachHorizontalMouseDragScroll({
                 node,
                 onScroll: () => reportWebScroll(node),
             });
