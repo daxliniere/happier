@@ -98,6 +98,7 @@ export function ProviderUsageStripContent({ entries, onRefresh }: Readonly<{
                     contentContainerStyle={styles.providers}
                     showsHorizontalScrollIndicator={false}
                     scrollHorizontallyOnWheel
+                    dragHorizontallyOnMouse
                 >
                     {entries.map((entry) => (
                         <View

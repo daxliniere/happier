@@ -11,6 +11,8 @@ import { requireNativeViewManager } from 'expo-modules-core';
 
 import { NativeTextSelectionSuppressionScope } from '@/components/ui/text/nativeTextSelection';
 
+import { attachHorizontalMouseDragScroll } from './attachHorizontalMouseDragScroll';
+
 type HorizontalOverflowScrollViewProps = Readonly<{
     children: React.ReactNode;
     testID?: string;
@@ -19,6 +21,7 @@ type HorizontalOverflowScrollViewProps = Readonly<{
     showsHorizontalScrollIndicator?: boolean;
     /** On web, let a vertical mouse wheel move this horizontal strip. */
     scrollHorizontallyOnWheel?: boolean;
+    dragHorizontallyOnMouse?: boolean;
     /**
      * Keep native text selection on Android. Only for content with no other copy affordance, since
      * selection there competes with the horizontal drag (see below).
@@ -42,6 +45,13 @@ const NATIVE_CONTAINER_CHILD_STYLE: ViewStyle = { flexGrow: 1, flexShrink: 1, al
 
 export const HorizontalOverflowScrollView = React.memo<HorizontalOverflowScrollViewProps>((props) => {
     const webScrollRef = React.useRef<ScrollView>(null);
+    React.useEffect(() => {
+        if (Platform.OS !== 'web' || !props.dragHorizontallyOnMouse) return;
+        const viewport = webScrollRef.current?.getScrollableNode() as HTMLElement | null | undefined;
+        if (!viewport?.ownerDocument) return;
+        return attachHorizontalMouseDragScroll({ node: viewport });
+    }, [props.dragHorizontallyOnMouse]);
+
     React.useEffect(() => {
         if (Platform.OS !== 'web' || !props.scrollHorizontallyOnWheel) return;
         const viewport = webScrollRef.current?.getScrollableNode() as HTMLElement | null | undefined;
@@ -97,7 +107,7 @@ export const HorizontalOverflowScrollView = React.memo<HorizontalOverflowScrollV
     }
 
     if (Platform.OS === 'web') {
-        return <ScrollView {...sharedProps} ref={props.scrollHorizontallyOnWheel ? webScrollRef : undefined} />;
+        return <ScrollView {...sharedProps} ref={webScrollRef} />;
     }
 
     if (Platform.OS === 'android') return <ScrollView {...sharedProps} />;

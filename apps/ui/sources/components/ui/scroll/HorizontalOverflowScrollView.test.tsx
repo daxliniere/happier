@@ -1,3 +1,5 @@
+// @vitest-environment jsdom
+
 import React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { renderScreen } from '@/dev/testkit';
@@ -87,4 +89,56 @@ describe('HorizontalOverflowScrollView (web wheel scrolling)', () => {
         await screen.unmount();
         expect(wheel(20)).toBe(false);
     });
+});
+
+it('drags horizontally with the primary button without activating the enclosing button', async () => {
+    vi.resetModules();
+    vi.doMock('react-native', async () => {
+        const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
+        return createReactNativeWebMock({ Platform: { OS: 'web' } });
+    });
+    const { HorizontalOverflowScrollView } = await import('./HorizontalOverflowScrollView');
+    const button = document.createElement('button');
+    const viewport = document.createElement('div');
+    button.append(viewport);
+    Object.defineProperties(viewport, { clientWidth: { value: 100 }, scrollWidth: { value: 200 } });
+    const onClick = vi.fn();
+    button.addEventListener('click', onClick);
+    const screen = await renderScreen(
+        <HorizontalOverflowScrollView scrollHorizontallyOnWheel dragHorizontallyOnMouse>
+            wide content
+        </HorizontalOverflowScrollView>,
+        { createNodeMock: (element) => element.type === 'ScrollView'
+            ? { getScrollableNode: () => viewport }
+            : null },
+    );
+    const mouse = (target: EventTarget, type: string, clientX: number, button = 0) =>
+        target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button, detail: 1 }));
+
+    try {
+        mouse(viewport, 'mousedown', 80);
+        mouse(window, 'mousemove', 40);
+        expect(viewport.scrollLeft).toBe(40);
+        mouse(window, 'mousemove', 60);
+        expect(viewport.scrollLeft).toBe(20);
+        mouse(window, 'mouseup', 60);
+        mouse(viewport, 'click', 60);
+        expect(onClick).not.toHaveBeenCalled();
+
+        mouse(viewport, 'mousedown', 60);
+        mouse(window, 'mousemove', 58);
+        expect(viewport.scrollLeft).toBe(20);
+        mouse(window, 'mouseup', 58);
+        mouse(viewport, 'click', 58);
+        expect(onClick).toHaveBeenCalledTimes(1);
+
+        mouse(viewport, 'mousedown', 60, 2);
+        mouse(window, 'mousemove', 20);
+        expect(viewport.scrollLeft).toBe(20);
+    } finally {
+        await screen.unmount();
+    }
+    mouse(viewport, 'mousedown', 60);
+    mouse(window, 'mousemove', 20);
+    expect(viewport.scrollLeft).toBe(20);
 });

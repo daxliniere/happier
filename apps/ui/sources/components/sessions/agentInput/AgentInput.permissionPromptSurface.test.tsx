@@ -295,9 +295,6 @@ vi.mock('@/components/ui/text/Text', () => ({
     Text: (props: any) => React.createElement('Text', props, props.children),
 }));
 
-vi.mock('./attachActionBarMouseDragScroll', () => ({
-    attachActionBarMouseDragScroll: () => () => {},
-}));
 
 function flattenStyle(style: unknown): Record<string, unknown> {
     if (!style) return {};
