@@ -327,6 +327,40 @@ describe('SessionItem pin hover affordance (web)', () => {
         await screen.unmount();
     });
 
+    it('shows a stop-sign indicator on hover only for pinned stopped sessions', async () => {
+        const cases = [
+            { id: 'stop_1', pinned: true, active: false, expected: 1 },
+            { id: 'stop_2', pinned: false, active: false, expected: 0 },
+            { id: 'stop_3', pinned: true, active: true, expected: 0 },
+        ];
+        for (const c of cases) {
+            const screen = await renderSessionItem({
+                session: { ...createSession(c.id), active: c.active },
+                serverId: 'server_a',
+                pinned: c.pinned,
+                onTogglePinned: vi.fn(),
+                selected: false,
+                isFirst: true,
+                isLast: true,
+                isSingle: true,
+                variant: 'default',
+                compact: false,
+            });
+            const row = findSessionRow(screen, c.id);
+            const container = findSessionRowContainer(screen, c.id);
+            expect(row.findAllByProps({ testID: 'session-item-stopped-indicator' })).toHaveLength(0);
+            await act(async () => {
+                triggerHoverEnter(container);
+            });
+            expect(row.findAllByProps({ testID: 'session-item-stopped-indicator' }).length > 0).toBe(c.expected === 1);
+            await act(async () => {
+                triggerHoverLeave(container);
+            });
+            expect(row.findAllByProps({ testID: 'session-item-stopped-indicator' })).toHaveLength(0);
+            await screen.unmount();
+        }
+    });
+
     it('indents the full row chrome for sessions inside folders', async () => {
         const screen = await renderSessionItem({
             session: createSession('sess_5'),

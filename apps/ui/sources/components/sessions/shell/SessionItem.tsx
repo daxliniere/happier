@@ -21,6 +21,7 @@ import { Session } from '@/sync/domains/state/storageTypes';
 import { storage } from '@/sync/domains/state/storage';
 import type { SessionListRenderableSession } from '@/sync/domains/session/listing/sessionListRenderable';
 import { PinIcon, PinSlashIcon } from './sessionPinIcons';
+import { StoppedSessionIcon } from './sessionStoppedIcon';
 import { TagIcon } from './sessionTagIcons';
 import { DropdownMenu, type DropdownMenuItem } from '@/components/ui/forms/dropdown/DropdownMenu';
 import { ContextMenu } from '@/components/ui/forms/dropdown/ContextMenu';
@@ -1773,6 +1774,15 @@ const SessionItemContent = React.memo(
                                         <Icon name="list" size={16} color={rowActionIconColor} />
                                     </View>
                                 </GestureDetector>
+                            ) : null}
+                            {pinned === true && resolvedSession.active !== true ? (
+                                <View
+                                    testID="session-item-stopped-indicator"
+                                    style={styles.rowActionButton}
+                                    pointerEvents="none"
+                                >
+                                    <StoppedSessionIcon size={14} color={theme.colors.status.error} />
+                                </View>
                             ) : null}
                             {showTagAction ? (
                                 isTablet && (tagMenuEverOpened || Platform.OS === 'web') ? (
