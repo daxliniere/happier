@@ -33,6 +33,24 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | nul
     });
 }
 
+/**
+ * Maps `\\host\share\...` onto a workspace-relative path when it points inside the session's workspace
+ * (agents hand Windows users UNC paths for files that live under the workspace). The share is never
+ * contacted: only the mapped relative path reaches the machine. Anything else stays rejected.
+ */
+function mapUncToWorkspaceRelative(text: string, workspacePath: string | null | undefined): string | null {
+    if (!workspacePath) return null;
+    const rest = text.replace(/\\/g, '/').split('/').filter(Boolean).slice(2);
+    const root = workspacePath.replace(/\\/g, '/').split('/').filter(Boolean).map((segment) => segment.toLowerCase());
+    for (let start = 0; start < root.length; start += 1) {
+        const span = root.slice(start);
+        if (rest.length > span.length && span.every((segment, index) => rest[index]?.toLowerCase() === segment)) {
+            return rest.slice(span.length).join('/');
+        }
+    }
+    return null;
+}
+
 function withFilePath(reference: ResolvedWorkspaceFileReference, filePath: string): ResolvedWorkspaceFileReference {
     return { ...reference, filePath, ...(reference.anchor ? { anchor: { ...reference.anchor, filePath } } : {}) };
 }
@@ -67,7 +85,9 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     timeoutMs?: number;
 }>): Promise<readonly TranscriptInlineCodeAction[] | null> {
     if (!params.canOpenFiles) return null;
-    const text = params.text.trim();
+    const original = params.text.trim();
+    const mapped = /^[\\/]{2}[^\\/]/.test(original) ? mapUncToWorkspaceRelative(original, params.workspacePath) : null;
+    const text = mapped ?? original;
     if (!text || text.length > MAX_TEXT_LENGTH || /[\r\n]/.test(text) || /^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^file:\/\//i.test(text)) return null;
     const candidate = text.length > 1 ? text.replace(/\/+$/, '') : text;
     if (candidate === '.' || candidate === '..' || candidate === '') return null;
