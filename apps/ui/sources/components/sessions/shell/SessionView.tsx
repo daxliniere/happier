@@ -3803,8 +3803,10 @@ function SessionViewLoaded({
     const socketConnectionGeneration = useSocketStatus().lastConnectedAt;
     // A linked Session that can be imported keeps its next Agent choosable: the send
     // imports first, then the armed continuation runs on the hosted Session.
-    const directSessionImportedOnSend = Boolean(directSessionRuntime.directSessionLink)
-        && directSessionRuntime.status?.canTakeOverPersist === true;
+    // The daemon's `canTakeOverPersist` is deliberately not consulted: it can
+    // change or be unavailable once an import has started, and the picker must
+    // stay open for as long as the Session is still linked.
+    const directSessionImportedOnSend = Boolean(directSessionRuntime.directSessionLink);
     const agentContinuationSource = React.useMemo(() => ({
         currentBackendTargetKey: sessionAgentCurrentTargetKey,
         // Whether THIS Session's transcript is Happier's or its Agent's own, from
