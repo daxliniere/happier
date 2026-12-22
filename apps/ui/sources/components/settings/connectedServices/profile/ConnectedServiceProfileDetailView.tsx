@@ -513,7 +513,7 @@ export const ConnectedServiceProfileDetailView = React.memo(function ConnectedSe
       <ItemGroup title={t('connectedServices.profile.removeGroupTitle')}>
         <Item
           testID="connected-service-profile-action:disconnect"
-          title={t('modals.disconnect')}
+          title={isUsable ? t('modals.disconnect') : t('common.remove')}
           subtitle={t('connectedServices.profile.disconnectSubtitle')}
           icon={<Icon name="trash" size={20} color={theme.colors.state.danger.foreground} />}
           onPress={() => void handleDisconnect()}

@@ -15,6 +15,7 @@ describe('buildConnectedServiceAccountRowActions', () => {
         });
 
         expect(actions.some((action) => action.id === 'disconnect')).toBe(true);
+        expect(actions.find((action) => action.id === 'disconnect')?.title).toBe('modals.disconnect');
     });
 
     it.each(['needs_reauth', null] as const)(
@@ -28,6 +29,7 @@ describe('buildConnectedServiceAccountRowActions', () => {
             });
 
             expect(actions.map((action) => action.id)).toEqual(['reconnect', 'disconnect']);
+            expect(actions[1]?.title).toBe('common.remove');
         },
     );
 });

@@ -1,5 +1,8 @@
 import type { ItemAction } from '@/components/ui/lists/itemActions';
-import type { ConnectedServiceCredentialHealthStatusV1 } from '@happier-dev/protocol';
+import {
+    isConnectedServiceCredentialHealthStatusUsable,
+    type ConnectedServiceCredentialHealthStatusV1,
+} from '@happier-dev/protocol';
 import { t } from '@/text';
 
 /**
@@ -40,7 +43,7 @@ export function buildConnectedServiceAccountRowActions(params: Readonly<{
     /** Disconnect / remove the credential (always offered, including when re-auth is needed). */
     onDisconnect?: () => void;
 }>): ItemAction[] {
-    const { kind } = params;
+    const { kind, status } = params;
     const actions: ItemAction[] = [];
 
     if (params.onOpen) {
@@ -78,7 +81,7 @@ export function buildConnectedServiceAccountRowActions(params: Readonly<{
     if (params.onDisconnect) {
         actions.push({
             id: 'disconnect',
-            title: t('modals.disconnect'),
+            title: isConnectedServiceCredentialHealthStatusUsable(status) ? t('modals.disconnect') : t('common.remove'),
             icon: 'trash',
             destructive: true,
             onPress: params.onDisconnect,
