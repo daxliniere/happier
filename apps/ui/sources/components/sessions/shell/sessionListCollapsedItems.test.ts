@@ -132,3 +132,20 @@ describe('filterCollapsedSessionListItems project headers shared by Active and I
         expect(counts(filterCollapsedSessionListItems(build(), { 'project-a': true, 'project-a@active': false }))).toEqual([undefined, 3]);
     });
 });
+
+describe('filterCollapsedSessionListItems collapsed attention flags', () => {
+    it('flags red for a failed hidden session and yellow for one needing permission, nothing for others', () => {
+        const withSession = (id: string, extra: Record<string, unknown>) => {
+            const row = session(id, 'project-a', null, 0);
+            return { ...row, session: { ...row.session, presence: 'online', ...extra } as any };
+        };
+        const header = { type: 'header', headerKind: 'project', title: 'Happier', groupKey: 'project-a', section: 'active', serverId: 'server-a' } as SessionListViewItem;
+        const run = (rows: SessionListViewItem[]) => filterCollapsedSessionListItems([header, ...rows], { 'project-a@active': true })[0] as Extract<SessionListViewItem, { type: 'header' }>;
+        const quiet = run([withSession('q', {})]);
+        expect(quiet.collapsedHasFailed).toBe(false);
+        expect(quiet.collapsedHasWarning).toBe(false);
+        const warn = run([withSession('w', { hasPendingPermissionRequests: true })]);
+        expect(warn.collapsedHasWarning).toBe(true);
+        expect(warn.collapsedHasFailed).toBe(false);
+    });
+});

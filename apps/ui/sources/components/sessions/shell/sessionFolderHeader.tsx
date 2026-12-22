@@ -9,6 +9,7 @@ import { Text } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
 import type { SessionFolderHeaderItem } from './sessionFolderShellTypes';
+import { CollapsedAttentionDots } from './CollapsedAttentionDots';
 import { Icon } from '@/components/ui/icons/Icon';
 
 const FOLDER_ROOT_INDENT = 20;
@@ -205,6 +206,12 @@ export function FolderGroupHeader(props: Readonly<{
                     <Text style={styles.title} numberOfLines={1}>
                         {props.collapsed && props.item.collapsedSessionCount !== undefined ? `${props.item.title} (${props.item.collapsedSessionCount})` : props.item.title}
                     </Text>
+                    <CollapsedAttentionDots
+                        collapsed={props.collapsed}
+                        hasWarning={props.item.collapsedHasWarning}
+                        hasFailed={props.item.collapsedHasFailed}
+                        testIdPrefix={`session-folder-header-${props.item.folderId}`}
+                    />
                 </Pressable>
                 {props.dragHandleGesture ? (
                     <GestureDetector gesture={props.dragHandleGesture}>

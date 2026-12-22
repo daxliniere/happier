@@ -5,6 +5,7 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { Eyebrow } from '@/components/ui/text/Eyebrow';
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
 import { isSessionListPrimaryHeaderKind } from './sessionListPrimaryHeader';
+import { CollapsedAttentionDots } from './CollapsedAttentionDots';
 import { Icon } from '@/components/ui/icons/Icon';
 
 const SECTION_HEADER_TOP_PADDING = 14;
@@ -69,6 +70,8 @@ export const CollapsibleSectionHeader = React.memo(function CollapsibleSectionHe
     title: string;
     headerKind?: Extract<SessionListViewItem, { type: 'header' }>['headerKind'];
     collapsed: boolean;
+    hasCollapsedWarning?: boolean;
+    hasCollapsedFailed?: boolean;
     onPress: () => void;
     headerTestId: string;
 }>) {
@@ -91,6 +94,12 @@ export const CollapsibleSectionHeader = React.memo(function CollapsibleSectionHe
             <View style={styles.headerRow}>
                 <View style={styles.headerLabelRow}>
                     <Eyebrow style={isPrimaryHeader ? styles.headerText : styles.groupHeaderTitle}>{props.title}</Eyebrow>
+                    <CollapsedAttentionDots
+                        collapsed={props.collapsed}
+                        hasWarning={props.hasCollapsedWarning}
+                        hasFailed={props.hasCollapsedFailed}
+                        testIdPrefix={props.headerTestId}
+                    />
                     <View
                         style={[
                             styles.headerChevron,

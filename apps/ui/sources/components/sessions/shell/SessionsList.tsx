@@ -2053,6 +2053,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                     title={title}
                     headerKind={item.headerKind}
                     collapsed={isCollapsed}
+                    hasCollapsedWarning={item.collapsedHasWarning}
+                    hasCollapsedFailed={item.collapsedHasFailed}
                     onPress={() => handleToggleCollapse(collapseKey)}
                     headerTestId={headerTestId}
                 />

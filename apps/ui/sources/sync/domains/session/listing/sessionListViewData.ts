@@ -43,6 +43,9 @@ export type SessionListViewItem =
         sessionCount?: number;
         /** Set only on a collapsed header: how many session rows its collapse hides. */
         collapsedSessionCount?: number;
+        /** Set only on a collapsed header: a hidden session failed (red) or needs permission or an answer (yellow). */
+        collapsedHasFailed?: boolean;
+        collapsedHasWarning?: boolean;
         workspaceScopeHint?: Readonly<{ serverId: string; machineId: string; rootPath: string }> | null;
         seedSessionId?: string | null;
         serverId?: string;

@@ -1,4 +1,6 @@
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
+import { getSessionStatus } from '@/utils/sessions/sessionUtils';
+import { deriveSessionListRowAttention } from './row/buildSessionListRowModel';
 
 const SECTION_HEADER_KINDS = new Set(['active', 'inactive', 'pinned']);
 
@@ -58,7 +60,23 @@ export function filterCollapsedSessionListItems(
     const collapsedFolderIds = new Set<string>();
     // Sessions hidden under each collapsed header, keyed by that header's collapse key, so it can show a count.
     const hiddenCounts = new Map<string, number>();
-    const bump = (key: string) => hiddenCounts.set(key, (hiddenCounts.get(key) ?? 0) + 1);
+    const hiddenAttention = new Map<string, { failed: boolean; warning: boolean }>();
+    const nowMs = Date.now();
+    const bump = (key: string, hidden: Extract<SessionListViewItem, { type: 'session' }>) => {
+        hiddenCounts.set(key, (hiddenCounts.get(key) ?? 0) + 1);
+        // Only red (failed) and yellow (needs permission or an answer) are surfaced on a collapsed heading.
+        const attention = deriveSessionListRowAttention({
+            session: hidden.session,
+            state: {},
+            sessionState: getSessionStatus(hidden.session, nowMs).state,
+            backgroundWorkAttentionMode: undefined,
+        }).attentionState;
+        const failed = attention === 'failed';
+        const warning = attention === 'permission_required' || attention === 'action_required';
+        if (!failed && !warning) return;
+        const current = hiddenAttention.get(key) ?? { failed: false, warning: false };
+        hiddenAttention.set(key, { failed: current.failed || failed, warning: current.warning || warning });
+    };
     let sectionKey = '';
     const folderKeyById = new Map<string, string>();
     const folderParentById = new Map<string, string | null>();
@@ -116,7 +134,7 @@ export function filterCollapsedSessionListItems(
 
         if (skipUntilNextSection) {
             ensureResult(index);
-            bump(sectionKey);
+            bump(sectionKey, item);
             continue;
         }
 
@@ -132,10 +150,10 @@ export function filterCollapsedSessionListItems(
                 // Count it for every collapsed folder above it, so a parent folder includes its subfolders.
                 for (let id: string | null = folderId; id; id = folderParentById.get(id) ?? null) {
                     const key = folderKeyById.get(id);
-                    if (key && keys[key]) bump(key);
+                    if (key && keys[key]) bump(key, item);
                 }
             } else {
-                bump(isProjectRow ? resolveProjectCollapseKey(groupKey, item.section) : groupKey);
+                bump(isProjectRow ? resolveProjectCollapseKey(groupKey, item.section) : groupKey, item);
             }
             continue;
         }
@@ -152,6 +170,13 @@ export function filterCollapsedSessionListItems(
         const collapsed = isProject ? isProjectGroupCollapsed(keys, item.groupKey!, item.section) : Boolean(keys[key]);
         if (!collapsed) return item;
         const collapsedSessionCount = hiddenCounts.get(key) ?? 0;
-        return item.collapsedSessionCount === collapsedSessionCount ? item : { ...item, collapsedSessionCount };
+        const attention = hiddenAttention.get(key);
+        const collapsedHasFailed = attention?.failed === true;
+        const collapsedHasWarning = attention?.warning === true;
+        return item.collapsedSessionCount === collapsedSessionCount
+            && Boolean(item.collapsedHasFailed) === collapsedHasFailed
+            && Boolean(item.collapsedHasWarning) === collapsedHasWarning
+            ? item
+            : { ...item, collapsedSessionCount, collapsedHasFailed, collapsedHasWarning };
     });
 }

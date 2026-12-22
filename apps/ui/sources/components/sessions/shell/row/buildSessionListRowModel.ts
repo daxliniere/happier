@@ -17,6 +17,7 @@ import type { Session } from '@/sync/domains/state/storageTypes';
 import {
     getSessionName,
     getSessionStatus,
+    type SessionStatus,
     getSessionSubtitle,
 } from '@/utils/sessions/sessionUtils';
 import {
@@ -281,6 +282,50 @@ function resolveRowSubtitle(input: Readonly<{
     };
 }
 
+/**
+ * The one owner of a session row's attention state, shared by the row model and by the collapsed-heading
+ * summary so a collapsed heading's red and yellow dots always agree with the rows it hides.
+ */
+export function deriveSessionListRowAttention(input: Readonly<{
+    session: SessionStatusSource;
+    state: Partial<SessionListRowStateSnapshot>;
+    sessionState: SessionStatus['state'];
+    backgroundWorkAttentionMode: SessionListRowPresentationSettings['backgroundWorkAttentionMode'];
+}>) {
+    const { session: resolvedSession, state, sessionState, backgroundWorkAttentionMode } = input;
+    const settings = { backgroundWorkAttentionMode };
+    const status = { state: sessionState };
+    const pendingCount = readPendingCount(state, resolvedSession);
+    const pendingBlockedCount = readPendingBlockedCount(state, resolvedSession);
+    const hasUnreadMessages = resolveHasUnreadMessages(state, resolvedSession);
+    const attentionState = deriveSessionListAttentionState({
+        hasUnreadMessages,
+        pendingCount,
+        pendingBlockedCount,
+        sessionState: status.state,
+        backgroundWorkAttentionMode: settings.backgroundWorkAttentionMode,
+        runtimeActivityState: resolvedSession.runtimeActivityState,
+        runtimeActivityActiveCount: resolvedSession.runtimeActivityActiveCount,
+        latestTurnStatus: resolvedSession.latestTurnStatus ?? null,
+        latestTurnStatusObservedAt: normalizeFiniteTimestamp(resolvedSession.latestTurnStatusObservedAt),
+        lastRuntimeIssue: resolvedSession.lastRuntimeIssue ?? null,
+        seq: normalizeFiniteTimestamp(resolvedSession.seq),
+        meaningfulActivityAt: resolveMeaningfulActivityAt(state, resolvedSession),
+        latestReadyEventSeq:
+            state.messages?.latestReadyEventSeq
+            ?? (resolvedSession as Session).latestReadyEventSeq
+            ?? (resolvedSession as SessionListRenderableSession).latestReadyEventSeq
+            ?? null,
+        latestReadyEventAt:
+            state.messages?.latestReadyEventAt
+            ?? (resolvedSession as Session).latestReadyEventAt
+            ?? (resolvedSession as SessionListRenderableSession).latestReadyEventAt
+            ?? null,
+        lastViewedSessionSeq: resolveLastViewedSessionSeq(resolvedSession) ?? null,
+    });
+    return { pendingCount, pendingBlockedCount, hasUnreadMessages, attentionState };
+}
+
 export function buildSessionListRowModel(input: BuildSessionListRowModelInput): SessionListRowModel {
     const { item, settings } = input;
     const appearanceColor = resolveEffectiveSessionAppearanceColor({ sessionColor: input.state?.appearanceColor });
@@ -304,33 +349,11 @@ export function buildSessionListRowModel(input: BuildSessionListRowModelInput): 
         workingTextMode: settings.workingTextMode,
         statusColors: settings.statusColors,
     });
-    const pendingCount = readPendingCount(input.state ?? {}, resolvedSession);
-    const pendingBlockedCount = readPendingBlockedCount(input.state ?? {}, resolvedSession);
-    const hasUnreadMessages = resolveHasUnreadMessages(input.state ?? {}, resolvedSession);
-    const attentionState = deriveSessionListAttentionState({
-        hasUnreadMessages,
-        pendingCount,
-        pendingBlockedCount,
+    const { pendingCount, pendingBlockedCount, hasUnreadMessages, attentionState } = deriveSessionListRowAttention({
+        session: resolvedSession,
+        state: input.state ?? {},
         sessionState: status.state,
         backgroundWorkAttentionMode: settings.backgroundWorkAttentionMode,
-        runtimeActivityState: resolvedSession.runtimeActivityState,
-        runtimeActivityActiveCount: resolvedSession.runtimeActivityActiveCount,
-        latestTurnStatus: resolvedSession.latestTurnStatus ?? null,
-        latestTurnStatusObservedAt: normalizeFiniteTimestamp(resolvedSession.latestTurnStatusObservedAt),
-        lastRuntimeIssue: resolvedSession.lastRuntimeIssue ?? null,
-        seq: normalizeFiniteTimestamp(resolvedSession.seq),
-        meaningfulActivityAt: resolveMeaningfulActivityAt(input.state ?? {}, resolvedSession),
-        latestReadyEventSeq:
-            input.state?.messages?.latestReadyEventSeq
-            ?? (resolvedSession as Session).latestReadyEventSeq
-            ?? (resolvedSession as SessionListRenderableSession).latestReadyEventSeq
-            ?? null,
-        latestReadyEventAt:
-            input.state?.messages?.latestReadyEventAt
-            ?? (resolvedSession as Session).latestReadyEventAt
-            ?? (resolvedSession as SessionListRenderableSession).latestReadyEventAt
-            ?? null,
-        lastViewedSessionSeq: resolveLastViewedSessionSeq(resolvedSession) ?? null,
     });
     const derivedRowAttentionState = resolveSessionRowAttentionState(attentionState);
     // Retained working placement holds the session in the working group while
