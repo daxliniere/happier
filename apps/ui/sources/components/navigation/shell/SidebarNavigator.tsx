@@ -297,7 +297,7 @@ export const SidebarNavigator = React.memo(() => {
                         paddingLeft: insetSplit.sidebar.padding,
                         flexShrink: 0,
                         position: 'relative',
-                        zIndex: sidebarResizeHandleActive ? 3 : undefined,
+                        zIndex: sidebarResizeHandleActive ? 3 : 1,
                         backgroundColor: insetSplit.sidebar.padding > 0 ? theme.colors.background.canvas : undefined,
                     }}
                 >

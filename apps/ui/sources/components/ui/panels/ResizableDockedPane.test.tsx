@@ -482,6 +482,24 @@ describe('ResizableDockedPane (grab point)', () => {
         expect(typeof handleStyle.height).toBe('number');
     });
 
+    it('places the right-edge grab point wholly outside the pane, in the gutter beyond it', async () => {
+        const { ResizableDockedPane } = await import('./ResizableDockedPane');
+
+        const { tree } = await renderScreen(<ResizableDockedPane
+                    widthPx={320}
+                    minWidthPx={200}
+                    maxWidthPx={480}
+                    resizeEdge="right"
+                    onCommitWidthPx={vi.fn()}
+                >
+                    <ViewStub />
+                </ResizableDockedPane>);
+
+        const handleStyle = findFirstByType(tree, 'Pressable')!.props.style;
+        expect(handleStyle.left).toBe('100%');
+        expect(handleStyle.right).toBeUndefined();
+    });
+
     it('reports when the grab point is hovered or held so the owner can raise its draw order', async () => {
         const onResizeHandleActiveChange = vi.fn();
         const { ResizableDockedPane } = await import('./ResizableDockedPane');

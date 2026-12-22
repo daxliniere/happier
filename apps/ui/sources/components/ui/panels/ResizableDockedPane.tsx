@@ -81,7 +81,7 @@ export const ResizableDockedPane = React.memo((props: ResizableDockedPaneProps) 
                         position: 'absolute',
                         ...(resizeEdge === 'left'
                             ? { left: -(RESIZE_HANDLE_HIT_WIDTH - RESIZE_HANDLE_WIDTH) / 2 }
-                            : { right: -(RESIZE_HANDLE_HIT_WIDTH - RESIZE_HANDLE_WIDTH) / 2 }),
+                            : { left: '100%' }),
                         top: '50%',
                         transform: [{ translateY: -RESIZE_HANDLE_HIT_HEIGHT / 2 }],
                         width: RESIZE_HANDLE_HIT_WIDTH,
