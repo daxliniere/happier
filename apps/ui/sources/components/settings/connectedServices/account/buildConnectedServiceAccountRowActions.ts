@@ -1,8 +1,5 @@
 import type { ItemAction } from '@/components/ui/lists/itemActions';
-import {
-    isConnectedServiceCredentialHealthStatusUsable,
-    type ConnectedServiceCredentialHealthStatusV1,
-} from '@happier-dev/protocol';
+import type { ConnectedServiceCredentialHealthStatusV1 } from '@happier-dev/protocol';
 import { t } from '@/text';
 
 /**
@@ -40,10 +37,10 @@ export function buildConnectedServiceAccountRowActions(params: Readonly<{
     onReplaceToken?: () => void;
     /** Re-run the OAuth connect flow (oauth accounts only). */
     onReconnect?: () => void;
-    /** Disconnect / remove the credential (always offered, including when re-auth is needed). */
+    /** Disconnect / remove the credential (always offered, including when re-auth is needed). Labelled Remove because it deletes the stored profile. */
     onDisconnect?: () => void;
 }>): ItemAction[] {
-    const { kind, status } = params;
+    const { kind } = params;
     const actions: ItemAction[] = [];
 
     if (params.onOpen) {
@@ -81,7 +78,7 @@ export function buildConnectedServiceAccountRowActions(params: Readonly<{
     if (params.onDisconnect) {
         actions.push({
             id: 'disconnect',
-            title: isConnectedServiceCredentialHealthStatusUsable(status) ? t('modals.disconnect') : t('common.remove'),
+            title: t('common.remove'),
             icon: 'trash',
             destructive: true,
             onPress: params.onDisconnect,
