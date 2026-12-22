@@ -35,12 +35,22 @@ export type MarkdownSourceRangeLayoutObserver = Readonly<{
     onLayout: (range: MarkdownSourceRangeAction, layout: Readonly<{ y: number; height: number }>) => void;
 }>;
 
+export type MarkdownInlineCodeAction = Readonly<{
+    id: string;
+    label: string;
+    onPress: () => void;
+}>;
+
+/** Resolves extra actions for a double-clicked inline code span; null or empty means "just copy". */
+export type MarkdownInlineCodeActionsResolver = (text: string) => Promise<readonly MarkdownInlineCodeAction[] | null>;
+
 export const MarkdownView = React.memo((props: {
     testID?: string;
     markdown: string;
     onOptionPress?: (option: Option) => void;
     onOptionLongPress?: OptionLongPressHandler;
     onLinkPress?: (url: string) => boolean | void;
+    resolveInlineCodeActions?: MarkdownInlineCodeActionsResolver;
     textStyle?: StyleProp<TextStyle>;
     selectable?: boolean;
     profile?: MarkdownRenderingProfile;
@@ -72,6 +82,7 @@ export const MarkdownView = React.memo((props: {
             onOptionPress={props.onOptionPress}
             onOptionLongPress={props.onOptionLongPress}
             onLinkPress={props.onLinkPress}
+            resolveInlineCodeActions={props.resolveInlineCodeActions}
             textStyle={props.textStyle}
             selectable={selectable}
             profile={profile}
