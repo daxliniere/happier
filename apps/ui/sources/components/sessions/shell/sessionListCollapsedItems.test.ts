@@ -71,10 +71,10 @@ describe('filterCollapsedSessionListItems collapsed counts', () => {
     it('reports how many sessions a collapsed project or section hides', () => {
         const items: SessionListViewItem[] = [
             { type: 'header', headerKind: 'active', title: 'Active', groupKey: 'active:server-a', serverId: 'server-a' },
-            { type: 'header', headerKind: 'project', title: 'Happier', groupKey: 'project-a', serverId: 'server-a' },
+            { type: 'header', headerKind: 'project', title: 'Happier', groupKey: 'project-a', section: 'active', serverId: 'server-a' },
             session('a', 'project-a', null, 0),
             session('b', 'project-a', null, 0),
-            { type: 'header', headerKind: 'project', title: 'Other', groupKey: 'project-b', serverId: 'server-a' },
+            { type: 'header', headerKind: 'project', title: 'Other', groupKey: 'project-b', section: 'active', serverId: 'server-a' },
             session('c', 'project-b', null, 0),
         ];
         const projectCollapsed = filterCollapsedSessionListItems(items, { 'project-a': true });
@@ -95,5 +95,40 @@ describe('filterCollapsedSessionListItems collapsed counts', () => {
             session('c', child, 'child', 2),
         ];
         expect(headerOf(filterCollapsedSessionListItems(items, { [parent]: true }), 'Parent').collapsedSessionCount).toBe(2);
+    });
+});
+
+describe('filterCollapsedSessionListItems project headers shared by Active and Inactive', () => {
+    const inactive = (id: string, groupKey: string) => ({ ...session(id, groupKey, null, 0), section: 'inactive' as const });
+    const build = (): SessionListViewItem[] => [
+        { type: 'header', headerKind: 'active', title: 'Active', serverId: 'server-a' },
+        { type: 'header', headerKind: 'project', title: 'Happier', groupKey: 'project-a', section: 'active', serverId: 'server-a' },
+        session('a1', 'project-a', null, 0),
+        session('a2', 'project-a', null, 0),
+        { type: 'header', headerKind: 'inactive', title: 'Inactive', serverId: 'server-a' },
+        { type: 'header', headerKind: 'project', title: 'Happier', groupKey: 'project-a', section: 'inactive', serverId: 'server-a' },
+        inactive('i1', 'project-a'),
+        inactive('i2', 'project-a'),
+        inactive('i3', 'project-a'),
+    ];
+    const counts = (items: SessionListViewItem[]) => items
+        .filter((item): item is Extract<SessionListViewItem, { type: 'header' }> => item.type === 'header' && item.headerKind === 'project')
+        .map((item) => item.collapsedSessionCount);
+
+    it('collapses only the section that was toggled and counts it alone', () => {
+        const activeOnly = filterCollapsedSessionListItems(build(), { 'project-a@active': true });
+        expect(activeOnly.filter((item) => item.type === 'session')).toHaveLength(3);
+        expect(counts(activeOnly)).toEqual([2, undefined]);
+        const inactiveOnly = filterCollapsedSessionListItems(build(), { 'project-a@inactive': true });
+        expect(inactiveOnly.filter((item) => item.type === 'session')).toHaveLength(2);
+        expect(counts(inactiveOnly)).toEqual([undefined, 3]);
+    });
+
+    it('still honours a collapse stored under the bare group key in both sections', () => {
+        expect(counts(filterCollapsedSessionListItems(build(), { 'project-a': true }))).toEqual([2, 3]);
+    });
+
+    it('lets an explicit section expand override a bare legacy collapse', () => {
+        expect(counts(filterCollapsedSessionListItems(build(), { 'project-a': true, 'project-a@active': false }))).toEqual([undefined, 3]);
     });
 });

@@ -12,6 +12,25 @@ function readParentFolderId(item: Extract<SessionListViewItem, { type: 'header' 
     return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null;
 }
 
+/**
+ * Project headers are emitted once per section (Active, Inactive) with the same group key, so a project's collapse
+ * state is stored per section: `<groupKey>@<section>`. A collapse stored before that split, under the bare group key,
+ * still applies to every section until the header is toggled again.
+ */
+export function resolveProjectCollapseKey(groupKey: string, section: string | null | undefined): string {
+    return section ? `${groupKey}@${section}` : groupKey;
+}
+
+export function isProjectGroupCollapsed(
+    keys: Readonly<Record<string, boolean>> | null | undefined,
+    groupKey: string,
+    section: string | null | undefined,
+): boolean {
+    if (!keys) return false;
+    const scoped = keys[resolveProjectCollapseKey(groupKey, section)];
+    return scoped ?? Boolean(keys[groupKey]);
+}
+
 export function countCollapsedSessionListGroups(keys: Readonly<Record<string, boolean>> | null | undefined): number {
     if (!keys) return 0;
     let groups = 0;
@@ -103,7 +122,11 @@ export function filterCollapsedSessionListItems(
 
         const groupKey = item.groupKey ?? '';
         const folderId = readFolderId(item);
-        if ((folderId && collapsedFolderIds.has(folderId)) || (groupKey && keys[groupKey])) {
+        const isProjectRow = item.groupKind === 'project';
+        const groupCollapsed = Boolean(groupKey) && (isProjectRow
+            ? isProjectGroupCollapsed(keys, groupKey, item.section)
+            : Boolean(keys[groupKey]));
+        if ((folderId && collapsedFolderIds.has(folderId)) || groupCollapsed) {
             ensureResult(index);
             if (folderId && collapsedFolderIds.has(folderId)) {
                 // Count it for every collapsed folder above it, so a parent folder includes its subfolders.
@@ -112,7 +135,7 @@ export function filterCollapsedSessionListItems(
                     if (key && keys[key]) bump(key);
                 }
             } else {
-                bump(groupKey);
+                bump(isProjectRow ? resolveProjectCollapseKey(groupKey, item.section) : groupKey);
             }
             continue;
         }
@@ -122,8 +145,12 @@ export function filterCollapsedSessionListItems(
     if (result === undefined) return items as SessionListViewItem[];
     return result.map((item) => {
         if (item.type !== 'header') return item;
-        const key = item.groupKey || `${item.headerKind ?? ''}:${item.serverId ?? 'local'}`;
-        if (!keys[key]) return item;
+        const isProject = item.headerKind === 'project' && Boolean(item.groupKey);
+        const key = isProject
+            ? resolveProjectCollapseKey(item.groupKey!, item.section)
+            : item.groupKey || `${item.headerKind ?? ''}:${item.serverId ?? 'local'}`;
+        const collapsed = isProject ? isProjectGroupCollapsed(keys, item.groupKey!, item.section) : Boolean(keys[key]);
+        if (!collapsed) return item;
         const collapsedSessionCount = hiddenCounts.get(key) ?? 0;
         return item.collapsedSessionCount === collapsedSessionCount ? item : { ...item, collapsedSessionCount };
     });
