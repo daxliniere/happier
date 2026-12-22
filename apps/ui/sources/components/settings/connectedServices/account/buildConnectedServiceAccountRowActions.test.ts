@@ -16,4 +16,18 @@ describe('buildConnectedServiceAccountRowActions', () => {
 
         expect(actions.some((action) => action.id === 'disconnect')).toBe(true);
     });
+
+    it.each(['needs_reauth', null] as const)(
+        'keeps disconnect available next to reconnect when the status is %s',
+        (status) => {
+            const actions = buildConnectedServiceAccountRowActions({
+                kind: 'oauth',
+                status,
+                onReconnect: vi.fn(),
+                onDisconnect: vi.fn(),
+            });
+
+            expect(actions.map((action) => action.id)).toEqual(['reconnect', 'disconnect']);
+        },
+    );
 });
