@@ -841,7 +841,7 @@ describe('ApiSessionClient durable mutation outbox', () => {
     let serverVersion = 0;
     const failAcknowledgement = createDeferred<void>();
     const automatic = { tool: 'Write', arguments: { path: 'private-automatic' }, createdAt: 1_000, completedAt: 1_000,
-      kind: 'permission', status: 'approved', decision: 'approved' };
+      kind: 'permission', status: 'approved', decision: 'approved', decidedBy: 'automatic' };
     const makeSocket = () => createApiSessionSocketStub({ connected: true, emitWithAck: async (event, payload) => {
       if (event === 'ping') return { v: 1 };
       if (event !== 'update-state') return { ok: true };
