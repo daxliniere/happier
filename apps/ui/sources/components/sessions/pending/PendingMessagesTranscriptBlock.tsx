@@ -53,6 +53,7 @@ import { useServerFeaturesSnapshotForServerId } from '@/sync/domains/features/fe
 import { resolvePendingInputServerWireMode } from '@/sync/engine/pending/pendingInputServerWireContract';
 import { resolvePreferredServerIdForSessionId } from '@/sync/runtime/orchestration/serverScopedRpc/resolvePreferredServerIdForSessionId';
 import { Icon, type IconName } from '@/components/ui/icons/Icon';
+import { PressableSurface } from '@/components/ui/interaction/PressableSurface';
 import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyFeedback';
 import { setClipboardStringSafe } from '@/utils/ui/clipboard';
 import { SessionMessageMedia } from '@/components/sessions/sessionMedia/SessionMessageMedia';
@@ -1416,11 +1417,12 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
                                     />
                                 ) : null}
                                 trailingAccessory={canRemoveTopPendingMessage ? (
-                                    <Pressable
+                                    <PressableSurface
                                         testID="pendingMessages.deleteNext"
                                         onPress={handleRemoveTopPendingMessage}
                                         accessibilityRole="button"
                                         accessibilityLabel={t('session.pendingMessages.removeConfirm.actionLabel')}
+                                        webTooltip={t('session.pendingMessages.removeConfirm.actionLabel')}
                                         hitSlop={10}
                                         style={({ pressed }) => [
                                             styles.headerDeleteAction,
@@ -1428,7 +1430,7 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
                                         ]}
                                     >
                                         <Icon name="trash" size={16} color={theme.colors.text.secondary} />
-                                    </Pressable>
+                                    </PressableSurface>
                                 ) : null}
                                 padding="none"
                                 chipChrome="minimal"
@@ -1604,7 +1606,7 @@ function IconAction(props: {
             ? theme.colors.state.success.foreground
             : theme.colors.text.secondary;
     return (
-        <Pressable
+        <PressableSurface
             testID={props.testID}
             onPress={props.onPress}
             disabled={props.disabled === true}
@@ -1612,18 +1614,19 @@ function IconAction(props: {
             accessibilityRole="button"
             accessibilityLabel={props.accessibilityLabel}
             accessibilityState={props.disabled === true ? { disabled: true } : undefined}
+            webTooltip={props.accessibilityLabel}
+            focusRingRadius={6}
             style={({ pressed }) => ({
                 padding: 2,
                 borderRadius: 6,
                 alignItems: 'center',
                 justifyContent: 'center',
-                backgroundColor: pressed && props.disabled !== true ? theme.colors.surface.pressedOverlay : 'transparent',
                 opacity: props.disabled === true ? 0.35 : pressed ? 1 : 0.65,
                 ...(Platform.OS === 'web' ? { cursor: 'pointer' as const } : null),
             })}
         >
             <Icon name={props.icon} size={14} color={tint} />
-        </Pressable>
+        </PressableSurface>
     );
 }
 
