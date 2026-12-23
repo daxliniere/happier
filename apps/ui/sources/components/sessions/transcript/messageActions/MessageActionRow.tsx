@@ -4,6 +4,7 @@ import { StyleSheet } from 'react-native-unistyles';
 
 import { Text } from '@/components/ui/text/Text';
 
+import { MessageTimestamp, type MessageReferenceTarget } from './MessageTimestamp';
 import { RowActionRevealSlot } from './RowActionRevealSlot';
 
 /**
@@ -25,6 +26,8 @@ export function MessageActionRow(props: Readonly<{
     onActionsFocus?: () => void;
     onActionsBlur?: () => void;
     timestampText: string | null;
+    /** The message a double-click on the timestamp copies a reference to. */
+    referenceTarget?: MessageReferenceTarget;
 }>): React.ReactElement {
     const hasTimestamp = typeof props.timestampText === 'string' && props.timestampText.length > 0;
     return (
@@ -38,15 +41,12 @@ export function MessageActionRow(props: Readonly<{
             testID={`transcript-message-actions-row:${props.messageId}`}
         >
             {hasTimestamp ? (
-                <Text
-                    testID={`transcript-message-timestamp:${props.messageId}`}
-                    style={[
-                        styles.timestampText,
-                        props.invertTimestampAndActions ? styles.timestampTextInverted : null,
-                    ]}
-                >
-                    {props.timestampText}
-                </Text>
+                <MessageTimestamp
+                    messageId={props.messageId}
+                    text={props.timestampText!}
+                    inverted={props.invertTimestampAndActions}
+                    referenceTarget={props.referenceTarget}
+                />
             ) : null}
             {props.pinAction ? (
                 <RowActionRevealSlot
@@ -84,15 +84,5 @@ const styles = StyleSheet.create((theme) => ({
     },
     containerWebPointerEvents: {
         pointerEvents: 'box-none',
-    },
-    timestampText: {
-        color: theme.colors.text.tertiary,
-        fontSize: 11,
-        lineHeight: 16,
-        marginRight: 8,
-    },
-    timestampTextInverted: {
-        marginLeft: 12,
-        marginRight: 0,
     },
 }));
