@@ -5794,6 +5794,9 @@ export const pl: TranslationStructure = {
     },
     toolCalls: "Wywołania narzędzi",
     toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} więcej…`,
+    modelChange: {
+      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Ta sesja została przełączona z ${from_} na ${to}`,
+    },
     agentContinuation: {
       currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Prowadzi tę sesję.`,
       currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Ostatnio używany przez tę sesję.`,

@@ -1498,6 +1498,14 @@ export {
   type SessionAgentTransitionDividerV1,
 } from './sessionAgentTransitionDivider.js';
 export {
+  SESSION_MODEL_CHANGE_SIDECAR_KEY,
+  SessionModelChangeV1Schema,
+  buildSessionModelChangeEvent,
+  readSessionModelChangeV1,
+  type SessionModelChangeEvent,
+  type SessionModelChangeV1,
+} from './sessionModelChange.js';
+export {
   ComposerAgentContinuationIntentV1Schema,
   SESSION_AGENT_TRANSITION_CURRENT_VIEW_COMMITTED_CODES_V1,
   SESSION_AGENT_TRANSITION_ERROR_CODES_V1,

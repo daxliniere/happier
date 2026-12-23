@@ -5594,6 +5594,9 @@ export const zhHans: TranslationStructure = {
     },
     toolCalls: "工具调用",
     toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} 更多…`,
+    modelChange: {
+      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `此会话已从 ${from_} 切换到 ${to}`,
+    },
     agentContinuation: {
       currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。正在运行此会话。`,
       currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。此会话上次使用。`,

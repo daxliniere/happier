@@ -5440,6 +5440,9 @@ deps: {
         },
         toolCalls: 'Crides d’eines',
         toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} més…`,
+        modelChange: {
+            dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Aquesta sessió ha canviat de ${from_} a ${to}`,
+        },
         agentContinuation: {
             currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Executant aquesta sessió.`,
             currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Utilitzat per última vegada en aquesta sessió.`,

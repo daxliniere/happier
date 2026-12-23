@@ -5445,6 +5445,9 @@ export const en = {
         },
         toolCalls: 'Tool calls',
         toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} more…`,
+        modelChange: {
+            dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Switched this Session from ${from_} to ${to}`,
+        },
         agentContinuation: {
             currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Running this Session.`,
             currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Last used by this Session.`,

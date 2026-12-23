@@ -1,6 +1,8 @@
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { buildSessionModelChangeEvent } from '@happier-dev/protocol';
+
 import { renderScreen } from '@/dev/testkit';
 import { t } from '@/text';
 import type { AgentEvent } from '@/sync/typesRaw';
@@ -164,6 +166,22 @@ describe('Agent transition divider', () => {
 
         expect(screen.findByTestId('transcript-agent-transition-divider-chip')?.props.accessibilityLabel)
             .toContain(sentence(CLAUDE, CODEX));
+    });
+
+    it('renders a model change as the same separator, naming both models without any Agent logo', async () => {
+        const screen = await renderScreen(
+            <TranscriptEventRow event={{
+                ...buildSessionModelChangeEvent({
+                    fromModelId: 'claude-opus-4-8', fromLabel: 'Opus 4.8',
+                    toModelId: 'claude-fable-5', toLabel: 'Fable 5',
+                }),
+            }} />,
+        );
+
+        const title = t('session.modelChange.dividerTitle', { from: 'Opus 4.8', to: 'Fable 5' });
+        const run = titleRun(screen.findByTestId('transcript-model-change-divider-title'));
+        expect(run.join(' ')).toBe(title);
+        expect(screen.findByTestId('transcript-model-change-divider-chip')?.props.accessibilityLabel).toBe(title);
     });
 
     it('leaves an ordinary informational message on the generic arm', async () => {
