@@ -589,7 +589,8 @@ Each profile detail view lets you:
 Usage is re-checked automatically. When a session's turn ends, the connected
 accounts it ran on are re-checked straight away, because a turn is when their usage changes. Each
 account is re-checked this way at most once every five minutes, so a run of short turns does not
-provoke the provider's rate limits. While
+provoke the provider's rate limits. Claude accounts are re-checked this way at most once every
+30 minutes, because Claude often refuses usage requests. While
 the app is open, every account is also re-checked every three hours, to catch use
 outside Happier; change this under **Settings → Usage → Usage auto-refresh (minutes)**. That
 three-hourly check also checks used-up accounts, so a reset applied directly at the provider can be
