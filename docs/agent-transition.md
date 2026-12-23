@@ -395,6 +395,20 @@ Preview outcomes: `rebuilt` (with `briefText`), `empty` (nothing was carried
 over), `unavailable` with `unsupported_session` (not retryable) or
 `source_unreadable`.
 
+### Model changes within one Agent
+
+Moving to another model of the *same* Agent is not a transition: no process is
+replaced and no context is handed over. It is shown with the same separator row,
+without Agent marks or a card, from a `sessionModelChangeV1` sidecar on the
+`type:'message'` arm (`packages/protocol/src/sessionModelChange.ts`). It uses no
+reserved localId and has no attention exemption.
+
+`createSessionModelChangeNotifier`
+(`apps/cli/src/agent/runtime/session/models/modelChangeNotice.ts`) is the one
+place that decides whether a model changed. Each runtime feeds it the model the
+provider actually used, and names the model the session last ran on when it
+resumes, so a model picked while the session was stopped is announced too.
+
 ## Client behaviour
 
 - The picker is the running Session's Agent/engine picker in the composer. Each

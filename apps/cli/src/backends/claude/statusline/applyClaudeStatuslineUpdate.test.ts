@@ -174,12 +174,58 @@ describe('createClaudeStatuslineApplier', () => {
       provider: 'claude',
       currentModelId: 'claude-opus-4-8',
     });
-    expect(fixture.getSessionEventCalls()).toEqual([
-      {
-        event: { type: 'message', message: 'Model changed to Opus 4.8' },
-        id: 'claude:model-changed:claude-fable-5:claude-opus-4-8',
-      },
+    expect(fixture.getSessionEventCalls().map(({ event }) => event)).toEqual([
+      expect.objectContaining({
+        type: 'message',
+        message: 'Model changed to Opus 4.8',
+        sessionModelChangeV1: {
+          v: 1,
+          fromModelId: 'claude-fable-5', fromLabel: 'Fable 5',
+          toModelId: 'claude-opus-4-8', toLabel: 'Opus 4.8',
+        },
+      }),
     ]);
+  });
+
+  it('announces a repeated switch again instead of reusing an event identity the server drops', () => {
+    const fixture = createSessionFixture({ sessionId: 'claude-session-id' });
+    const applier = createClaudeStatuslineApplier({ logPrefix: '[test]' });
+    const fable = buildPayload({ model: { id: 'claude-fable-5', display_name: 'Fable 5' } });
+    const opus = buildPayload({ model: { id: 'claude-opus-4-8', display_name: 'Opus 4.8' } });
+
+    for (const payload of [fable, opus, fable, opus]) applier.apply(fixture.session, payload);
+
+    const calls = fixture.getSessionEventCalls();
+    expect(calls).toHaveLength(3);
+    const explicitIds = calls.flatMap(({ id }) => (id === undefined ? [] : [id]));
+    expect(new Set(explicitIds).size).toBe(explicitIds.length);
+  });
+
+  it('announces a model picked while stopped even though the published catalog already names it', () => {
+    const fixture = createSessionFixture({ sessionId: 'claude-session-id', metadata: createTestMetadata({
+      sessionModelsV1: {
+        v: 1, provider: 'claude', updatedAt: 1, currentModelId: 'claude-opus-4-8',
+        availableModels: [{ id: 'claude-opus-4-8', name: 'Opus 4.8' }, { id: 'claude-fable-5', name: 'Fable 5' }],
+      },
+      sessionAppliedModelV1: { v: 1, provider: 'claude', updatedAt: 2, modelId: 'claude-fable-5' },
+    }) });
+    const applier = createClaudeStatuslineApplier({ logPrefix: '[test]' });
+
+    applier.apply(fixture.session, buildPayload({ model: { id: 'claude-opus-4-8', display_name: 'Opus 4.8' } }));
+
+    expect(fixture.getSessionEventCalls().map(({ event }) => event)).toEqual([
+      expect.objectContaining({
+        sessionModelChangeV1: expect.objectContaining({ fromLabel: 'Fable 5', toLabel: 'Opus 4.8' }),
+      }),
+    ]);
+  });
+
+  it('does not announce the first observed model of a fresh session', () => {
+    const fixture = createSessionFixture({ sessionId: 'claude-session-id', metadata: createTestMetadata({
+      sessionModelsV1: { v: 1, provider: 'claude', updatedAt: 1, currentModelId: 'default', availableModels: [] },
+    }) });
+    createClaudeStatuslineApplier({ logPrefix: '[test]' }).apply(fixture.session, buildPayload());
+    expect(fixture.getSessionEventCalls()).toEqual([]);
   });
 
   it('ignores payloads from a foreign Claude session', () => {

@@ -71,15 +71,16 @@ export type AgentTransitionTitlePart =
 export function buildAgentTransitionTitleParts(params: Readonly<{
     from: AgentTransitionTitleAgent;
     to: AgentTransitionTitleAgent;
+    /** The localized sentence; the model-change divider supplies its own. */
+    sentence?: (names: { from: string; to: string }) => string;
 }>): readonly AgentTransitionTitlePart[] {
-    const probed = t('session.agentContinuation.dividerTitle', { from: FROM_PROBE, to: TO_PROBE });
+    const sentence = params.sentence
+        ?? ((names: { from: string; to: string }) => t('session.agentContinuation.dividerTitle', names));
+    const probed = sentence({ from: FROM_PROBE, to: TO_PROBE });
     if (!probed.includes(FROM_PROBE) || !probed.includes(TO_PROBE)) {
         return [{
             kind: 'prose',
-            text: t('session.agentContinuation.dividerTitle', {
-                from: params.from.label,
-                to: params.to.label,
-            }),
+            text: sentence({ from: params.from.label, to: params.to.label }),
         }];
     }
 

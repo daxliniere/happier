@@ -5424,6 +5424,9 @@ export const de: TranslationStructure = {
         },
         toolCalls: 'Tool-Aufrufe',
         toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} weitere…`,
+        modelChange: {
+            dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Diese Session wurde gewechselt von ${from_} zu ${to}`,
+        },
         agentContinuation: {
             currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Führt diese Session aus.`,
             currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Zuletzt von dieser Session genutzt.`,

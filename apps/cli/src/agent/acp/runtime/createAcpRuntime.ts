@@ -106,7 +106,7 @@ import {
   type NormalizedAcpPlanSnapshot,
 } from '@/agent/acp/plans';
 import { applyProviderSessionInfoUpdate } from '@/agent/acp/runtime/providerSessionInfoState';
-import { createAcpModelChangeNotifier } from '@/agent/acp/runtime/modelChangeNotice';
+import { createSessionModelChangeNotifier, readPublishedModelCatalog } from '@/agent/runtime/session/models/modelChangeNotice';
 import { createSessionMediaTurnState, type SessionMediaTurnState } from '@/agent/acp/runtime/sessionMediaTurnState';
 
 const ACP_FAILURE_TRACE_ENV = 'HAPPIER_ACP_FAILURE_TRACE';
@@ -672,17 +672,12 @@ export function createAcpRuntime(params: {
   let resetInProgress = false;
   let resetFlight: Promise<void> | null = null;
   let runtimeGeneration = 0;
-  const modelChangeNotifier = createAcpModelChangeNotifier({
-    announce: (message) => {
-      params.messageBuffer.addMessage(message, 'status');
-      params.session.sendSessionEvent?.({ type: 'message', message });
+  const modelChangeNotifier = createSessionModelChangeNotifier({
+    sendSessionEvent: (event) => {
+      params.messageBuffer.addMessage(event.message, 'status');
+      params.session.sendSessionEvent?.(event);
     },
-    readPublishedCatalog: () => {
-      const published = readNewestSessionModelsMetadataStateV1(
-        (params.session.getMetadataSnapshot?.() ?? null) as unknown as Record<string, unknown> | null,
-      );
-      return published?.provider === params.provider ? published.availableModels : null;
-    },
+    readPublishedCatalog: () => readPublishedModelCatalog(params.session.getMetadataSnapshot?.(), params.provider),
   });
   const assertRuntimeGeneration = (expectedGeneration: number): void => {
     if (runtimeGeneration === expectedGeneration) return;
@@ -2811,7 +2806,14 @@ export function createAcpRuntime(params: {
         };
         await applyStartupModelOverride();
         assertRuntimeGeneration(operationGeneration);
-        modelChangeNotifier.arm();
+        // A resumed session's published state still names the model it ran on before it stopped. The
+        // unavailable-model notice already explained a startup fallback, so that one is not repeated.
+        const startupFallbackApplied = startupModelIntent?.fallbackStatus === 'applied';
+        modelChangeNotifier.arm(
+          hasResumeIntent && !startupFallbackApplied && recordedModel?.provider === params.provider
+            ? recordedModel.currentModelId
+            : null,
+        );
         if (params.pendingQueue?.drainAfterStartOrLoad === true && opts.deferPendingDrain !== true) {
           const controller = new AbortController();
           startupDrainController = controller;

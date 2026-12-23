@@ -2548,12 +2548,18 @@ describe('createCodexAppServerRuntime', () => {
             sessionModelsV1: { currentModelId: 'gpt-5.4' },
         });
 
+        // The fallback is announced once, by its own notice.
+        expect(sendSessionEvent).toHaveBeenCalledTimes(1);
+
         // The user can still choose any offered model afterwards.
         await runtime.setSessionModel('gpt-5.4-mini');
         await runtime.sendPrompt('second');
         const secondTurn = (await readRequestLog(requestLogPath)).filter((entry) => entry.method === 'turn/start')[1];
         expect(secondTurn?.params).toMatchObject({ model: 'gpt-5.4-mini' });
-        expect(sendSessionEvent).toHaveBeenCalledTimes(1);
+        expect(sendSessionEvent).toHaveBeenCalledTimes(2);
+        expect(sendSessionEvent).toHaveBeenLastCalledWith(expect.objectContaining({
+            sessionModelChangeV1: expect.objectContaining({ fromModelId: 'gpt-5.4', toModelId: 'gpt-5.4-mini' }),
+        }));
     });
 
     it.each(['paginated', 'unavailable', 'hidden'] as const)(
@@ -8828,6 +8834,36 @@ describe('createCodexAppServerRuntime', () => {
                 }),
             ]),
         );
+    });
+
+    it('announces a model switch once, on the first turn that uses the new model', async () => {
+        const { root } = await createRuntimeFixture('happier-codex-app-server-runtime-model-change-notice-');
+        const sendSessionEvent = vi.fn();
+        const metadata = {
+            sessionAppliedModelV1: { v: 1, provider: 'codex', updatedAt: 1, modelId: 'gpt-5.4-mini' },
+        };
+        const runtime = createCodexAppServerRuntime({
+            directory: root,
+            onThinkingChange: vi.fn(),
+            session: { updateMetadata: vi.fn(), getMetadataSnapshot: () => metadata, sendSessionEvent } as any,
+        });
+        const changes = () => sendSessionEvent.mock.calls
+            .map(([event]) => event.sessionModelChangeV1)
+            .filter(Boolean)
+            .map(({ fromModelId, toModelId }) => ({ fromModelId, toModelId }));
+
+        await runtime.setSessionModel('gpt-5.4');
+        await runtime.startOrLoad({});
+        expect(changes()).toEqual([]);
+
+        // Picked while the session was stopped: the last applied model is the baseline.
+        await runtime.sendPrompt('first', { appliedModelId: 'gpt-5.4' } as any);
+        await runtime.sendPrompt('second', { appliedModelId: 'gpt-5.4' } as any);
+        expect(changes()).toEqual([{ fromModelId: 'gpt-5.4-mini', toModelId: 'gpt-5.4' }]);
+
+        await runtime.setSessionModel('gpt-5.6-sol');
+        await runtime.sendPrompt('third', { appliedModelId: 'gpt-5.6-sol' } as any);
+        expect(changes().slice(1)).toEqual([{ fromModelId: 'gpt-5.4', toModelId: 'gpt-5.6-sol' }]);
     });
 
     it('keeps Fast service tier for the first turn even when thread/start responds with serviceTier: null', async () => {

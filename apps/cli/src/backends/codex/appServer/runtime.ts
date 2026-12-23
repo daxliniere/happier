@@ -50,6 +50,11 @@ import {
     recordSessionTurnInProgress,
     surfacePrimarySessionRuntimeIssue,
 } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
+import {
+    createSessionModelChangeNotifier,
+    readLastAppliedModelId,
+    readPublishedModelCatalog,
+} from '@/agent/runtime/session/models/modelChangeNotice';
 import { notifyUnavailableSessionModel } from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
 import {
     resolveRecoverableTurnFailureRetryDecision,
@@ -1211,6 +1216,15 @@ export function createCodexAppServerRuntime(params: Readonly<{
     let currentModeId: string | null = null;
     let currentCollaborationMode: NonNullable<ReturnType<typeof resolveCodexAppServerCollaborationModeSelection>>['payload'] | null = null;
     let currentModelId: string | null = null;
+    const modelChangeNotifier = createSessionModelChangeNotifier({
+        sendSessionEvent: (event) => params.session.sendSessionEvent?.(event),
+        readPublishedCatalog: () => readPublishedModelCatalog(params.session.getMetadataSnapshot?.(), 'codex'),
+    });
+    const observeTurnModel = (modelId: string | null | undefined): void => {
+        // The first turn compares against the model this session last ran on, which may predate this process.
+        modelChangeNotifier.arm(readLastAppliedModelId(params.session.getMetadataSnapshot?.(), 'codex'));
+        modelChangeNotifier.observe(modelId);
+    };
     // Attach-time controls publication; the next turn waits for it so turn/start uses an offered model.
     let attachSessionControlsPublication: Promise<void> | null = null;
     let currentReasoningEffort: string | null = null;
@@ -1863,6 +1877,8 @@ export function createCodexAppServerRuntime(params: Readonly<{
         // picker and the runtime cannot disagree. Skip when the model changed meanwhile.
         if (!snapshot?.modelFallback || currentModelId !== requestedModelId || shouldPublish?.() === false) return;
         currentModelId = snapshot.modelFallback.modelId;
+        // The unavailable-model notice below names both models; the switch notice would repeat it.
+        modelChangeNotifier.expectSilentSwitch(currentModelId);
         notifyUnavailableSessionModel({
             provider: 'codex-app-server',
             fallback: snapshot.modelFallback,
@@ -4948,6 +4964,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
             currentModeId = null;
             currentCollaborationMode = null;
             currentModelId = null;
+            modelChangeNotifier.reset();
             attachSessionControlsPublication = null;
             currentReasoningEffort = null;
             currentServiceTier = null;
@@ -5201,6 +5218,7 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             throw error;
                         }
                     }
+                    observeTurnModel(optionsForAttempt?.appliedModelId ?? currentModelId);
                     const startedTurnId = readTurnId(response);
                     if (startedTurnId) {
                         pendingTurn = { ...activeTurn, turnId: startedTurnId };
