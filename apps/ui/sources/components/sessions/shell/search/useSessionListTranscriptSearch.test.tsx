@@ -140,6 +140,7 @@ describe('useSessionListTranscriptSearch', () => {
         await hook.rerender(withBusySeq(9));
         expect(busySignals).toHaveLength(1);
         expect(busySignals[0]?.aborted).toBe(false);
+        expect(hook.getCurrent()).toMatchObject({ searchedCount: 0, totalCount: 2 });
 
         releaseBusy();
         await act(async () => {
@@ -147,6 +148,7 @@ describe('useSessionListTranscriptSearch', () => {
         });
         await flushHookEffects({ cycles: 2 });
         expect([...hook.getCurrent().transcriptMatchedSessionKeys]).toEqual([`${getActiveServerSnapshot().serverId}:older`]);
+        expect(hook.getCurrent()).toMatchObject({ searchedCount: 2, totalCount: 2 });
         // The spinner stops once every session was read; later updates refresh quietly.
         expect(hook.getCurrent().isSearching).toBe(false);
         await hook.rerender(withBusySeq(10));

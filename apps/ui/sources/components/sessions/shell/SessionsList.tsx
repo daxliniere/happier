@@ -1892,6 +1892,10 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             />
         ) : null
     ), [transcriptSearch.isSearching, theme.colors.text.secondary]);
+    const { isSearching, searchedCount, totalCount } = transcriptSearch;
+    const searchProgress = React.useMemo(() => (
+        isSearching && totalCount > 0 ? { searched: searchedCount, total: totalCount } : null
+    ), [isSearching, searchedCount, totalCount]);
     // One top bar for the whole list; it sits outside the virtualized list so it stays mounted and in place while filtering.
     const headerControls = React.useMemo(() => {
         const menu = (
@@ -1915,6 +1919,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 onSelectedTagsChange={setSelectedHeaderTags}
                 onSearchQueryChange={setSearchQuery}
                 searchTrailingAccessory={searchTrailingAccessory}
+                searchProgress={searchProgress}
                 searchFailed={transcriptSearch.hasError}
                 onRetrySearch={transcriptSearch.retry}
                 viewMenu={menu}
@@ -1925,6 +1930,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         selectedHeaderTags,
         searchQuery,
         searchTrailingAccessory,
+        searchProgress,
         transcriptSearch.hasError,
         transcriptSearch.retry,
         sessionTagsEnabled,

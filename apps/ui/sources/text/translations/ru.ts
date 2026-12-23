@@ -5739,6 +5739,7 @@ export const ru: TranslationStructure = {
     viewOptions: 'Параметры вида',
     searchSessions: 'Поиск сеансов',
     searchSessionsPlaceholder: 'Поиск сеансов...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `Проверено ${searched} из ${total}`,
     filterByTags: 'Фильтр по тегам',
     folders: 'Папки',
     addFolder: 'Добавить папку',

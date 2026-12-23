@@ -6934,6 +6934,7 @@ export const pt: TranslationStructure = {
     viewOptions: 'Opções de visualização',
     searchSessions: 'Buscar sessões',
     searchSessionsPlaceholder: 'Buscar sessões...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `${searched} de ${total} pesquisadas`,
     filterByTags: 'Filtrar por tags',
     folders: 'Pastas',
     addFolder: 'Adicionar pasta',

@@ -6453,6 +6453,7 @@ export const de: TranslationStructure = {
         viewOptions: 'Ansichtsoptionen',
         searchSessions: 'Sessions suchen',
         searchSessionsPlaceholder: 'Sessions suchen…',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `${searched} von ${total} durchsucht`,
         filterByTags: 'Nach Tags filtern',
         folders: 'Ordner',
         addFolder: 'Ordner hinzufügen',
