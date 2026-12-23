@@ -1,9 +1,10 @@
 import * as React from 'react';
 import { Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { isConnectedServiceRuntimeAuthRecoveryCancellation, readSessionAgentTransitionDividerV1 } from '@happier-dev/protocol';
+import { isConnectedServiceRuntimeAuthRecoveryCancellation, readSessionAgentTransitionDividerV1, readSessionModelChangeV1 } from '@happier-dev/protocol';
 import { ActivitySpinner, iconMatchedSpinnerSize } from '@/components/ui/feedback/ActivitySpinner';
 import { AgentTransitionDividerRow } from '@/components/sessions/transcript/agentTransition/AgentTransitionDividerRow';
+import { ModelChangeDividerRow } from '@/components/sessions/transcript/agentTransition/ModelChangeDividerRow';
 
 import { Text } from '@/components/ui/text/Text';
 import type { AgentEvent } from '@/sync/typesRaw';
@@ -311,6 +312,8 @@ export const TranscriptEventRow = React.memo(function TranscriptEventRow(props: 
     if (agentTransitionDivider) {
         return <AgentTransitionDividerRow divider={agentTransitionDivider} sessionId={props.sessionId ?? null} />;
     }
+    const modelChange = readSessionModelChangeV1(props.event);
+    if (modelChange) return <ModelChangeDividerRow change={modelChange} />;
 
     let iconName: IconName = 'info';
     let text = formatUnknownEventDetails(props.event);
