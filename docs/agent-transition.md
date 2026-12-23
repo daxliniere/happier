@@ -413,13 +413,17 @@ over), `unavailable` with `unsupported_session` (not retryable) or
 - **Selection is arming**: there is no confirm step, and re-selecting the
   running Agent's row is the cancel gesture. Nothing is sent until the next
   message.
+- Every other enabled Agent is offered and selectable, so a Session whose Agent or
+  account has gone away can still move. The machine's inspection only informs: a
+  target it refuses is greyed and states why in its detail, and an unanswered one
+  is shown as normal. A refused switch is reported by the send, which keeps the
+  draft and the arm so another Agent can be chosen. A Session the reader cannot
+  send in offers no rail.
 - The arm is scoped to `{feature gate open} × {rail offered} × {sessionId} ×
   {current Agent}`. Any of those moving discards the arm, including the
-  persisted copy in the Session draft. A restored arm is re-validated against a
-  *settled* rail — an unresolved gate looks exactly like a closed one and is
-  never treated as proof of staleness.
-- Rows still being inspected are held in the same restrained treatment as
-  unavailable rows, so nothing can be armed before its machine has answered.
+  persisted copy in the Session draft. A restored arm does not depend on the
+  machine's current answer — an unresolved gate looks exactly like a closed one
+  and is never treated as proof of staleness.
 - One send has one destination (`resolveSessionComposerSendDestination`). It
   refuses rather than silently mis-delivering: `conflictingDestination` (the
   send would reach a voice adapter or execution run), `armedTargetUnreachable`

@@ -347,13 +347,12 @@ type SessionAgentPickerTargetRow = Readonly<{
 }>;
 
 /**
- * Why this one Agent is blocked, or null when the reason is a fact about the whole
- * Session rather than about this Agent.
+ * What the machine currently holds against this one Agent, or null when the reason
+ * is a fact about the whole Session rather than about this Agent.
  *
- * A Session-scoped reason is never rendered. When one applies it applies to every
- * target at once, and the picker then drops the Agent rail entirely rather than
- * repeating one fact down a list of choices that cannot be taken. Only a reason
- * that can single out one Agent inside an otherwise live rail has copy.
+ * It informs and never blocks: the row stays selectable, and the send reports the
+ * real outcome. A Session-scoped reason is never rendered, because the picker then
+ * offers no Agent rail at all.
  */
 function resolveTargetRowUnavailableText(
     eligibility: UnavailableEligibility,
@@ -369,10 +368,8 @@ function resolveTargetRowUnavailableText(
                 return t('session.agentContinuation.unavailable.unsupportedSession', { agent: agentLabel });
             case 'target_unavailable':
                 return t('session.agentContinuation.unavailable.targetUnavailable', { agent: agentLabel });
-            // Presence is one fact held for the Session, so an offline machine
-            // blocks every row and the rail is gone before this could be read.
             case 'machine_offline':
-                return null;
+                return t('session.agentContinuation.unavailable.updateOrReconnect');
         }
     }
     switch (eligibility.reason) {
@@ -445,9 +442,6 @@ export function useInSessionAgentPickerControls(
             writePersistedArmedContinuation(accountScope, draftSessionId, next);
         }
     }, [accountScope, draftSessionId]);
-    // Whether the composer's Agent picker is on screen. Its only job is to scope
-    // the rail decision below to one open popover.
-    const [pickerVisible, setPickerVisible] = React.useState(false);
     // One-way demand for this mounted descriptor. A visible chip, keyboard focus,
     // pointer hover, press, or collapsed-overflow action all route here. Merely
     // mounting the composer never inspects its machine.
@@ -513,97 +507,29 @@ export function useInSessionAgentPickerControls(
         }))
     ), [cliAvailabilityByAgentId, readInspection, readTargetSelection, source, targetEntries]);
 
-    // The rail exists to offer a choice, and a question still in flight is not a
-    // choice. Only a target the machine has actually cleared sustains the rail:
-    // counting an unanswered one is what let the rail appear on the strength of
-    // questions the machine then refused, and take itself away half a second
-    // later with the reader already looking at it.
-    const hasSwitchableTarget = targetRows.some((row) => row.eligibility.status === 'eligible');
-    // Known missing installations remain visible for inspection, even if no other target can be armed.
-    const hasMissingInstallation = sessionReason === null && source.machinePresence !== 'offline'
-        && targetRows.some(({ entry }) => entry.builtInAgentId && cliAvailabilityByAgentId?.[entry.builtInAgentId] === false);
-    // Every target has been decided — answered by the machine, or refused by the
-    // local rules before the machine was ever asked.
-    const railDecisionSettled = targetRows.every((row) => row.eligibility.status !== 'checking');
-
-    // What the rail decision would be from everything known right now; the latch
-    // below turns it into the one value this popover keeps.
+    // Every other Agent is always offered. What the machine says about a target is
+    // shown on its row and never removes the choice: a Session whose Agent or account
+    // has gone away must stay able to move to another one. A choice the machine then
+    // refuses is reported by the send itself, which keeps the message and the arm.
     //
-    // A closed gate produces no rail — not a rail of rows stuck on "checking"
-    // because nothing was ever asked, and not a rail of disabled rows repeating
-    // one fact about the deployment down a list of Agents. Nor does a Session
-    // with no other Agent, or one whose every target has been refused for continuation.
-    // Known missing installations are the exception: their grey rows remain inspectable.
-    //
-    // It stays one value, because two things depend on it and they must not
-    // disagree: the rows the composer is given, and whether an armed choice is
-    // still cancellable.
-    const railOffersRowsNow = featureEnabled
+    // Because this no longer waits on the network, an open popover cannot change shape.
+    const railOffersRows = featureEnabled
         && currentAgentId !== null
         && targetRows.length > 0
-        && (hasSwitchableTarget || hasMissingInstallation);
-
-    // One open popover keeps one shape.
-    //
-    // Inspection is answered over the network while the popover is opening, so
-    // the honest value of the line above changes mid-open. Rendering that change
-    // is the defect: a rail that appears and then vanishes is worse than either
-    // steady answer, and a rail frozen on the optimistic pending value would be a
-    // list of dead rows, which is worse still.
-    //
-    // So the decision moves in one direction per open. It starts without a rail,
-    // publishes the current batch result as soon as one target is proven
-    // switchable, and then keeps that rail until close. A later reconnect or
-    // presence change cannot remove the cancellation gesture from an open picker.
-    //
-    // While the picker is closed the live value is used directly: nothing is on
-    // screen to disturb, and the next open must start from the truth.
-    const railLatchRef = React.useRef<Readonly<{ open: boolean; decided: boolean | null }>>(
-        { open: false, decided: null },
-    );
-    if (pickerVisible && railOffersRowsNow && railLatchRef.current.decided !== true) {
-        railLatchRef.current = { open: true, decided: true };
-    }
-    const railOffersRows = pickerVisible
-        ? railLatchRef.current.decided === true
-        : railOffersRowsNow;
+        && sessionReason === null;
     const onAgentPickerVisibilityChange = React.useCallback((visible: boolean) => {
         if (visible) signalAgentPickerIntent();
-        // The visibility event, rather than a later render, defines a popover's
-        // semantic start. A close and reopen batched by React must therefore
-        // take a fresh snapshot instead of carrying the prior open's geometry.
-        if (railLatchRef.current.open !== visible) {
-            railLatchRef.current = {
-                open: visible,
-                decided: visible ? railOffersRowsNow : null,
-            };
-        }
-        setPickerVisible(visible);
-    }, [railOffersRowsNow, signalAgentPickerIntent]);
+    }, [signalAgentPickerIntent]);
 
-    // UI rail visibility and arm validity deliberately diverge during a fresh
-    // inspection. A changed runtime pair turns every cached answer into
-    // `checking`; that is not proof an existing choice is stale. Preserve an arm
-    // until the replacement inspection settles, then keep it only when the rail
-    // can still offer its cancellation gesture.
     const armMayRemain = !featureDefinitelyDisabled
-        && (!featureEnabled || !railDecisionSettled || railOffersRows);
+        && (!featureEnabled || railOffersRows);
 
-    // An armed choice belongs to one Session, one running Agent, one open feature
-    // gate, and one settled rail decision. If any established fact changes
+    // An armed choice belongs to one Session, one running Agent and one open feature
+    // gate. If any established fact changes
     // underneath the composer the intent is stale and must not silently survive —
     // the submit path reads this value and nothing else, so an arm that outlives a
     // closing gate is the gate bypassed.
     //
-    // Once that decision settles, the rail belongs in this scope because selection
-    // IS arming: there is no confirm step, so re-selecting the running Agent's row
-    // is the only gesture that cancels. Pending reinspection is deliberately not a
-    // lost gesture; it only hides the rows until the machine answers. An arm that
-    // outlived a settled no-rail result would have no way out — the send control
-    // still promises "Continue with {Agent}", every ordinary send is re-routed
-    // into a transition the machine now refuses, and a refusal deliberately KEEPS
-    // the arm, so not even sending clears it. Leaving the Session was the only
-    // escape.
     const armScopeKey = `${accountScopeKey}:${featureDefinitelyDisabled ? 'disabled' : 'not-disabled'}:${armMayRemain ? 'rail' : 'norail'}:${sessionId} ${source.currentBackendTargetKey ?? ''}`;
     const armScopeRef = React.useRef({ key: armScopeKey, accountScope });
     // A render may not write to storage, so the invalidation records the fact and
@@ -682,13 +608,8 @@ export function useInSessionAgentPickerControls(
     // in the context it was made in, and persistence must not defeat the scope
     // that protects it: the gate has to still be open, the Session has to still
     // run the Agent the arm was formed against, and the exact row it was chosen
-    // from has to still be offered and still be eligible. An arm restored onto an
-    // Agent that can no longer be switched to is strictly worse than no arm — the
-    // send control would promise a continuation the machine has already refused.
-    //
-    // The decision therefore waits for the rail to settle. Before every target has
-    // answered, "not eligible" only means "not answered yet", and clearing on that
-    // would throw away a good arm every time the reader returns to the Session.
+    // from has to still be offered. The machine's current opinion of that target
+    // is deliberately not a condition; the send reports it.
     //
     // A closed gate is deliberately NOT treated as proof of staleness. The feature
     // decision fails closed, so an unresolved one looks exactly like a disabled
@@ -719,7 +640,7 @@ export function useInSessionAgentPickerControls(
         }
 
         if (reconciledArmScopeKeyRef.current === armScopeKey) return;
-        if (!featureEnabled || !railDecisionSettled || currentAgentId === null) return;
+        if (!featureEnabled || currentAgentId === null) return;
         if (armed !== null) return;
 
         const persisted = readPersistedArmedContinuation(accountScope, draftSessionId);
@@ -749,7 +670,7 @@ export function useInSessionAgentPickerControls(
 
         const row = targetRows.find(({ entry }) => entry.targetKey === persisted.backendTargetKey);
         const stillHonourable = row !== undefined
-            && row.eligibility.status === 'eligible'
+            && railOffersRows
             && row.entry.providerAgentId === persisted.intent.selection.agentId
             && persisted.intent.sourceAgentId === currentAgentId
             && (persisted.intent.selection.backendTarget === undefined
@@ -782,7 +703,7 @@ export function useInSessionAgentPickerControls(
         featureEnabled,
         featureDefinitelyDisabled,
         persistedArmedContinuation,
-        railDecisionSettled,
+        railOffersRows,
         readTargetSelection,
         targetEntries,
         targetRows,
@@ -792,56 +713,14 @@ export function useInSessionAgentPickerControls(
 
     const armedTargetKey = featureEnabled ? armed?.backendTargetKey ?? null : null;
 
-    // The picker detail remains the selection owner. This reference merely
-    // waits for the inspection request carrying its exact current selection;
-    // it does not create another selection or authorization policy.
-    const pendingArmRef = React.useRef<Readonly<{
-        targetKey: string;
-        sourceAgentId: string;
-        sourceBackendTargetKey: string | null;
-        selection: SessionAgentPickerSelection;
-    }> | null>(null);
-
-    // An armed target's OWN settled eligibility. The scope key above only notices the whole rail
-    // going away, so a target the machine now refuses would otherwise stay armed whenever a sibling
-    // keeps the rail visible, and the send control would keep promising "Continue with {Agent}" for a
-    // switch the machine will reject. Owner decision (PR #15): the arm follows its own target, so it
-    // clears as soon as that target settles unavailable, whether or not the popover is open and
-    // whether or not the rail survives. `checking` is deliberately not a reason to clear (a changed
-    // runtime pair turns every cached answer into `checking` without making the choice stale), and an
-    // issued submission is custody's to spend or retry, never erased by a refusal of its target.
-    React.useEffect(() => {
-        if (!featureEnabled || armed === null || armed.submission !== undefined) return;
-        const row = targetRows.find(({ entry }) => entry.targetKey === armed.backendTargetKey);
-        if (row?.eligibility.status !== 'unavailable') return;
-        pendingArmRef.current = null;
-        persistArmedContinuation(null);
-    }, [armed, featureEnabled, persistArmedContinuation, targetRows]);
-
+    // Choosing is arming. The machine's answer about the target does not gate it.
     const armExactSelection = React.useCallback((
         entry: ResolvedBackendCatalogEntry,
         sourceAgentId: string,
         selection: SessionAgentPickerSelection,
     ) => {
-        const eligibility = resolveSessionAgentContinuationEligibility({
-            entry,
-            source,
-            inspection: readInspection(buildInspectionSelection(entry, selection)),
-            cliAvailable: entry.builtInAgentId ? cliAvailabilityByAgentId?.[entry.builtInAgentId] : null,
-        });
-        if (eligibility.status === 'eligible') {
-            pendingArmRef.current = null;
-            persistArmedContinuation(buildArmedContinuation(entry, sourceAgentId, selection, source.currentBackendTargetKey));
-            return;
-        }
-        // A changed target selection must not leave an arm for the prior one.
-        // If the request is still in flight, the exact picker selection below
-        // is re-read when it answers; an answered refusal stays unarmed.
-        persistArmedContinuation(null);
-        pendingArmRef.current = eligibility.status === 'checking'
-            ? { targetKey: entry.targetKey, sourceAgentId, sourceBackendTargetKey: source.currentBackendTargetKey, selection }
-            : null;
-    }, [cliAvailabilityByAgentId, persistArmedContinuation, readInspection, source]);
+        persistArmedContinuation(buildArmedContinuation(entry, sourceAgentId, selection, source.currentBackendTargetKey));
+    }, [persistArmedContinuation, source.currentBackendTargetKey]);
 
     // The owner's pre-Continue choice of which connected account the armed Agent continues under.
     // It rides the same armed intent (and so the same draft) as the model. The account is not part
@@ -864,34 +743,8 @@ export function useInSessionAgentPickerControls(
             nextMap.set(entry.targetKey, next);
             return nextMap;
         });
-        pendingArmRef.current = null;
         persistArmedContinuation(buildArmedContinuation(entry, armed.intent.sourceAgentId, next, source.currentBackendTargetKey));
     }, [armed, persistArmedContinuation, source.currentBackendTargetKey, targetEntries]);
-
-    React.useEffect(() => {
-        const pending = pendingArmRef.current;
-        if (pending === null) return;
-        if (!featureEnabled || currentAgentId !== pending.sourceAgentId || source.currentBackendTargetKey !== pending.sourceBackendTargetKey) {
-            pendingArmRef.current = null;
-            return;
-        }
-        const entry = targetEntries.find((candidate) => candidate.targetKey === pending.targetKey);
-        if (!entry || JSON.stringify(readTargetSelection(entry.targetKey)) !== JSON.stringify(pending.selection)) {
-            pendingArmRef.current = null;
-            return;
-        }
-        const eligibility = resolveSessionAgentContinuationEligibility({
-            entry,
-            source,
-            inspection: readInspection(buildInspectionSelection(entry, pending.selection)),
-            cliAvailable: entry.builtInAgentId ? cliAvailabilityByAgentId?.[entry.builtInAgentId] : null,
-        });
-        if (eligibility.status === 'checking') return;
-        pendingArmRef.current = null;
-        if (eligibility.status === 'eligible') {
-            persistArmedContinuation(buildArmedContinuation(entry, pending.sourceAgentId, pending.selection, pending.sourceBackendTargetKey));
-        }
-    }, [cliAvailabilityByAgentId, currentAgentId, featureEnabled, persistArmedContinuation, readInspection, readTargetSelection, source, targetEntries]);
 
     const targetOptions = React.useMemo(() => {
         // A retained submitted snapshot is already in custody reconciliation. It
@@ -899,8 +752,8 @@ export function useInSessionAgentPickerControls(
         // localId is spent could overwrite the only retry identity.
         if (!featureEnabled || !railOffersRows || retainedSubmissionArm !== null) return [];
         // A continuation intent has to name the Agent it leaves. The rail decision
-        // already proves one exists, but it is latched through a ref now, so the
-        // proof is re-established here as a value the nested callbacks can carry.
+        // already proves one exists; the proof is re-established here as a value the
+        // nested callbacks can carry.
         const sourceAgentId = currentAgentId;
         if (sourceAgentId === null) return [];
         const eligibilityByTargetKey = new Map(
@@ -911,23 +764,8 @@ export function useInSessionAgentPickerControls(
             favoriteBackendTargetKeys: params.favoriteBackendTargetKeys ?? [],
             resolvePresentation: (entry) => {
                 const eligibility = eligibilityByTargetKey.get(entry.targetKey);
-                // A row still being asked about is held in the same restrained
-                // treatment as an unavailable one, so nothing can be armed before
-                // its machine has answered — and it never claims a reason it lacks.
-                if (eligibility === undefined || eligibility.status === 'checking') {
-                    return {
-                        subtitle: t('session.agentContinuation.checking'),
-                        disabled: true,
-                        muted: true,
-                        focusable: true,
-                    };
-                }
-                // A blocked row is plainly disabled and says nothing in the rail.
-                // Its reason is stated once, in the detail pane, for whoever asks
-                // — never twice on the same screen.
-                if (eligibility.status === 'unavailable') {
-                    return { disabled: true, muted: true, focusable: true };
-                }
+                // Every row is selectable. A target the machine has something
+                // against is only greyed, and says why once, in the detail pane.
                 // No subtitle for the armed row either: a second line wraps in the
                 // rail and breaks its rhythm, which is exactly why the running row
                 // lost its own. The checkmark carries the choice visually and the
@@ -937,19 +775,17 @@ export function useInSessionAgentPickerControls(
                         ? t('session.agentContinuation.armedAccessibilityLabel', { agent: entry.title })
                         : undefined,
                     disabled: false,
-                    muted: false,
+                    muted: eligibility?.status === 'unavailable',
                 };
             },
-            resolveBehavior: ({ entry, presentation }) => {
-                if (presentation.disabled) {
-                    const eligibility = eligibilityByTargetKey.get(entry.targetKey);
-                    return {
-                        detailTitle: entry.title,
-                        detailDescription: eligibility?.status === 'unavailable'
-                            ? resolveTargetRowUnavailableText(eligibility, entry.title) ?? undefined
-                            : t('session.agentContinuation.checking'),
-                    };
-                }
+            resolveBehavior: ({ entry }) => {
+                const eligibility = eligibilityByTargetKey.get(entry.targetKey);
+                const unavailableText = eligibility?.status === 'unavailable'
+                    ? resolveTargetRowUnavailableText(eligibility, entry.title)
+                    : null;
+                const disclosure = params.source.hasConversationToCarry
+                    ? t('session.agentContinuation.detailDescription')
+                    : t('session.agentContinuation.detailDescriptionEmpty');
                 return {
                     detailTitle: t('session.agentContinuation.detailTitle', { agent: entry.title }),
                     // This Agent's own models, thinking tiers and configuration, from
@@ -957,7 +793,7 @@ export function useInSessionAgentPickerControls(
                     // the model section's single subtitle line rather than a paragraph
                     // of prose above an empty pane.
                     deferRenderDetailContent: true,
-                    deferredDetailContentCacheKey: `session-continuation-engine:${entry.targetKey}`,
+                    deferredDetailContentCacheKey: `session-continuation-engine:${entry.targetKey}${unavailableText ? `:${unavailableText}` : ''}`,
                     renderDetailContent: () => buildSessionAgentPickerDetailContent({
                         backendTarget: entry.target,
                         selectedMachineId: params.detail.machineId,
@@ -977,9 +813,7 @@ export function useInSessionAgentPickerControls(
                         // The same disclosure, told truthfully for this Session:
                         // an empty transcript has no conversation to carry, so the
                         // line keeps only the half that still holds.
-                        modelSummary: params.source.hasConversationToCarry
-                            ? t('session.agentContinuation.detailDescription')
-                            : t('session.agentContinuation.detailDescriptionEmpty'),
+                        modelSummary: unavailableText ? `${unavailableText} ${disclosure}` : disclosure,
                         selection: readTargetSelection(entry.targetKey),
                         onSelectionChange: (next) => {
                             setSelectionByTargetKey((current) => {
