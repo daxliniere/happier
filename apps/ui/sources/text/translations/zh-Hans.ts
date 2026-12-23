@@ -6616,6 +6616,7 @@ export const zhHans: TranslationStructure = {
     viewOptions: '视图选项',
     searchSessions: '搜索会话',
     searchSessionsPlaceholder: '搜索会话...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `已搜索 ${searched}/${total}`,
     filterByTags: '按标签筛选',
     folders: '文件夹',
     addFolder: '添加文件夹',

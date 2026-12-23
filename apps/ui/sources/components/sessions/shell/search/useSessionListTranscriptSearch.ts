@@ -20,14 +20,18 @@ type SearchState = Readonly<{
     transcriptExcludedSessionKeys: ReadonlySet<string>;
     isSearching: boolean;
     hasError: boolean;
+    searchedCount: number;
+    totalCount: number;
 }>;
 const IDLE: SearchState = {
     query: '', generation: -1, transcriptMatchedSessionKeys: EMPTY_KEYS,
     transcriptExcludedSessionKeys: EMPTY_KEYS, isSearching: false, hasError: false,
+    searchedCount: 0, totalCount: 0,
 };
 const subscribeServer = (notify: () => void) => subscribeActiveServer(notify);
 const subscribeIdle = () => () => {};
 const readGeneration = () => getActiveServerSnapshot().generation;
+const sameKeys = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((key) => b.has(key));
 
 export function useSessionListTranscriptSearch(input: Readonly<{
     searchQuery: string;
@@ -116,6 +120,8 @@ export function useSessionListTranscriptSearch(input: Readonly<{
             const excluded = new Set<string>();
             let isSearching = false;
             let hasError = false;
+            let searchedCount = 0;
+            const totalCount = candidatesRef.current.length;
             for (const { key } of candidatesRef.current) {
                 // An earlier verdict stays visible while its session is being re-read.
                 const previous = cache.get(key);
@@ -123,19 +129,24 @@ export function useSessionListTranscriptSearch(input: Readonly<{
                 if (previous?.result.excluded) excluded.add(key);
                 if (failed.has(key)) hasError = true;
                 else if (!previous) isSearching = true;
+                if (previous || failed.has(key)) searchedCount += 1;
             }
             setState((current) => {
                 if (controller.signal.aborted) return current;
-                if (current.query === query && current.generation === generation
-                    && current.isSearching === isSearching && current.hasError === hasError
-                    && current.transcriptMatchedSessionKeys.size === matched.size
-                    && [...matched].every((key) => current.transcriptMatchedSessionKeys.has(key))
-                    && current.transcriptExcludedSessionKeys.size === excluded.size
-                    && [...excluded].every((key) => current.transcriptExcludedSessionKeys.has(key))) return current;
+                // Unchanged key sets keep their identity, so progress updates do not refilter the list.
+                const sameVerdicts = current.query === query && current.generation === generation;
+                const nextMatched = sameVerdicts && sameKeys(current.transcriptMatchedSessionKeys, matched)
+                    ? current.transcriptMatchedSessionKeys : matched;
+                const nextExcluded = sameVerdicts && sameKeys(current.transcriptExcludedSessionKeys, excluded)
+                    ? current.transcriptExcludedSessionKeys : excluded;
+                if (sameVerdicts && current.isSearching === isSearching && current.hasError === hasError
+                    && current.searchedCount === searchedCount && current.totalCount === totalCount
+                    && nextMatched === current.transcriptMatchedSessionKeys
+                    && nextExcluded === current.transcriptExcludedSessionKeys) return current;
                 return {
-                    query, generation, isSearching, hasError,
-                    transcriptMatchedSessionKeys: matched,
-                    transcriptExcludedSessionKeys: excluded,
+                    query, generation, isSearching, hasError, searchedCount, totalCount,
+                    transcriptMatchedSessionKeys: nextMatched,
+                    transcriptExcludedSessionKeys: nextExcluded,
                 };
             });
         };
