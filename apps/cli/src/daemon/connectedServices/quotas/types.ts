@@ -34,6 +34,8 @@ export type ConnectedServiceQuotaFetcher = Readonly<{
   pollPolicy?: Readonly<{
     minPollIntervalMs?: number;
     retryAfterBackoffMinMs?: number;
+    /** Shortest gap between turn-end re-checks of one account, when the provider needs more than the default. */
+    turnEndMinIntervalMs?: number;
   }>;
   fetch: (params: Readonly<{
     record: ConnectedServiceCredentialRecordV1;
