@@ -701,7 +701,7 @@ export function createClaudeSubscriptionQuotaFetcher(params?: Readonly<{
   async function discoverResets(record: ConnectedServiceCredentialRecordV1, now: number, signal: AbortSignal) {
     if (record.kind !== 'oauth') return undefined;
     const response = await fetchUsage({ usageUrl: evaluatedUsageUrl.toString(), accessToken: record.oauth.accessToken,
-      betaHeaderValue, userAgent, signal });
+      betaHeaderValue, userAgent, signal, profileId: record.profileId, requested: true });
     observeProviderBackoff(response, record, now);
     if (!response.ok) await throwUsageError(response);
     const payload: unknown = await response.json();
@@ -714,18 +714,33 @@ export function createClaudeSubscriptionQuotaFetcher(params?: Readonly<{
     betaHeaderValue: string;
     userAgent: string;
     signal: AbortSignal;
+    profileId: string;
+    /** True for a turn-end or manual refresh, false for a routine check. */
+    requested: boolean;
   }>): Promise<Response> {
-    return fetch(params.usageUrl, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${params.accessToken}`,
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        'anthropic-beta': params.betaHeaderValue,
-        'User-Agent': params.userAgent,
-      },
-      signal: params.signal,
-    });
+    // One line per request, successful or not: the only record of how often the provider is asked
+    // and what it answers, which is what a polling interval has to be chosen from.
+    const logOutcome = (status: number | null, retryAfterMs: number | null) => logger.infoFile('[Claude quota] Usage request',
+      { profileId: params.profileId, requested: params.requested, status, retryAfterMs });
+    let response: Response;
+    try {
+      response = await fetch(params.usageUrl, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${params.accessToken}`,
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'anthropic-beta': params.betaHeaderValue,
+          'User-Agent': params.userAgent,
+        },
+        signal: params.signal,
+      });
+    } catch (error) {
+      logOutcome(null, null);
+      throw error;
+    }
+    logOutcome(response.status, parseRetryAfterHeader(response.headers?.get?.('retry-after'), { nowMs: nowMs() }).retryAfterMs);
+    return response;
   }
 
   async function throwUsageError(response: Response): Promise<never> {
@@ -757,6 +772,8 @@ export function createClaudeSubscriptionQuotaFetcher(params?: Readonly<{
     pollPolicy: {
       minPollIntervalMs: 30 * 60_000,
       retryAfterBackoffMinMs: 15 * 60_000,
+      // The usage endpoint refuses often, so a finished turn re-checks no faster than the routine poll.
+      turnEndMinIntervalMs: 30 * 60_000,
     },
     consumeRecoveryCredit: async ({ record, now, idempotencyKey, providerCreditId, providerLimitIds, signal }) => {
       if (record.kind !== 'oauth' || disablePrivateEndpoint) return 'not_available';
@@ -881,6 +898,8 @@ export function createClaudeSubscriptionQuotaFetcher(params?: Readonly<{
         betaHeaderValue,
         userAgent,
         signal,
+        profileId: record.profileId,
+        requested: force === true,
       });
 
       const retryAfterMs = observeProviderBackoff(response, record, now);
@@ -891,6 +910,8 @@ export function createClaudeSubscriptionQuotaFetcher(params?: Readonly<{
           betaHeaderValue,
           userAgent,
           signal,
+          profileId: record.profileId,
+          requested: force === true,
         });
         observeProviderBackoff(response, record, now);
       }

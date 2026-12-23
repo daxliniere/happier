@@ -51,4 +51,20 @@ describe('createTurnEndUsageRefreshSources', () => {
       { serviceId: 'claude-subscription', profileId: 'work', bindingKind: 'profile' },
     ]);
   });
+
+  it('waits longer for a provider that asks for it, leaving the others at five minutes', () => {
+    let nowMs = 1_000_000;
+    const read = createTurnEndUsageRefreshSources({
+      minIntervalMsForService: (serviceId) => serviceId === 'claude-subscription' ? 30 * MINUTE : undefined,
+      now: () => nowMs,
+    });
+    expect(read({ event: 'assistant_message_end', bindings })).toHaveLength(2);
+
+    nowMs += 5 * MINUTE;
+    expect(read({ event: 'assistant_message_end', bindings }).map((source) => source.serviceId)).toEqual(['openai-codex']);
+
+    nowMs += 25 * MINUTE;
+    expect(read({ event: 'assistant_message_end', bindings }).map((source) => source.serviceId))
+      .toEqual(['claude-subscription', 'openai-codex']);
+  });
 });

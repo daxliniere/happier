@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { ConnectedServiceQuotaSnapshotV1Schema, buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 
+import { logger } from '@/ui/logger';
 import * as claudeSubscriptionQuotaFetcherModule from './quotaFetcher';
 import { createClaudeSubscriptionQuotaFetcher } from './quotaFetcher';
 
@@ -16,6 +17,32 @@ type QuotaDescriptorModule = Readonly<{
 
 describe('createClaudeSubscriptionQuotaFetcher', () => {
   const claudeCodeScope = 'user:inference user:profile user:sessions:claude_code user:mcp_servers user:file_upload';
+
+  it('logs every usage request with its outcome and the wait Claude asked for, and no credential', async () => {
+    const info = vi.spyOn(logger, 'infoFile').mockImplementation(() => {});
+    const responses = [
+      new Response(JSON.stringify({ five_hour: { utilization: 40 } }), { status: 200 }),
+      new Response('{}', { status: 429, headers: { 'retry-after': '3600' } }),
+    ];
+    vi.stubGlobal('fetch', vi.fn(async () => responses.shift()!));
+    const record = buildConnectedServiceCredentialRecord({
+      now: 1_000, serviceId: 'claude-subscription', profileId: 'work', kind: 'oauth',
+      oauth: { accessToken: 'secret-access', refreshToken: 'secret-refresh', idToken: null, scope: claudeCodeScope,
+        tokenType: null, providerAccountId: 'user-1', providerEmail: null },
+    });
+    const fetcher = createClaudeSubscriptionQuotaFetcher({ nowMs: () => 1_000 });
+    const signal = new AbortController().signal;
+    await fetcher.fetch({ record, now: 1_000, signal });
+    await expect(fetcher.fetch({ record, now: 1_000, signal, force: true })).rejects.toThrow('429');
+
+    expect(info.mock.calls.filter(([message]) => message === '[Claude quota] Usage request').map(([, details]) => details))
+      .toEqual([
+        { profileId: 'work', requested: false, status: 200, retryAfterMs: null },
+        { profileId: 'work', requested: true, status: 429, retryAfterMs: 3_600_000 },
+      ]);
+    expect(JSON.stringify(info.mock.calls)).not.toContain('secret-');
+    info.mockRestore();
+  });
 
   it('preserves the attested credential organization without a second profile request', async () => {
     const fetchMock = vi.fn(async (_url: string | URL | Request) => new Response(JSON.stringify({ five_hour: { utilization: 40 } }), { status: 200 }));

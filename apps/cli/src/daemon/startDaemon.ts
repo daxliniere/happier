@@ -2065,7 +2065,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
       const connectedServiceQuotaActivationAbort = new AbortController();
       void resolvesWhenShutdownRequested.then(() => connectedServiceQuotaActivationAbort.abort());
       let connectedServiceQuotasLoopHandle: ConnectedServiceQuotasLoopHandle | null = null;
-      const readTurnEndUsageRefreshSources = createTurnEndUsageRefreshSources();
+      const turnEndMinIntervalMsByServiceId = new Map<string, number>();
+      const readTurnEndUsageRefreshSources = createTurnEndUsageRefreshSources({
+        minIntervalMsForService: (serviceId) => turnEndMinIntervalMsByServiceId.get(serviceId),
+      });
       let connectedServiceMaterializedHomeCleanupLoopHandle: Readonly<{
         stop: () => void;
         trigger: () => void;
@@ -7445,12 +7448,18 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           });
         }
         // A finished turn is when its accounts' usage can have changed: re-check them now
-        // rather than on the provider's slower routine poll (at most once per account every five minutes).
+        // rather than on the provider's slower routine poll (at most once per account every five minutes,
+        // or less often where the provider's poll policy asks for it).
         const turnEndUsageSources = readTurnEndUsageRefreshSources({
           event: input.event,
           bindings: connectedServiceRuntimeRegistry.getBySessionId(input.sessionId)?.activeBindings ?? [],
         });
-        if (turnEndUsageSources.length > 0) connectedServiceQuotasLoopHandle?.wake(turnEndUsageSources);
+        if (turnEndUsageSources.length > 0) {
+          logger.infoFile('[ConnectedServices] Turn-end usage refresh requested', {
+            sources: turnEndUsageSources.map(({ serviceId, profileId }) => ({ serviceId, profileId })),
+          });
+          connectedServiceQuotasLoopHandle?.wake(turnEndUsageSources);
+        }
         if (trackedTurnResult.status === 'recorded') {
           await temporaryThrottleRecoveryScheduler.recordTurnLifecycle({ ...input, observedAtMs: lifecycleObservedAtMs });
         }
@@ -8028,6 +8037,10 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                 if (!quotasEnabled && !subscriptionEnabled) return null;
                 const fetchers = createConnectedServiceAccountFetchers(process.env);
                 const quotaFetchers = quotasEnabled ? fetchers.quotaFetchers : [];
+                for (const fetcher of quotaFetchers) {
+                  const minIntervalMs = fetcher.pollPolicy?.turnEndMinIntervalMs;
+                  if (minIntervalMs !== undefined) turnEndMinIntervalMsByServiceId.set(fetcher.serviceId, minIntervalMs);
+                }
                 const subscriptionFetchers = subscriptionEnabled ? fetchers.subscriptionFetchers : [];
                 return {
                   quotasEnabled,
