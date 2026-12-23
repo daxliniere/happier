@@ -57,7 +57,10 @@ export function MessageTimestamp(props: Readonly<{
     );
 
     return (
-        <View style={[styles.container, props.inverted ? styles.containerInverted : null]}>
+        <View
+            testID={`transcript-message-timestamp-box:${props.messageId}`}
+            style={[styles.container, props.inverted ? styles.containerInverted : null]}
+        >
             {seq === null || sessionId === undefined ? label : (
                 <Pressable
                     testID={`transcript-message-timestamp-press:${props.messageId}`}
