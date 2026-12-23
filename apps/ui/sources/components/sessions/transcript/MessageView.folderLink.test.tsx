@@ -104,4 +104,14 @@ describe('MessageView folder links', () => {
 
         expect(routerPushSpy).toHaveBeenCalledWith('/session/s1/file?path=docs%2Fnotes.md');
     });
+
+    it('jumps to the named message when a session link carries a sequence number', async () => {
+        const screen = await renderAgentLink('[ref](/session/s2?jumpSeq=42)');
+
+        expect(screen.findByType('MarkdownView').props.onLinkPress('/session/s2?jumpSeq=42')).toBe(true);
+        await vi.waitFor(() => expect(routerPushSpy).toHaveBeenCalledTimes(1));
+
+        expect(JSON.stringify(routerPushSpy.mock.calls[0][0])).toContain('42');
+        expect(statSpy).not.toHaveBeenCalled();
+    });
 });
