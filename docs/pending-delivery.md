@@ -207,6 +207,14 @@ acceptance or settlement; an absent server row with a stale mounted Pending row
 points to client convergence. Host contention can delay either path and is not
 itself evidence of a projection defect.
 
+In development source, a Devin mid-turn prompt settles Pending from Devin's own receipt.
+Devin keeps every `session/prompt` RPC open until the shared turn ends, so that response
+cannot settle a steer promptly. Happier sends a unique `cognition.ai/clientMessageId` in the
+prompt `_meta`, and Devin (observed in CLI 3000.18.2) immediately echoes it on that input's
+`user_message_chunk`. Only the matching ID is acceptance evidence. The transport write and
+unrelated turn updates are not. A CLI that sends no receipt settles at the shared turn
+result, and a rejection before any receipt remains an uncertain delivery.
+
 Accepted settlement retries transient server `internal` errors, transaction
 unavailability, and lost socket acknowledgements through the same exact-`localId`
 operation while its session/runtime authority remains current. This retries only
