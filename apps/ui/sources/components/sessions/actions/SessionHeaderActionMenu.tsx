@@ -384,7 +384,7 @@ function SessionHeaderActionMenuInner(props: SessionHeaderActionMenuProps) {
           ? { ...actionItem, disabled: true }
           : actionItem;
         if (actionId === SESSION_ACTION_PIN_ID || actionId === SESSION_ACTION_UNPIN_ID) {
-          out.unshift(menuItem);
+          out.splice(out[0]?.id === SESSION_HEADER_FIND_ITEM_ID ? 1 : 0, 0, menuItem);
         } else {
           out.push(menuItem);
         }
