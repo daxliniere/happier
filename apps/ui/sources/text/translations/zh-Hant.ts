@@ -5849,6 +5849,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         viewOptions: '檢視選項',
         searchSessions: '搜尋工作階段',
         searchSessionsPlaceholder: '搜尋工作階段...',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `已搜尋 ${searched}/${total}`,
         filterByTags: '依標籤篩選',
         folders: '資料夾',
         addFolder: '新增資料夾',

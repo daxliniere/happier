@@ -7168,6 +7168,7 @@ export const it: TranslationStructure = {
     viewOptions: 'Opzioni vista',
     searchSessions: 'Cerca sessioni',
     searchSessionsPlaceholder: 'Cerca sessioni...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `Cercate ${searched} di ${total}`,
     filterByTags: 'Filtra per tag',
     folders: 'Cartelle',
     addFolder: 'Aggiungi cartella',

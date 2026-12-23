@@ -6816,6 +6816,7 @@ export const es: TranslationStructure = {
     viewOptions: 'Opciones de vista',
     searchSessions: 'Buscar sesiones',
     searchSessionsPlaceholder: 'Buscar sesiones...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `Buscadas ${searched} de ${total}`,
     filterByTags: 'Filtrar por etiquetas',
     folders: 'Carpetas',
     addFolder: 'Añadir carpeta',

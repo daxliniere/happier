@@ -55,6 +55,11 @@ const stylesheet = StyleSheet.create((theme) => ({
         margin: 0,
         color: theme.colors.text.primary,
     },
+    searchProgressText: {
+        fontSize: 12,
+        color: theme.colors.text.tertiary,
+        flexShrink: 0,
+    },
     searchTrailingAccessory: {
         width: 18,
         height: 20,
@@ -107,6 +112,7 @@ export const SessionListHeaderControls = React.memo(function SessionListHeaderCo
     onSelectedTagsChange: (tags: string[]) => void;
     onSearchQueryChange: (query: string) => void;
     searchTrailingAccessory?: React.ReactNode;
+    searchProgress?: Readonly<{ searched: number; total: number }> | null;
     searchFailed?: boolean;
     onRetrySearch?: () => void;
     viewMenu: React.ReactNode;
@@ -203,6 +209,11 @@ export const SessionListHeaderControls = React.memo(function SessionListHeaderCo
                         autoCorrect={false}
                         style={[styles.searchInput, SEARCH_INPUT_CHROME_RESET_STYLE]}
                     />
+                    {props.searchProgress ? (
+                        <Text testID="session-list-search-progress" numberOfLines={1} style={styles.searchProgressText}>
+                            {t('sessionsList.searchProgress', props.searchProgress)}
+                        </Text>
+                    ) : null}
                     {shouldRenderSearchTrailingSlot ? (
                         <View
                             testID="session-list-search-trailing-accessory"

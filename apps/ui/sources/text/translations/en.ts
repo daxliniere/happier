@@ -6479,6 +6479,7 @@ export const en = {
         viewOptions: 'View options',
         searchSessions: 'Search sessions',
         searchSessionsPlaceholder: 'Search sessions...',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `Searched ${searched} of ${total}`,
         filterByTags: 'Filter by tags',
         folders: 'Folders',
         addFolder: 'Add folder',

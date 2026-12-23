@@ -6440,6 +6440,7 @@ export const fr: TranslationStructure = {
         viewOptions: 'Options d’affichage',
         searchSessions: 'Rechercher des sessions',
         searchSessionsPlaceholder: 'Rechercher des sessions…',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `${searched} sur ${total} parcourues`,
         filterByTags: 'Filtrer par tags',
         folders: 'Dossiers',
         addFolder: 'Ajouter un dossier',

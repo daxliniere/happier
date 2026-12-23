@@ -7089,6 +7089,7 @@ localTailscale: {
     viewOptions: '表示オプション',
     searchSessions: 'セッションを検索',
     searchSessionsPlaceholder: 'セッションを検索...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `${total}件中${searched}件を検索`,
     filterByTags: 'タグで絞り込み',
     folders: 'フォルダー',
     addFolder: 'フォルダーを追加',

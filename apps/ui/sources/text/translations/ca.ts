@@ -6454,6 +6454,7 @@ deps: {
         viewOptions: 'Opcions de vista',
         searchSessions: 'Cerca sessions',
         searchSessionsPlaceholder: 'Cerca sessions...',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `Cercades ${searched} de ${total}`,
         filterByTags: 'Filtra per etiquetes',
         folders: 'Carpetes',
         addFolder: 'Afegeix carpeta',
