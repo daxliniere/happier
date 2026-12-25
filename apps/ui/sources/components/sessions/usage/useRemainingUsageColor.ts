@@ -58,8 +58,9 @@ export function useUsageLimitTextColor(remainingPct: number | null | undefined):
 }
 
 /**
- * A ring's centre number when the allowance is full: larger, blue and with a black glow all round,
- * so "100" does not disappear into the green rings around it. Null for every other number.
+ * A ring's centre number when the allowance is full: larger and set apart by a glow all round, so
+ * "100" does not disappear into the green rings around it. Blue with a black glow on the dark theme,
+ * inverted to black with a blue glow on the light one. Null for every other number.
  */
 export function useFullUsageNumberStyle(
     value: string | null | undefined,
@@ -67,9 +68,12 @@ export function useFullUsageNumberStyle(
 ): TextStyle | null {
     const { theme } = useUnistyles();
     if (value !== '100') return null;
-    const glow = theme.colors.shadow.color;
+    const black = theme.colors.shadow.color;
+    const [color, glow] = theme.dark
+        ? [FULL_USAGE_NUMBER_BLUE.dark, black]
+        : [black, FULL_USAGE_NUMBER_BLUE.light];
     return {
-        color: theme.dark ? FULL_USAGE_NUMBER_BLUE.dark : FULL_USAGE_NUMBER_BLUE.light,
+        color,
         fontSize: base.fontSize * 1.25,
         lineHeight: base.lineHeight * 1.25,
         fontWeight: '700',
