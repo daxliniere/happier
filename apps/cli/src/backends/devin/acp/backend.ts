@@ -14,7 +14,10 @@ export function createDevinBackend(options: DevinBackendOptions): AgentBackend {
   const processEnv = { ...process.env, ...options.env };
   return createCatalogDefinedAcpBackend('devin', {
     ...backendOptions,
-    midTurnPromptCapability: 'cognition.ai/midTurnPrompts',
+    midTurnPrompts: {
+      capabilityKey: 'cognition.ai/midTurnPrompts',
+      clientMessageIdKey: 'cognition.ai/clientMessageId',
+    },
     sessionModelAdapter: devinSessionModelAdapter,
     prepareProcessLaunch: async () => prepareDevinMcpProcessLaunch({
       cwd: options.cwd,

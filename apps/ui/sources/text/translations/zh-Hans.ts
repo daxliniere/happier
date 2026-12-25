@@ -3365,9 +3365,9 @@ export const zhHans: TranslationStructure = {
       openGithubTokenTemplateTitle: "创建 GitHub 令牌",
       openGithubTokenTemplateSubtitle: "打开 GitHub，并预填 Happier 需要的权限",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `断开 ${service}（${profileId}）？`,
+        `移除 ${service}（${profileId}）？`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `断开 ${service}（${profileId}）并从 ${groups} 中移除？`,
+        `移除 ${service}（${profileId}）并将其从 ${groups} 中取出？`,
       prompts: {
         profileIdTitle: "配置 ID",
         profileIdBody: "使用 work、personal、alt 之类的短标签。",
@@ -3415,8 +3415,8 @@ export const zhHans: TranslationStructure = {
         runtimeCooldownOverrideConfirm: "仍然切换",
         disconnectGroupCleanupRetryTitle: "从池中移除？",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service}（${profileId}）仍被账号池使用。要从池中移除并断开连接吗？`,
-        disconnectGroupCleanupRetryConfirm: "移除并断开",
+          `${service}（${profileId}）仍被账号池使用。要从池中取出并移除吗？`,
+        disconnectGroupCleanupRetryConfirm: "取出并移除",
       },
       profiles: {
         empty: "暂无配置。",
@@ -5938,6 +5938,9 @@ export const zhHans: TranslationStructure = {
     },
     toolCalls: "工具调用",
     toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} 更多…`,
+    modelChange: {
+      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `此会话已从 ${from_} 切换到 ${to}`,
+    },
     agentContinuation: {
       currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。正在运行此会话。`,
       currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。此会话上次使用。`,
@@ -6962,6 +6965,7 @@ export const zhHans: TranslationStructure = {
     viewOptions: '视图选项',
     searchSessions: '搜索会话',
     searchSessionsPlaceholder: '搜索会话...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `已搜索 ${searched}/${total}`,
     filterByTags: '按标签筛选',
     folders: '文件夹',
     addFolder: '添加文件夹',

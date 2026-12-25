@@ -57,6 +57,7 @@ import {
 import { SessionFolderScopeBreadcrumb } from './sessionFolderScopeBreadcrumb';
 import { DraggableSessionFolderHeaderFrame } from './DraggableSessionFolderHeaderFrame';
 import { ProjectGroupHeader } from './ProjectGroupHeader';
+import { isProjectGroupCollapsed, resolveProjectCollapseKey } from './sessionListCollapsedItems';
 import { SessionListHeaderFrame } from './SessionListHeaderFrame';
 import { resolveSessionListRowModelAdjacency } from './row/buildSessionListRowModels';
 import { SessionListRowModelBoundary } from './row/SessionListRowModelBoundary';
@@ -1260,9 +1261,9 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         });
     }, []);
 
-    const handleToggleCollapse = React.useCallback((collapseKey: string) => {
+    const handleToggleCollapse = React.useCallback((collapseKey: string, currentlyCollapsed?: boolean) => {
         const current = collapsedGroupKeysV1 ?? {};
-        if (current[collapseKey]) {
+        if (currentlyCollapsed ?? current[collapseKey]) {
             setCollapsedGroupKeysV1({ ...current, [collapseKey]: false });
         } else {
             setCollapsedGroupKeysV1({ ...current, [collapseKey]: true });
@@ -1898,6 +1899,10 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             />
         ) : null
     ), [transcriptSearch.isSearching, theme.colors.text.secondary]);
+    const { isSearching, searchedCount, totalCount } = transcriptSearch;
+    const searchProgress = React.useMemo(() => (
+        isSearching && totalCount > 0 ? { searched: searchedCount, total: totalCount } : null
+    ), [isSearching, searchedCount, totalCount]);
     // One top bar for the whole list; it sits outside the virtualized list so it stays mounted and in place while filtering.
     const headerControls = React.useMemo(() => {
         const menu = (
@@ -1921,6 +1926,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 onSelectedTagsChange={setSelectedHeaderTags}
                 onSearchQueryChange={setSearchQuery}
                 searchTrailingAccessory={searchTrailingAccessory}
+                searchProgress={searchProgress}
                 searchFailed={transcriptSearch.hasError}
                 onRetrySearch={transcriptSearch.retry}
                 viewMenu={menu}
@@ -1931,6 +1937,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         selectedHeaderTags,
         searchQuery,
         searchTrailingAccessory,
+        searchProgress,
         transcriptSearch.hasError,
         transcriptSearch.retry,
         sessionTagsEnabled,
@@ -1992,7 +1999,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             );
         }
         if ((item.workspaceLabel || item.title) && item.headerKind === 'project') {
-            const collapseKey = item.groupKey ?? '';
+            const collapseKey = resolveProjectCollapseKey(item.groupKey ?? '', item.section);
+            const projectCollapsed = isProjectGroupCollapsed(collapsedKeys, item.groupKey ?? '', item.section);
             const treeRow = treeRowId.workspaceRoot(item.groupKey ?? item.title, item.section);
             const moveActionHandlers = getRowMoveActionHandlers({ sourceRowId: treeRow, sourceLabel: item.title });
             return (
@@ -2027,8 +2035,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                         onAddFolder={folderActionsEnabled && resolveDurableWorkspaceRefForSessionListHeader(item)
                             ? () => handleAddFolderToProject(item)
                             : undefined}
-                        collapsed={Boolean(collapsedKeys[collapseKey])}
-                        onToggleCollapse={() => handleToggleCollapse(collapseKey)}
+                        collapsed={projectCollapsed}
+                        onToggleCollapse={() => handleToggleCollapse(collapseKey, projectCollapsed)}
                         headerTestId={headerTestId}
                     />
                     )}
@@ -2058,6 +2066,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                     title={title}
                     headerKind={item.headerKind}
                     collapsed={isCollapsed}
+                    hasCollapsedWarning={item.collapsedHasWarning}
+                    hasCollapsedFailed={item.collapsedHasFailed}
                     onPress={() => handleToggleCollapse(collapseKey)}
                     headerTestId={headerTestId}
                 />

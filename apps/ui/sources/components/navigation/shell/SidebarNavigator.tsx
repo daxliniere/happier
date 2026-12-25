@@ -298,7 +298,7 @@ export const SidebarNavigator = React.memo(() => {
                         flexShrink: 0,
                         position: 'relative',
                         // The outward resize target must sit above the adjacent route content.
-                        zIndex: sidebarResizeHandleActive ? 3 : Platform.OS === 'web' && !effectiveSidebarCollapsed ? 1 : undefined,
+                        zIndex: sidebarResizeHandleActive ? 3 : 1,
                         backgroundColor: insetSplit.sidebar.padding > 0 ? theme.colors.background.canvas : undefined,
                     }}
                 >

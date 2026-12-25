@@ -3750,9 +3750,9 @@ localTailscale: {
       openGithubTokenTemplateTitle: "GitHub トークンを作成",
       openGithubTokenTemplateSubtitle: "Happier に必要な権限を事前入力して GitHub を開く",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `「${service}（${profileId}）」を切断しますか？`,
+        `「${service}（${profileId}）」を削除しますか？`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `「${service}（${profileId}）」を切断し、${groups} から削除しますか？`,
+        `「${service}（${profileId}）」を削除し、${groups} からも外しますか？`,
       prompts: {
         profileIdTitle: "プロファイルID",
         profileIdBody: "work / personal / alt のような短いラベルを使ってください。",
@@ -3801,8 +3801,8 @@ localTailscale: {
         runtimeCooldownOverrideConfirm: "それでも切り替える",
         disconnectGroupCleanupRetryTitle: "プールから削除しますか？",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service}（${profileId}）はまだアカウントプールで使用されています。プールから削除して切断しますか？`,
-        disconnectGroupCleanupRetryConfirm: "削除して切断",
+          `${service}（${profileId}）はまだアカウントプールで使用されています。プールから外して削除しますか？`,
+        disconnectGroupCleanupRetryConfirm: "外して削除",
       },
       profiles: {
         empty: "プロファイルはまだありません。",
@@ -6399,6 +6399,9 @@ localTailscale: {
     },
     toolCalls: "ツール呼び出し",
     toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} 件…`,
+    modelChange: {
+      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `このセッションは ${from_} から ${to} に切り替わりました`,
+    },
     agentContinuation: {
       currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。このセッションを実行中です。`,
       currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。このセッションで最後に使用されました。`,
@@ -7435,6 +7438,7 @@ localTailscale: {
     viewOptions: '表示オプション',
     searchSessions: 'セッションを検索',
     searchSessionsPlaceholder: 'セッションを検索...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `${total}件中${searched}件を検索`,
     filterByTags: 'タグで絞り込み',
     folders: 'フォルダー',
     addFolder: 'フォルダーを追加',

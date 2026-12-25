@@ -127,6 +127,21 @@ describe('SessionListHeaderControls', () => {
         expect(onSearchQueryChange).toHaveBeenCalledWith('');
     });
 
+    it('shows how far a transcript search has got, only while it is running', async () => {
+        const { SessionListHeaderControls } = await import('./SessionListHeaderControls');
+        const baseProps = {
+            allKnownTags: [], selectedTags: [], searchQuery: 'vector',
+            onSelectedTagsChange: vi.fn(), onSearchQueryChange: vi.fn(), viewMenu: null,
+        };
+        const screen = await renderScreen(
+            <SessionListHeaderControls {...baseProps} searchProgress={{ searched: 40, total: 300 }} />,
+        );
+        expect(screen.findByTestId('session-list-search-progress')?.props.children).toBe('sessionsList.searchProgress');
+
+        await screen.update(<SessionListHeaderControls {...baseProps} searchProgress={null} />);
+        expect(screen.findByTestId('session-list-search-progress')).toBeNull();
+    });
+
     it('keeps search cancellable while a search trailing accessory is active', async () => {
         const { SessionListHeaderControls } = await import('./SessionListHeaderControls');
         const screen = await renderScreen(

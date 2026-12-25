@@ -3781,6 +3781,9 @@ describe('createOpenCodeServerRuntime', () => {
     });
     await emitTerminalAssistantAndIdle(client, { messageId: 'msg_asst_2' });
     await expect(secondPrompt).resolves.toBeUndefined();
+    expect(session.sendSessionEvent.mock.calls.map(([event]: [Record<string, unknown>]) => event.sessionModelChangeV1).filter(Boolean)).toEqual([
+      expect.objectContaining({ fromModelId: 'openai/gpt-5.4-mini', toModelId: 'openai/gpt-5.2' }),
+    ]);
   });
 
   it('does not override the selected model even when MCP servers are configured and the OpenCode default model lacks tool-call support', async () => {

@@ -5,6 +5,7 @@ import {
     isConnectedServiceRuntimeAuthRecoveryCancellation,
     readSessionAgentTransitionDividerV1,
     readSessionEventActionV1,
+    readSessionModelChangeV1,
     SESSION_OPEN_URL_ACTION_LABEL_KEYS,
     type SessionEventActionV1,
     type SessionOpenUrlActionV1,
@@ -12,6 +13,7 @@ import {
 import { useRouter } from 'expo-router';
 import { ActivitySpinner, iconMatchedSpinnerSize } from '@/components/ui/feedback/ActivitySpinner';
 import { AgentTransitionDividerRow } from '@/components/sessions/transcript/agentTransition/AgentTransitionDividerRow';
+import { ModelChangeDividerRow } from '@/components/sessions/transcript/agentTransition/ModelChangeDividerRow';
 
 import { Text } from '@/components/ui/text/Text';
 import type { AgentEvent } from '@/sync/typesRaw';
@@ -410,6 +412,8 @@ export const TranscriptEventRow = React.memo(function TranscriptEventRow(props: 
     if (agentTransitionDivider) {
         return <AgentTransitionDividerRow divider={agentTransitionDivider} sessionId={props.sessionId ?? null} />;
     }
+    const modelChange = readSessionModelChangeV1(props.event);
+    if (modelChange) return <ModelChangeDividerRow change={modelChange} />;
 
     let iconName: IconName = 'info';
     let text = formatUnknownEventDetails(props.event);

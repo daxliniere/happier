@@ -416,11 +416,8 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
       provider: 'claude',
       currentModelId: 'claude-opus-4-8',
     });
-    expect(fixture.getSessionEventCalls()).toEqual([
-      {
-        event: { type: 'message', message: 'Model changed to claude-opus-4-8' },
-        id: 'claude:model-changed:claude-fable-5:claude-opus-4-8',
-      },
+    expect(fixture.getSessionEventCalls().map(({ event }) => event)).toEqual([
+      expect.objectContaining({ type: 'message', message: 'Model changed to claude-opus-4-8' }),
     ]);
   });
 
@@ -440,16 +437,45 @@ describe('createClaudeSessionTranscriptProjector model adoption', () => {
     });
     await projector.observe(buildAssistantRow({ uuid: 'a-2', model: 'claude-opus-4-8' }));
 
-    expect(fixture.getSessionEventCalls()).toEqual([
-      {
-        event: { type: 'message', message: 'Model changed to Opus 4.8' },
-        id: 'claude:model-changed:claude-fable-5:claude-opus-4-8',
-      },
+    expect(fixture.getSessionEventCalls().map(({ event }) => event)).toEqual([
+      expect.objectContaining({ type: 'message', message: 'Model changed to Opus 4.8' }),
     ]);
     expect(fixture.getMetadata().sessionModelsV1).toMatchObject({
       provider: 'claude',
       currentModelId: 'claude-opus-4-8',
     });
+  });
+
+  it('announces one switch when the previous model’s transcript row lands after the statusline moved on', async () => {
+    const fixture = createSessionFixture();
+    const projector = createClaudeSessionTranscriptProjector({ session: fixture.session, logPrefix: '[test]' });
+    const applier = createClaudeStatuslineApplier({ logPrefix: '[test]' });
+
+    await projector.observe(buildAssistantRow({ uuid: 'a-1', model: 'claude-fable-5' }));
+    applier.apply(fixture.session, {
+      session_id: 'claude-session-id',
+      transcript_path: '/tmp/transcript.jsonl',
+      model: { id: 'claude-opus-4-8', display_name: 'Opus 4.8' },
+    });
+    await projector.observe(buildAssistantRow({ uuid: 'a-2', model: 'claude-fable-5' }));
+    await projector.observe(buildAssistantRow({ uuid: 'a-3', model: 'claude-opus-4-8' }));
+
+    expect(fixture.getSessionEventCalls()).toHaveLength(1);
+  });
+
+  it('does not treat the 1M-context variant id and its bare transcript id as different models', async () => {
+    const fixture = createSessionFixture();
+    const projector = createClaudeSessionTranscriptProjector({ session: fixture.session, logPrefix: '[test]' });
+    const applier = createClaudeStatuslineApplier({ logPrefix: '[test]' });
+
+    applier.apply(fixture.session, {
+      session_id: 'claude-session-id',
+      transcript_path: '/tmp/transcript.jsonl',
+      model: { id: 'claude-opus-4-8[1m]', display_name: 'Opus 4.8' },
+    });
+    await projector.observe(buildAssistantRow({ uuid: 'a-1', model: 'claude-opus-4-8' }));
+
+    expect(fixture.getSessionEventCalls()).toEqual([]);
   });
 
   it('ignores sidechain assistant rows (subagents may run a different model)', async () => {

@@ -127,8 +127,8 @@ import {
   applyAcpPlanSnapshotToMetadata,
   type NormalizedAcpPlanSnapshot,
 } from '@/agent/acp/plans';
+import { buildSessionModelChangeEvent } from '@happier-dev/protocol';
 import { applyProviderSessionInfoUpdate } from '@/agent/acp/runtime/providerSessionInfoState';
-import { formatSessionModelChangedMessage } from '@/agent/runtime/session/formatSessionModelChangedMessage';
 import { createSessionMediaTurnState, type SessionMediaTurnState } from '@/agent/acp/runtime/sessionMediaTurnState';
 
 const ACP_FAILURE_TRACE_ENV = 'HAPPIER_ACP_FAILURE_TRACE';
@@ -770,8 +770,26 @@ export function createAcpRuntime(params: {
     params.session.sendSessionEvent?.({ type: 'message', message });
   };
 
+  const publishModelChange = (change: Parameters<typeof buildSessionModelChangeEvent>[0]): void => {
+    const event = buildSessionModelChangeEvent(change);
+    params.messageBuffer.addMessage(event.message, 'status');
+    params.session.sendSessionEvent?.(event);
+  };
+
   const readStoredModels = () =>
     readAcpSessionModelsMetadata(params.session.getMetadataSnapshot?.() ?? null, params.provider);
+
+  const publishObservedModelChange = (fromModelId: string, toModelId: string): void => {
+    // The wizard's initial catalog can settle before the provider publishes its own.
+    const storedModels = readStoredModels()?.availableModels;
+    const liveModels = liveSessionModels?.availableModels;
+    const catalog = (hasLiveModelCatalog ? liveModels : storedModels ?? liveModels) ?? [];
+    const labelFor = (modelId: string) =>
+      catalog.find((model) => model.id === modelId)?.name.trim()
+      || storedModels?.find((model) => model.id === modelId)?.name.trim()
+      || modelId;
+    publishModelChange({ fromModelId, fromLabel: labelFor(fromModelId), toModelId, toLabel: labelFor(toModelId) });
+  };
 
   const observeSessionModels = (observation: AcpSessionModelObservation | null): void => {
     if (!observation) return;
@@ -796,10 +814,7 @@ export function createAcpRuntime(params: {
     const isStartupReadback = pendingStartupModelReadback === next.currentModelId;
     pendingStartupModelReadback = null;
     if (announceModelChanges && previousObservedModelId && !isStartupReadback) {
-      // The wizard's initial catalog can settle before the provider publishes its own.
-      const catalog = hasLiveModelCatalog ? next.availableModels : readStoredModels()?.availableModels ?? next.availableModels;
-      const name = catalog.find((model) => model.id === next.currentModelId)?.name.trim();
-      publishStatusMessage(formatSessionModelChangedMessage(name || next.currentModelId));
+      publishObservedModelChange(previousObservedModelId, next.currentModelId);
     }
   };
 
@@ -3028,6 +3043,15 @@ export function createAcpRuntime(params: {
         await applyStartupModelOverride();
         assertRuntimeGeneration(operationGeneration);
         announceModelChanges = true;
+        // A resumed session's published state still names the model it ran on before it stopped, so a
+        // different model was picked meanwhile. The unavailable-model notice already explained a
+        // startup fallback, so that one is not repeated.
+        const startedModelId = pendingStartupModelReadback ?? observedModelId;
+        const startupFallbackApplied = startupModelIntent?.fallbackStatus === 'applied';
+        if (hasResumeIntent && !startupFallbackApplied && recordedModel?.currentModelId && startedModelId
+          && recordedModel.currentModelId !== startedModelId) {
+          publishObservedModelChange(recordedModel.currentModelId, startedModelId);
+        }
         if (params.pendingQueue?.drainAfterStartOrLoad === true && opts.deferPendingDrain !== true) {
           const controller = new AbortController();
           startupDrainController = controller;

@@ -20,14 +20,18 @@ type SearchState = Readonly<{
     transcriptExcludedSessionKeys: ReadonlySet<string>;
     isSearching: boolean;
     hasError: boolean;
+    searchedCount: number;
+    totalCount: number;
 }>;
 const IDLE: SearchState = {
     query: '', generation: -1, transcriptMatchedSessionKeys: EMPTY_KEYS,
     transcriptExcludedSessionKeys: EMPTY_KEYS, isSearching: false, hasError: false,
+    searchedCount: 0, totalCount: 0,
 };
 const subscribeServer = (notify: () => void) => subscribeActiveServer(notify);
 const subscribeIdle = () => () => {};
 const readGeneration = () => getActiveServerSnapshot().generation;
+const sameKeys = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((key) => b.has(key));
 
 export function useSessionListTranscriptSearch(input: Readonly<{
     searchQuery: string;
@@ -87,8 +91,11 @@ export function useSessionListTranscriptSearch(input: Readonly<{
         return () => { clearTimeout(timeout); controller.abort(); };
     }, [generation, input.enabled, input.loadHistory, query, retryRevision]);
 
+    // A scan must outlive candidate changes: active sessions receive messages all the time, and
+    // restarting on each one would keep re-reading them without ever reaching older sessions.
+    const notifyCandidatesChanged = React.useRef<() => void>(() => {});
     React.useEffect(() => {
-        if (!input.enabled || !query || signature === '[]') {
+        if (!input.enabled || !query) {
             setState((current) => current === IDLE ? current : IDLE);
             return;
         }
@@ -97,70 +104,107 @@ export function useSessionListTranscriptSearch(input: Readonly<{
             settled.current = { query, generation, results: new Map() };
         }
         const cache = settled.current.results;
-        const matched = new Set<string>();
-        const excluded = new Set<string>();
-        let hasError = false;
-        const publish = (isSearching: boolean) => {
+        // Failed reads wait for the session to change, or for an explicit retry.
+        const failed = new Map<string, string>();
+        const contexts = new Map<string, ReturnType<typeof resolveServerScopedSessionContext>>();
+        let timeout: ReturnType<typeof setTimeout> | null = null;
+        let scanning = false;
+
+        const isOutdated = (candidate: (typeof candidatesRef.current)[number]) => (
+            cache.get(candidate.key)?.signature !== candidate.signature
+            && failed.get(candidate.key) !== candidate.signature
+        );
+        const publish = () => {
             if (controller.signal.aborted) return;
+            const matched = new Set<string>();
+            const excluded = new Set<string>();
+            let isSearching = false;
+            let hasError = false;
+            let searchedCount = 0;
+            const totalCount = candidatesRef.current.length;
+            for (const { key } of candidatesRef.current) {
+                // An earlier verdict stays visible while its session is being re-read.
+                const previous = cache.get(key);
+                if (previous?.result.matched) matched.add(key);
+                if (previous?.result.excluded) excluded.add(key);
+                if (failed.has(key)) hasError = true;
+                else if (!previous) isSearching = true;
+                if (previous || failed.has(key)) searchedCount += 1;
+            }
             setState((current) => {
                 if (controller.signal.aborted) return current;
-                if (current.query === query && current.generation === generation
-                    && current.isSearching === isSearching && current.hasError === hasError
-                    && current.transcriptMatchedSessionKeys.size === matched.size
-                    && [...matched].every((key) => current.transcriptMatchedSessionKeys.has(key))
-                    && current.transcriptExcludedSessionKeys.size === excluded.size
-                    && [...excluded].every((key) => current.transcriptExcludedSessionKeys.has(key))) return current;
+                // Unchanged key sets keep their identity, so progress updates do not refilter the list.
+                const sameVerdicts = current.query === query && current.generation === generation;
+                const nextMatched = sameVerdicts && sameKeys(current.transcriptMatchedSessionKeys, matched)
+                    ? current.transcriptMatchedSessionKeys : matched;
+                const nextExcluded = sameVerdicts && sameKeys(current.transcriptExcludedSessionKeys, excluded)
+                    ? current.transcriptExcludedSessionKeys : excluded;
+                if (sameVerdicts && current.isSearching === isSearching && current.hasError === hasError
+                    && current.searchedCount === searchedCount && current.totalCount === totalCount
+                    && nextMatched === current.transcriptMatchedSessionKeys
+                    && nextExcluded === current.transcriptExcludedSessionKeys) return current;
                 return {
-                    query, generation, isSearching, hasError,
-                    transcriptMatchedSessionKeys: new Set(matched),
-                    transcriptExcludedSessionKeys: new Set(excluded),
+                    query, generation, isSearching, hasError, searchedCount, totalCount,
+                    transcriptMatchedSessionKeys: nextMatched,
+                    transcriptExcludedSessionKeys: nextExcluded,
                 };
             });
         };
-        const addResult = (key: string, result: SessionTranscriptSearchResult) => {
-            if (result.matched) matched.add(key);
-            if (result.excluded) excluded.add(key);
-        };
-        const pending = candidatesRef.current.filter((candidate) => {
-            const previous = cache.get(candidate.key);
-            if (previous?.signature !== candidate.signature) return true;
-            addResult(candidate.key, previous.result);
-            return false;
-        });
-        publish(pending.length > 0);
-        const timeout = setTimeout(() => {
-            void (async () => {
-                const contexts = new Map<string, ReturnType<typeof resolveServerScopedSessionContext>>();
-                // Serialize reads so a large history cannot flood the transcript API or decryptor.
-                for (const candidate of pending) {
-                    if (controller.signal.aborted) return;
-                    try {
-                        let contextPromise = contexts.get(candidate.serverId);
-                        if (!contextPromise) {
-                            contextPromise = resolveServerScopedSessionContext({ serverId: candidate.serverId, preferScoped: true });
-                            contexts.set(candidate.serverId, contextPromise);
-                        }
-                        const context = await contextPromise;
-                        if (controller.signal.aborted) return;
-                        if (context.scope !== 'scoped') throw new Error('Missing scoped session context');
-                        const result = await searchSessionTranscript({
-                            context, sessionId: candidate.sessionId, query: parsedQuery,
-                            initialText: candidate.initialText, signal: controller.signal,
-                        });
-                        if (controller.signal.aborted) return;
-                        cache.set(candidate.key, { signature: candidate.signature, result });
-                        addResult(candidate.key, result);
-                        if (result.matched || result.excluded) publish(true);
-                    } catch {
-                        if (controller.signal.aborted) return;
-                        hasError = true;
+        const scan = async () => {
+            scanning = true;
+            // Never-read sessions go ahead of re-reads of sessions that have since changed.
+            const pending = candidatesRef.current.filter(isOutdated)
+                .sort((a, b) => Number(cache.has(a.key)) - Number(cache.has(b.key)));
+            // Serialize reads so a large history cannot flood the transcript API or decryptor.
+            for (const { key } of pending) {
+                if (controller.signal.aborted) return;
+                const candidate = candidatesRef.current.find((entry) => entry.key === key);
+                if (!candidate) continue;
+                try {
+                    let contextPromise = contexts.get(candidate.serverId);
+                    if (!contextPromise) {
+                        contextPromise = resolveServerScopedSessionContext({ serverId: candidate.serverId, preferScoped: true });
+                        contexts.set(candidate.serverId, contextPromise);
                     }
+                    const context = await contextPromise;
+                    if (controller.signal.aborted) return;
+                    if (context.scope !== 'scoped') throw new Error('Missing scoped session context');
+                    const result = await searchSessionTranscript({
+                        context, sessionId: candidate.sessionId, query: parsedQuery,
+                        initialText: candidate.initialText, signal: controller.signal,
+                    });
+                    if (controller.signal.aborted) return;
+                    cache.set(key, { signature: candidate.signature, result });
+                    failed.delete(key);
+                } catch {
+                    if (controller.signal.aborted) return;
+                    contexts.delete(candidate.serverId);
+                    failed.set(key, candidate.signature);
                 }
-                publish(false);
-            })();
-        }, DEBOUNCE_MS);
-        return () => { clearTimeout(timeout); controller.abort(); };
-    }, [generation, input.enabled, parsedQuery, query, retryRevision, signature]);
+                publish();
+            }
+            scanning = false;
+            // Whatever arrived or changed during this pass is picked up by the next one.
+            schedule();
+        };
+        const schedule = () => {
+            if (scanning || timeout !== null || !candidatesRef.current.some(isOutdated)) return;
+            // Not reset by later changes, so a steady stream of messages cannot postpone the scan.
+            timeout = setTimeout(() => {
+                timeout = null;
+                void scan();
+            }, DEBOUNCE_MS);
+        };
+        notifyCandidatesChanged.current = () => { publish(); schedule(); };
+        notifyCandidatesChanged.current();
+        return () => {
+            controller.abort();
+            if (timeout !== null) clearTimeout(timeout);
+            notifyCandidatesChanged.current = () => {};
+        };
+    }, [generation, input.enabled, parsedQuery, query, retryRevision]);
+
+    React.useEffect(() => notifyCandidatesChanged.current(), [signature]);
 
     const activeState = input.enabled && state.query === query && state.generation === generation ? state : IDLE;
     const historyActive = input.enabled && Boolean(input.loadHistory) && historyState.query === query && historyState.generation === generation;

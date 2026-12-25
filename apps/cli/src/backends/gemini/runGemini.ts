@@ -105,6 +105,11 @@ import {
 import { resolveShouldPrependAppendSystemPromptOnNextFreshSessionPrompt } from '@/backends/gemini/runtime/freshSessionSystemPromptState';
 import { sendGeminiPromptWithRetry } from '@/backends/gemini/runtime/sendGeminiPromptWithRetry';
 import {
+  createSessionModelChangeNotifier,
+  readLastAppliedModelId,
+  readPublishedModelCatalog,
+} from '@/agent/runtime/session/models/modelChangeNotice';
+import {
   notifyUnavailableSessionModel,
   resolveUnavailableSessionModel,
 } from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
@@ -519,6 +524,11 @@ export async function runGemini(opts: {
   let geminiBackend: GeminiBackendResult['backend'] | null = null;
   let modelFallbackCheckedBackend: GeminiBackendResult['backend'] | null = null;
   let sessionFallbackModelId: string | null = null;
+  const modelChangeNotifier = createSessionModelChangeNotifier({
+    sendSessionEvent: (event) => session.sendSessionEvent(event),
+    readPublishedCatalog: () => geminiBackend?.getSessionModelState()?.availableModels
+      ?? readPublishedModelCatalog(session.getMetadataSnapshot(), 'gemini'),
+  });
   const providerTurnEventSubscription: { unsubscribe: (() => void) | null } = { unsubscribe: null };
   let providerInputConsumer: SessionProviderInputConsumer<GeminiMode, string> | null = null;
   let providerInputAdmissionClosed = false;
@@ -1121,6 +1131,8 @@ export async function runGemini(opts: {
               await geminiBackend.setSessionModel(acpSessionId, fallback.modelId);
             }
             sessionFallbackModelId = fallback.modelId;
+            // The unavailable-model notice below names both models; the switch notice would repeat it.
+            modelChangeNotifier.expectSilentSwitch(fallback.modelId);
             geminiTerminalUi.updateDisplayedModel(fallback.modelId, false);
             conversationHistory.setCurrentModel(fallback.modelId);
             notifyUnavailableSessionModel({
@@ -1190,7 +1202,11 @@ export async function runGemini(opts: {
               },
               maxRetries: 3,
               retryDelayMs: 2_000,
-              onProviderPromptAccepted: confirmProviderAccepted,
+              onProviderPromptAccepted: () => {
+                modelChangeNotifier.arm(readLastAppliedModelId(session.getMetadataSnapshot(), 'gemini'));
+                modelChangeNotifier.observe(appliedModelIdForPrompt);
+                confirmProviderAccepted();
+              },
               onProviderPromptAttemptStarted: () => {
                 didBeginProviderPromptAttempt = true;
               },

@@ -1764,7 +1764,7 @@ const SessionItemContent = React.memo(
                                     style={styles.rowActionButton}
                                     pointerEvents="none"
                                 >
-                                    <StoppedSessionIcon size={14} color={theme.colors.status.error} />
+                                    <StoppedSessionIcon size={14} color="#FF0000" />
                                 </View>
                             ) : null}
                             {showTagAction ? (

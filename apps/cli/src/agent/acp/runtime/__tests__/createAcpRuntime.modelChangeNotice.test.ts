@@ -15,8 +15,9 @@ function createNoticeHarness(params: Readonly<{
   deriveSessionModelsFromConfigOptions?: typeof buildDevinSessionModelsFromConfigOptions;
   startupModelId?: string;
   deferMetadata?: boolean;
+  metadata?: Parameters<typeof createTestMetadata>[0];
 }>) {
-  const { session, getMetadata } = createSessionClientWithMetadata({ initialMetadata: createTestMetadata() });
+  const { session, getMetadata } = createSessionClientWithMetadata({ initialMetadata: createTestMetadata(params.metadata) });
   const sendSessionEvent = vi.fn();
   const deferredMetadata: Array<(metadata: Metadata) => Metadata> = [];
   const updateMetadata = params.deferMetadata
@@ -82,8 +83,8 @@ describe('createAcpRuntime (model change notice)', () => {
     emitCurrent('swe-1-6-fast');
     emitCurrent('swe-2-medium');
     expect(notices()).toEqual([
-      { type: 'message', message: 'Model changed to SWE-1.6 Fast' },
-      { type: 'message', message: 'Model changed to SWE-2' },
+      expect.objectContaining({ type: 'message', message: 'Model changed to SWE-1.6 Fast' }),
+      expect.objectContaining({ type: 'message', message: 'Model changed to SWE-2' }),
     ]);
   });
 
@@ -107,8 +108,8 @@ describe('createAcpRuntime (model change notice)', () => {
 
     expect(getMetadata().sessionModelsV1).toBeUndefined();
     expect(notices()).toEqual([
-      { type: 'message', message: 'Model changed to Model B' },
-      { type: 'message', message: 'Model changed to model-unlisted' },
+      expect.objectContaining({ type: 'message', message: 'Model changed to Model B' }),
+      expect.objectContaining({ type: 'message', message: 'Model changed to model-unlisted' }),
     ]);
     await flushMetadata();
     expect(getMetadata().sessionModelsV1).toMatchObject({
@@ -133,7 +134,7 @@ describe('createAcpRuntime (model change notice)', () => {
     await flushMetadata();
     expect(getMetadata().sessionModelsV1).toEqual({ ...seed, currentModelId: 'model-a' });
     backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'model-b' } });
-    expect(notices()).toEqual([{ type: 'message', message: 'Model changed to Model B' }]);
+    expect(notices()).toEqual([expect.objectContaining({ type: 'message', message: 'Model changed to Model B' })]);
   });
 
   it.each([
@@ -169,7 +170,7 @@ describe('createAcpRuntime (model change notice)', () => {
     expect(notices()).toEqual([]);
     const observeModel = (currentModelId: string) =>
       backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId } });
-    const changes = (names: string[]) => names.map((name) => ({ type: 'message', message: `Model changed to ${name}` }));
+    const changes = (names: string[]) => names.map((name) => (expect.objectContaining({ type: 'message', message: `Model changed to ${name}` })));
     observeModel(firstModel);
     expect(notices()).toEqual(changes(firstNotice));
     observeModel(secondModel);
@@ -225,7 +226,7 @@ describe('createAcpRuntime (model change notice)', () => {
     expect(notices()).toEqual([]);
 
     await runtime.setSessionModel('model-a');
-    expect(notices()).toEqual([{ type: 'message', message: 'Model changed to Model A' }]);
+    expect(notices()).toEqual([expect.objectContaining({ type: 'message', message: 'Model changed to Model A' })]);
   });
 
   const observeRetiredModel = (backend: FakeAcpRuntimeBackend) => backend.emit({
@@ -257,8 +258,8 @@ describe('createAcpRuntime (model change notice)', () => {
     observeModel('fresh');
     expect(notices()).toEqual([
       fallbackNotice,
-      { type: 'message', message: 'Model changed to Other' },
-      { type: 'message', message: 'Model changed to Fresh' },
+      expect.objectContaining({ type: 'message', message: 'Model changed to Other' }),
+      expect.objectContaining({ type: 'message', message: 'Model changed to Fresh' }),
     ]);
   });
 
@@ -272,6 +273,33 @@ describe('createAcpRuntime (model change notice)', () => {
 
     expect(notices()).toEqual([]);
     backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'fresh' } });
-    expect(notices()).toEqual([{ type: 'message', message: 'Model changed to Fresh' }]);
+    expect(notices()).toEqual([expect.objectContaining({ type: 'message', message: 'Model changed to Fresh' })]);
+  });
+
+  it('announces a model picked while the session was stopped when it resumes', async () => {
+    let backend!: FakeAcpRuntimeBackend;
+    const models = [{ id: 'model-a', name: 'Model A' }, { id: 'model-b', name: 'Model B' }];
+    backend = createFakeAcpRuntimeBackend({
+      async setSessionModel(_sessionId, modelId) {
+        backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: modelId } });
+      },
+    });
+    backend.loadSession = async () => {
+      backend.emit({ type: 'event', name: 'session_models_state', payload: { currentModelId: 'model-a', availableModels: models } });
+      return { sessionId: 'sess_main' };
+    };
+    const { runtime, notices } = createNoticeHarness({
+      provider: 'codex',
+      backend,
+      startupModelId: 'model-b',
+      metadata: { sessionModelsV1: { v: 1, provider: 'codex', updatedAt: 1, currentModelId: 'model-a', availableModels: models } },
+    });
+
+    await runtime.startOrLoad({ resumeId: 'sess_main' });
+
+    expect(notices()).toEqual([expect.objectContaining({
+      message: 'Model changed to Model B',
+      sessionModelChangeV1: expect.objectContaining({ fromLabel: 'Model A', toLabel: 'Model B' }),
+    })]);
   });
 });

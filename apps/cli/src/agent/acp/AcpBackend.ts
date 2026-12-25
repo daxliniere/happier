@@ -883,8 +883,8 @@ export interface AcpBackendOptions {
 
   /** Provider-owned in-flight steer extension. Omit to retain the ACP session/prompt contract. */
   inFlightSteer?: AcpInFlightSteerAdapter;
-  /** ACP agentCapabilities._meta key for prompts sharing the primary turn and its final result. */
-  midTurnPromptCapability?: string;
+  /** Provider-owned contract for prompts sharing the primary turn and its final result. */
+  midTurnPrompts?: AcpMidTurnPromptContract;
 
   /** Provider-owned projection for non-standard prompt usage fields and accounting semantics. */
   promptUsageAdapter?: AcpPromptUsageAdapter;
@@ -904,6 +904,16 @@ export type AcpInFlightSteerAdapter = Readonly<{
     deliveryIdentity?: AcpSteerDeliveryIdentity;
   }>): unknown;
   isAccepted(response: unknown): boolean;
+}>;
+
+export type AcpMidTurnPromptContract = Readonly<{
+  /** agentCapabilities._meta key that advertises support. */
+  capabilityKey: string;
+  /**
+   * session/prompt _meta key for a client message ID. The agent echoes it on the user_message_chunk
+   * for that input, which is the only delivery receipt before the shared turn result.
+   */
+  clientMessageIdKey: string;
 }>;
 
 export type AcpPromptUsageProjection = Readonly<{
@@ -1011,9 +1021,11 @@ export class AcpBackend implements AgentBackend {
   private acpSessionId: string | null = null;
   private negotiatedSessionCapabilities: NegotiatedAcpSessionCapabilities = NO_NEGOTIATED_ACP_SESSION_CAPABILITIES;
   private midTurnPromptsAdvertised = false;
+  /** Unresolved mid-turn prompts by the client message ID the agent echoes on receipt. */
+  private readonly midTurnPromptReceipts = new Map<string, () => void>();
 
   get negotiatedMidTurnPrompts(): boolean | undefined {
-    if (!this.options.midTurnPromptCapability) return undefined;
+    if (!this.options.midTurnPrompts) return undefined;
     return Boolean(this.connection && this.acpSessionId && this.midTurnPromptsAdvertised && !this.disposed);
   }
   private negotiatedSessionLoadSupport: boolean | null = null;
@@ -2433,7 +2445,7 @@ export class AcpBackend implements AgentBackend {
     this.negotiatedAgentVersion = agentInfo ? getString(agentInfo, 'version') ?? undefined : undefined;
     this.admitInitializedAgent?.({ version: this.negotiatedAgentVersion ?? null });
     const agentCapabilities = asRecord(initResponseRecord?.agentCapabilities);
-    const midTurnKey = this.options.midTurnPromptCapability;
+    const midTurnKey = this.options.midTurnPrompts?.capabilityKey;
     this.midTurnPromptsAdvertised = !!midTurnKey && asRecord(agentCapabilities?._meta)?.[midTurnKey] === true;
     const negotiatedSessionLoadSupport = agentCapabilities?.loadSession === true;
     const negotiatedSessionCapabilities = readAcpNegotiatedSessionCapabilities(agentCapabilities);
@@ -3150,6 +3162,7 @@ export class AcpBackend implements AgentBackend {
       }
 
       if (sessionUpdateType === 'user_message_chunk') {
+        this.observeMidTurnPromptReceipt(update);
         handleUserMessageChunk(update, ctx);
         return;
       }
@@ -3635,6 +3648,12 @@ export class AcpBackend implements AgentBackend {
    */
   private inFlightSteerHeldTurnGeneration: number | null = null;
   private idleStatusDeferredUntilPromptResponse = false;
+
+  private observeMidTurnPromptReceipt(update: SessionUpdate): void {
+    const key = this.options.midTurnPrompts?.clientMessageIdKey;
+    const messageId = key ? asRecord(asRecord(update)?._meta)?.[key] : undefined;
+    if (typeof messageId === 'string') this.midTurnPromptReceipts.get(messageId)?.();
+  }
 
   private observeAcpTransportMessageWritten(message: unknown): void {
     const record = asRecord(message);
@@ -4465,9 +4484,12 @@ export class AcpBackend implements AgentBackend {
       return { kind: 'accepted_without_exact_final_response' };
     }
 
+    const clientMessageIdKey = sharedTurn ? this.options.midTurnPrompts?.clientMessageIdKey : undefined;
+    const clientMessageId = randomUUID();
     const promptRequest: PromptRequest = {
       sessionId: this.acpSessionId,
       prompt: content,
+      ...(clientMessageIdKey ? { _meta: { [clientMessageIdKey]: clientMessageId } } : {}),
     };
 
     // Intentionally do not toggle `waitingForResponse` or tool-call counters here.
@@ -4486,6 +4508,14 @@ export class AcpBackend implements AgentBackend {
     void transportWriteReceipt.written.then(() => { outstandingSteer.written = true; }, () => undefined);
     // A shared turn ends with its primary answer, never with the newest steer's.
     if (!sharedTurn) this.addOutstandingSteerPrompt(turnGeneration, outstandingSteer);
+    // Register before dispatch: the receipt can arrive before the write is observed.
+    const receipt = clientMessageIdKey
+      ? new Promise<AcpPromptFinalResponseEvidence>((resolve) => {
+          this.midTurnPromptReceipts.set(clientMessageId, () => {
+            resolve({ kind: 'accepted_without_exact_final_response' });
+          });
+        })
+      : null;
     const promptPromise = connection.peer.prompt(promptRequest)
       .finally(() => this.removeOutstandingSteerPrompt(turnGeneration, outstandingSteer));
     const exactResponseEvidence: Promise<AcpPromptExactFinalResponseEvidence> = promptPromise
@@ -4515,15 +4545,18 @@ export class AcpBackend implements AgentBackend {
           this.emit({ type: 'status', status: 'error', detail: normalizedError.message, error: normalizedError });
         }
         throw toAcpPromptSubmissionPhaseError('effect_may_have_occurred', error);
-      });
+      })
+      .finally(() => { this.midTurnPromptReceipts.delete(clientMessageId); });
+    // A shared turn result can be minutes away; the agent's receipt proves delivery sooner.
+    const providerAcknowledgements = receipt ? [receipt, supersedeAcknowledgement] : [supersedeAcknowledgement];
     // The compatibility method intentionally returns after transport custody. Keep the exact
     // response evidence safe until an evidence-aware runtime elects to observe it.
     void exactResponseEvidence.catch(() => {});
     // A superseding agent acknowledges the steer by answering the turn's earlier prompt; that is
     // provider acceptance, while the exact response (or its rejection) still owns turn bookkeeping.
-    const finalResponseEvidence = Promise.race([exactResponseEvidence, supersedeAcknowledgement]);
+    const finalResponseEvidence = Promise.race([exactResponseEvidence, ...providerAcknowledgements]);
     void finalResponseEvidence.catch(() => {});
-    let outcome: AcpPromptExactFinalResponseEvidence | typeof transportWriteSentinel;
+    let outcome: AcpPromptFinalResponseEvidence | typeof transportWriteSentinel;
     try {
       outcome = await Promise.race([
         exactResponseEvidence,

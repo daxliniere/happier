@@ -139,8 +139,13 @@ function useTranscriptMarkdownLinkPress(params: Readonly<{
     // Native peer names are display aliases and must never be guessed into session identities.
     const sessionLink = /^\/session\/([A-Za-z0-9_-]+)(?:\?([^#]*))?$/.exec(url);
     if (sessionLink) {
-      const serverId = new URLSearchParams(sessionLink[2] ?? '').get('serverId');
-      void navigateToSession(sessionLink[1], { serverId, pushHistory: true });
+      const linkQuery = new URLSearchParams(sessionLink[2] ?? '');
+      const jumpSeq = linkQuery.get('jumpSeq');
+      void navigateToSession(sessionLink[1], {
+        serverId: linkQuery.get('serverId'),
+        ...(jumpSeq ? { query: { jumpSeq } } : null),
+        pushHistory: true,
+      });
       return true;
     }
     if (!canOpenFiles) return false;
@@ -817,6 +822,7 @@ function UserTextBlock(props: {
           <MessageActionRow
             messageId={props.message.id}
             timestampText={timestampText}
+            referenceTarget={{ sessionId: props.sessionId, seq }}
             showActions={showMessageActions}
             showPinAction={showPinButton}
             pinAction={hasPinButton ? (
@@ -956,6 +962,7 @@ function UserTextBlock(props: {
           <MessageActionRow
             messageId={props.message.id}
             timestampText={timestampText}
+            referenceTarget={{ sessionId: props.sessionId, seq }}
             showActions={showMessageActions}
             showPinAction={showPinButton}
             pinAction={hasPinButton ? (
@@ -1522,6 +1529,7 @@ function AgentTextBlock(props: {
         <MessageActionRow
           messageId={props.message.id}
           timestampText={timestampText}
+          referenceTarget={{ sessionId: props.sessionId, seq }}
           showActions={showMessageActions}
           showPinAction={showPinButton}
           pinAction={hasPinButton ? (

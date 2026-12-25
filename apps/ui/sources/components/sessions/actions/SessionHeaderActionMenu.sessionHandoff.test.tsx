@@ -738,6 +738,26 @@ describe('SessionHeaderActionMenu handoff', () => {
     }
   });
 
+  it('puts the pin action right after Find and above Mark as unread', async () => {
+    vi.stubGlobal('window', { addEventListener: () => undefined, removeEventListener: () => undefined });
+    try {
+      const { KeyboardShortcutProvider } = await import('@/keyboard/KeyboardShortcutProvider');
+      const session = createSessionFixture({ id: 'header-pin-order' });
+      const screen = await renderScreen(
+        <KeyboardShortcutProvider handlers={{ 'find.open': vi.fn() }}>
+          <SessionHeaderActionMenu sessionId={session.id} session={session} />
+        </KeyboardShortcutProvider>,
+      );
+      const ids = (screen.findByType('DropdownMenu' as React.ElementType).props.items as Array<{ id: string }>).map((item) => item.id);
+      expect(ids[0]).toBe('header.find');
+      expect(ids[1]).toBe(SESSION_ACTION_PIN_ID);
+      const markUnreadIndex = ids.indexOf(SESSION_ACTION_MARK_UNREAD_ID);
+      if (markUnreadIndex !== -1) expect(markUnreadIndex).toBeGreaterThan(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('leaves Find out of the menu when the header shows its own Find button', async () => {
     const session = createSessionFixture({ id: 'header-find-button' });
     const screen = await renderScreen(<SessionHeaderActionMenu sessionId={session.id} session={session} showFindItem={false} />);

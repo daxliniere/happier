@@ -111,6 +111,50 @@ describe('useSessionListTranscriptSearch', () => {
         expect(messagesRead()).toBe(62);
     });
 
+    it('reaches every session while a busy one keeps receiving messages', async () => {
+        let releaseBusy!: () => void;
+        const busyHeld = new Promise<void>((resolve) => { releaseBusy = resolve; });
+        const busySignals: (AbortSignal | null | undefined)[] = [];
+        fetchMock.mockImplementation(async (url, init) => {
+            const path = new URL(String(url)).pathname;
+            if (path.endsWith('/messages') && path.includes('/busy/')) {
+                busySignals.push(init?.signal);
+                await busyHeld;
+                return json({ messages: [], hasMore: false });
+            }
+            return respond(url);
+        });
+        const busy = item('busy');
+        const older = item('older');
+        const withBusySeq = (seq: number) => ({
+            searchQuery: 'needle', searchableTextBySessionKey: {}, enabled: true,
+            items: [{ ...busy, session: { ...busy.session, seq } }, older],
+        });
+        const hook = await renderHook(useSessionListTranscriptSearch, { initialProps: withBusySeq(1) });
+        // New messages arrive faster than the typing debounce.
+        for (let seq = 2; seq <= 8; seq += 1) {
+            await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+            await hook.rerender(withBusySeq(seq));
+        }
+        await act(async () => { await vi.waitFor(() => expect(busySignals.length).toBeGreaterThan(0)); });
+        await hook.rerender(withBusySeq(9));
+        expect(busySignals).toHaveLength(1);
+        expect(busySignals[0]?.aborted).toBe(false);
+        expect(hook.getCurrent()).toMatchObject({ searchedCount: 0, totalCount: 2 });
+
+        releaseBusy();
+        await act(async () => {
+            await vi.waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/older/messages'))).toBe(true));
+        });
+        await flushHookEffects({ cycles: 2 });
+        expect([...hook.getCurrent().transcriptMatchedSessionKeys]).toEqual([`${getActiveServerSnapshot().serverId}:older`]);
+        expect(hook.getCurrent()).toMatchObject({ searchedCount: 2, totalCount: 2 });
+        // The spinner stops once every session was read; later updates refresh quietly.
+        expect(hook.getCurrent().isSearching).toBe(false);
+        await hook.rerender(withBusySeq(10));
+        expect(hook.getCurrent().isSearching).toBe(false);
+    });
+
     it('does no transcript work without demand and cancels stale query results through blur and resume', async () => {
         const props = { searchQuery: 'needle', items: [item('saved')], searchableTextBySessionKey: {}, loadHistory: sync.fetchSessionListSearchHistory, enabled: false };
         const hook = await renderHook(useSessionListTranscriptSearch, { initialProps: props });

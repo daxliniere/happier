@@ -3443,9 +3443,9 @@ export const es: TranslationStructure = {
       openGithubTokenTemplateTitle: "Crear token de GitHub",
       openGithubTokenTemplateSubtitle: "Abre GitHub con los permisos que Happier necesita ya rellenados",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `¿Desconectar ${service} (${profileId})?`,
+        `¿Eliminar ${service} (${profileId})?`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `¿Desconectar ${service} (${profileId}) y quitarlo de ${groups}?`,
+        `¿Eliminar ${service} (${profileId}) y quitarlo de ${groups}?`,
       prompts: {
         profileIdTitle: "ID de perfil",
         profileIdBody: "Usa una etiqueta corta como work, personal o alt.",
@@ -3493,8 +3493,8 @@ export const es: TranslationStructure = {
         runtimeCooldownOverrideConfirm: "Cambiar de todos modos",
         disconnectGroupCleanupRetryTitle: "¿Quitar de los Pools?",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service} (${profileId}) todavía se usa en un Pool de cuentas. ¿Quitarla de los Pools y desconectarla?`,
-        disconnectGroupCleanupRetryConfirm: "Quitar y desconectar",
+          `${service} (${profileId}) todavía se usa en un Pool de cuentas. ¿Quitarla de los Pools y eliminarla?`,
+        disconnectGroupCleanupRetryConfirm: "Quitar y eliminar",
       },
       profiles: {
         empty: "Aún no hay perfiles.",
@@ -6118,6 +6118,9 @@ export const es: TranslationStructure = {
     },
     toolCalls: "Llamadas de herramientas",
     toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} más…`,
+    modelChange: {
+      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Esta sesión cambió de ${from_} a ${to}`,
+    },
     agentContinuation: {
       currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Ejecutando esta sesión.`,
       currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Usado por última vez en esta sesión.`,
@@ -7163,6 +7166,7 @@ export const es: TranslationStructure = {
     viewOptions: 'Opciones de vista',
     searchSessions: 'Buscar sesiones',
     searchSessionsPlaceholder: 'Buscar sesiones...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `Buscadas ${searched} de ${total}`,
     filterByTags: 'Filtrar por etiquetas',
     folders: 'Carpetas',
     addFolder: 'Añadir carpeta',

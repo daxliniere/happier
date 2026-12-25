@@ -3208,9 +3208,9 @@ export const en = {
             openGithubTokenTemplateTitle: 'Create GitHub token',
             openGithubTokenTemplateSubtitle: 'Open GitHub with the permissions Happier needs prefilled',
             disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                `Disconnect ${service} (${profileId})?`,
+                `Remove ${service} (${profileId})?`,
             disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-                `Disconnect ${service} (${profileId}) and remove it from ${groups}?`,
+                `Remove ${service} (${profileId}) and take it out of ${groups}?`,
             prompts: {
                 profileIdTitle: 'Profile id',
                 profileIdBody: 'Use a short label like work, personal, alt.',
@@ -3258,8 +3258,8 @@ export const en = {
                 runtimeCooldownOverrideConfirm: 'Switch anyway',
                 disconnectGroupCleanupRetryTitle: 'Remove from pools?',
                 disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                    `${service} (${profileId}) is still used by an account pool. Remove it from pools and disconnect it?`,
-                disconnectGroupCleanupRetryConfirm: 'Remove and disconnect',
+                    `${service} (${profileId}) is still used by an account pool. Take it out of the pools and remove it?`,
+                disconnectGroupCleanupRetryConfirm: 'Take out and remove',
             },
             profiles: {
                 empty: 'No profiles yet.',
@@ -5789,6 +5789,9 @@ export const en = {
         },
         toolCalls: 'Tool calls',
         toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} more…`,
+        modelChange: {
+            dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Switched this Session from ${from_} to ${to}`,
+        },
         agentContinuation: {
             currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Running this Session.`,
             currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Last used by this Session.`,
@@ -6825,6 +6828,7 @@ export const en = {
         viewOptions: 'View options',
         searchSessions: 'Search sessions',
         searchSessionsPlaceholder: 'Search sessions...',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `Searched ${searched} of ${total}`,
         filterByTags: 'Filter by tags',
         folders: 'Folders',
         addFolder: 'Add folder',

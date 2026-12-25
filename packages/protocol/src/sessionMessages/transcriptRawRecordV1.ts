@@ -10,6 +10,7 @@ import {
   SESSION_AGENT_TRANSITION_DIVIDER_SIDECAR_KEY,
   readSessionAgentTransitionDividerV1,
 } from '../sessionAgentTransitionDivider.js';
+import { SESSION_MODEL_CHANGE_SIDECAR_KEY } from '../sessionModelChange.js';
 import { createSessionMessageMetaSchema } from './sessionMessageMeta.js';
 import type { SessionMessageMeta } from './sessionMessageMeta.js';
 import { lazySchema } from '../lazySchema.js';
@@ -651,6 +652,8 @@ const AgentEventSchema = lazySchema(() => z.discriminatedUnion('type', [
       [SESSION_AGENT_TRANSITION_DIVIDER_SIDECAR_KEY]: z.unknown().optional(),
       /** The notice's action, read only through `readSessionEventActionV1`; `unknown` for the reason above. */
       [SESSION_EVENT_ACTION_SIDECAR_KEY]: z.unknown().optional(),
+      /** Same-Agent model change; `unknown` for the same reason as the divider sidecar above. */
+      [SESSION_MODEL_CHANGE_SIDECAR_KEY]: z.unknown().optional(),
     }),
   ),
   withAgentEventLifecycle(

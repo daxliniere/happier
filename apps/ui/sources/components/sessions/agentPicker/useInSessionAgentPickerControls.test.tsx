@@ -188,12 +188,12 @@ describe('useInSessionAgentPickerControls', () => {
             .toBe(t('session.agentContinuation.currentAgentAccessibilityLabel', { agent: 'Claude Code' }));
     });
 
-    it('greys out an uninstalled target and makes it selectable after installation is detected', async () => {
+    it('greys out an uninstalled target but keeps it selectable', async () => {
         const hook = await renderControls({ cliAvailabilityByAgentId: { claude: false, codex: false } });
         await openPicker(hook);
         expect(optionsOf(hook.getCurrent())[0]?.muted).toBe(true);
         expect(optionsOf(hook.getCurrent()).find((option) => option.id === 'builtInAgent:codex'))
-            .toMatchObject({ muted: true, disabled: true, focusableWhileDisabled: true });
+            .toMatchObject({ muted: true, disabled: false });
         expect(hook.getCurrent().armedContinuation).toBeNull();
         await hook.rerender({ cliAvailabilityByAgentId: { claude: true, codex: true } });
         expect(optionsOf(hook.getCurrent())[0]?.muted).not.toBe(true);
@@ -213,10 +213,10 @@ describe('useInSessionAgentPickerControls', () => {
         await act(async () => { await Promise.resolve(); });
 
         expect(machineRpcWithServerScope).not.toHaveBeenCalled();
-        expect(optionsOf(hook.getCurrent())).toEqual([CURRENT_AGENT_ROW]);
+        expect(optionsOf(hook.getCurrent())).toHaveLength(2);
     });
 
-    it('loads and shows current results during the first open', async () => {
+    it('inspects on the first open while already offering every Agent', async () => {
         let resolveAnswer: ((value: { v: 1; inspections: readonly [typeof AVAILABLE] }) => void) | null = null;
         machineRpcWithServerScope.mockImplementation(() => new Promise<{ v: 1; inspections: readonly [typeof AVAILABLE] }>((resolve) => {
             resolveAnswer = resolve;
@@ -227,7 +227,7 @@ describe('useInSessionAgentPickerControls', () => {
             hook.getCurrent().onAgentPickerVisibilityChange(true);
         });
         expect(machineRpcWithServerScope).toHaveBeenCalledTimes(1);
-        expect(optionsOf(hook.getCurrent())).toEqual([CURRENT_AGENT_ROW]);
+        expect(optionsOf(hook.getCurrent())).toHaveLength(2);
 
         await act(async () => {
             resolveAnswer?.({ v: 1, inspections: [AVAILABLE] });
@@ -741,38 +741,18 @@ describe('useInSessionAgentPickerControls', () => {
         expect(hook.getCurrent().agentPickerSelectedOptionId).toBeNull();
     });
 
-    it('clears an armed choice as soon as the machine refuses its target, and the rail goes with it', async () => {
-        // The arm follows its own target. A choice whose switch the machine will now reject must not
-        // stay armed: the send control would keep promising "Continue with {Agent}" and every ordinary
-        // send would be re-routed into a transition that cannot happen. (This replaces the earlier
-        // rule that kept such an arm until the cancel gesture left the screen.)
+    it('keeps the choice and every Agent when the machine later becomes unreachable', async () => {
         const hook = await renderControls();
         await openPicker(hook);
-
         await act(async () => {
             optionsOf(hook.getCurrent())[1]?.onSelectImmediate?.();
         });
-        expect(hook.getCurrent().armedContinuation).not.toBeNull();
 
-        // Exactly what SessionView passes when the Session's machine drops:
-        // `isMachineOnline(...)` goes false and every target becomes unavailable.
         await hook.rerender({ source: { ...supportedSource, machinePresence: 'offline' } });
 
-        // The arm is gone at once; the open popover still keeps the shape it opened with.
-        expect(hook.getCurrent().armedContinuation).toBeNull();
-        expect(optionsOf(hook.getCurrent())[0]?.onSelectImmediate).toBeTypeOf('function');
-        // The submit path reads the identity too; a surviving localId would keep
-        // naming a switch that no longer exists.
-        expect(hook.getCurrent().armedContinuationLocalId).toBeNull();
-
-        // Closing it is where the rail decision is taken again.
-        await act(async () => {
-            hook.getCurrent().onAgentPickerVisibilityChange(false);
-        });
-
-        expect(optionsOf(hook.getCurrent())).toEqual([CURRENT_AGENT_ROW]);
-        expect(hook.getCurrent().armedContinuation).toBeNull();
-        expect(hook.getCurrent().armedContinuationLocalId).toBeNull();
+        // The send reports the outcome; the reader's choice is not erased for them.
+        expect(hook.getCurrent().armedContinuation).not.toBeNull();
+        expect(optionsOf(hook.getCurrent())[1]).toMatchObject({ id: 'builtInAgent:codex', disabled: false, muted: true });
     });
 
     it('keeps an armed choice while its own target is eligible, even when a sibling is refused', async () => {
@@ -801,7 +781,7 @@ describe('useInSessionAgentPickerControls', () => {
         });
         expect(hook.getCurrent().armedContinuation).not.toBeNull();
         expect(optionsOf(hook.getCurrent()).find((option) => option.id === 'builtInAgent:gemini'))
-            .toMatchObject({ disabled: true });
+            .toMatchObject({ disabled: false, muted: true });
 
         expect(hook.getCurrent().armedContinuation).not.toBeNull();
         await act(async () => {
@@ -836,7 +816,7 @@ describe('useInSessionAgentPickerControls', () => {
         expect(machineRpcWithServerScope).toHaveBeenCalledTimes(2);
     });
 
-    it('never calls a machine it already knows is offline, and offers no rail', async () => {
+    it('offers every Agent on a machine it knows is offline, without calling it', async () => {
         const hook = await renderControls({
             entries: [entry('claude'), entry('codex'), entry('gemini')],
             source: { ...supportedSource, machinePresence: 'offline' },
@@ -844,13 +824,10 @@ describe('useInSessionAgentPickerControls', () => {
         await openPicker(hook);
 
         expect(machineRpcWithServerScope).not.toHaveBeenCalled();
-        // Nothing here can be chosen, so the composer keeps its existing model
-        // picker and shows no Agent rail — not a rail of dead rows repeating one
-        // fact about the machine.
-        expect(optionsOf(hook.getCurrent())).toEqual([CURRENT_AGENT_ROW]);
+        expect(optionsOf(hook.getCurrent()).slice(1).map((option) => option.disabled)).toEqual([false, false]);
     });
 
-    it('drops the rail once every Agent in it has been refused, and arms nothing', async () => {
+    it('lets the reader choose an Agent even when the machine refuses every one of them', async () => {
         machineRpcWithServerScope.mockRejectedValue(Object.assign(
             new Error('RPC method not available'),
             { rpcErrorCode: 'RPC_METHOD_NOT_AVAILABLE' },
@@ -858,122 +835,31 @@ describe('useInSessionAgentPickerControls', () => {
         const hook = await renderControls({
             entries: [entry('claude'), entry('codex'), entry('gemini')],
         });
-
-        // An unanswered question is not a choice, so a rail is never offered on the
-        // strength of one — not before the picker is opened, and not while it waits.
-        expect(optionsOf(hook.getCurrent())).toEqual([CURRENT_AGENT_ROW]);
-
         await openPicker(hook);
 
-        expect(optionsOf(hook.getCurrent())).toEqual([CURRENT_AGENT_ROW]);
-        expect(hook.getCurrent().armedContinuation).toBeNull();
+        expect(optionsOf(hook.getCurrent()).slice(1).map((option) => [option.disabled, option.muted]))
+            .toEqual([[false, true], [false, true]]);
+        await act(async () => {
+            optionsOf(hook.getCurrent())[1]?.onSelectImmediate?.();
+        });
+        expect(hook.getCurrent().armedContinuation).not.toBeNull();
     });
 
-    it('never takes the rail away while the popover the reader opened is still open', async () => {
-        // The reported defect. The rail appeared on the strength of questions still
-        // in flight, then vanished about half a second later when the machine
-        // refused every one of them — the popover changing shape under the reader.
-        const answers: Array<(value: unknown) => void> = [];
-        machineRpcWithServerScope.mockImplementation(() => new Promise((resolve) => {
-            answers.push(resolve);
-        }));
+    it('offers every Agent before the machine has answered, and keeps them as answers arrive', async () => {
+        machineRpcWithServerScope.mockImplementation(() => new Promise(() => {}));
         const hook = await renderControls({
             entries: [entry('claude'), entry('codex'), entry('gemini')],
         });
-
-        await act(async () => {
-            hook.getCurrent().onAgentPickerVisibilityChange(true);
-        });
-        await act(async () => { await Promise.resolve(); });
-
-        // Opened with nothing proven switchable: no rail.
-        const whileWaiting = optionsOf(hook.getCurrent()).map((option) => option.id);
-        expect(whileWaiting).toEqual(['engine:claude']);
-
-        await act(async () => {
-            for (const resolve of answers) resolve({
-                v: 1,
-                inspections: [
-                    { type: 'unavailable', reason: 'unsupported_session' },
-                    { type: 'unavailable', reason: 'unsupported_session' },
-                ],
-            });
-            await Promise.resolve();
-        });
-        await act(async () => { await Promise.resolve(); });
-
-        // …and the answers cannot change what this open popover already is.
-        expect(optionsOf(hook.getCurrent()).map((option) => option.id)).toEqual(whileWaiting);
-    });
-
-    it('publishes a late positive answer into the currently open picker', async () => {
-        let resolveAnswer: ((value: { v: 1; inspections: readonly [typeof AVAILABLE] }) => void) | null = null;
-        machineRpcWithServerScope.mockImplementation(() => new Promise<{ v: 1; inspections: readonly [typeof AVAILABLE] }>((resolve) => {
-            resolveAnswer = resolve;
-        }));
-        const hook = await renderControls({ entries: [entry('claude'), entry('codex')] });
-
-        await act(async () => {
-            hook.getCurrent().onAgentPickerVisibilityChange(true);
-        });
-        expect(optionsOf(hook.getCurrent()).map((option) => option.id)).toEqual(['engine:claude']);
-
-        await act(async () => {
-            resolveAnswer?.({ v: 1, inspections: [AVAILABLE] });
-            await Promise.resolve();
-        });
-        await act(async () => { await Promise.resolve(); });
-
-        expect(optionsOf(hook.getCurrent()).map((option) => option.id)).toEqual([
-            'engine:claude',
-            'builtInAgent:codex',
-        ]);
-    });
-
-    it('holds a rail it has already shown for the rest of that open popover', async () => {
-        const hook = await renderControls({ entries: [entry('claude'), entry('codex')] });
         await openPicker(hook);
-        expect(optionsOf(hook.getCurrent()).map((option) => option.id)).toEqual([
-            'engine:claude',
-            'builtInAgent:codex',
-        ]);
 
-        // A reconnect discards every answer read over the previous connection, so
-        // the rows go back to being unanswered. That must not empty a rail the
-        // reader is looking at.
-        machineRpcWithServerScope.mockImplementation(() => new Promise(() => {}));
-        await hook.rerender({ machine: { ...onlineMachine, connectionGeneration: 2 } });
-        await act(async () => { await Promise.resolve(); });
-
-        expect(optionsOf(hook.getCurrent()).map((option) => option.id)).toEqual([
-            'engine:claude',
-            'builtInAgent:codex',
-        ]);
-    });
-
-    it('decides before the popover paints when the answers are already cached', async () => {
-        // Second open on the same connection: the answers are held, so the rail
-        // decision is available in the first render of the reopened popover rather
-        // than arriving after it.
-        const hook = await renderControls({ entries: [entry('claude'), entry('codex')] });
-        await openPicker(hook);
-        await act(async () => {
-            hook.getCurrent().onAgentPickerVisibilityChange(false);
-        });
-
-        await act(async () => {
-            hook.getCurrent().onAgentPickerVisibilityChange(true);
-        });
-        expect(optionsOf(hook.getCurrent()).map((option) => option.id)).toEqual([
-            'engine:claude',
-            'builtInAgent:codex',
-        ]);
+        const options = optionsOf(hook.getCurrent());
+        expect(options.map((option) => option.id)).toEqual(['engine:claude', 'builtInAgent:codex', 'builtInAgent:gemini']);
+        expect(options.slice(1).map((option) => [option.disabled, option.muted])).toEqual([[false, false], [false, false]]);
     });
 
     it('does not blame the CLI when the call simply failed to complete', async () => {
         // A timeout proves nothing about the daemon. Saying "update the CLI" here
-        // would be a false instruction on a perfectly current machine — and with no
-        // Agent left to choose, the picker says nothing at all instead.
+        // would be a false instruction on a perfectly current machine.
         machineRpcWithServerScope.mockRejectedValue(new Error('Machine RPC timed out after 30000ms'));
         const hook = await renderControls({
             entries: [entry('claude'), entry('codex'), entry('gemini')],
@@ -981,7 +867,7 @@ describe('useInSessionAgentPickerControls', () => {
         await openPicker(hook);
 
         const options = optionsOf(hook.getCurrent());
-        expect(options).toEqual([CURRENT_AGENT_ROW]);
+        expect(options).toHaveLength(3);
         expect(options.some((option) => (
             option.subtitle === t('session.agentContinuation.unavailable.updateCli')
         ))).toBe(false);

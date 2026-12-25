@@ -397,6 +397,20 @@ Preview outcomes: `rebuilt` (with `briefText`), `empty` (nothing was carried
 over), `unavailable` with `unsupported_session` (not retryable) or
 `source_unreadable`.
 
+### Model changes within one Agent
+
+Moving to another model of the *same* Agent is not a transition: no process is
+replaced and no context is handed over. It is shown with the same separator row,
+without Agent marks or a card, from a `sessionModelChangeV1` sidecar on the
+`type:'message'` arm (`packages/protocol/src/sessionModelChange.ts`). It uses no
+reserved localId and has no attention exemption.
+
+`createSessionModelChangeNotifier`
+(`apps/cli/src/agent/runtime/session/models/modelChangeNotice.ts`) is the one
+place that decides whether a model changed. Each runtime feeds it the model the
+provider actually used, and names the model the session last ran on when it
+resumes, so a model picked while the session was stopped is announced too.
+
 ## Client behaviour
 
 - The picker is the running Session's Agent/engine picker in the composer. Each
@@ -415,13 +429,17 @@ over), `unavailable` with `unsupported_session` (not retryable) or
 - **Selection is arming**: there is no confirm step, and re-selecting the
   running Agent's row is the cancel gesture. Nothing is sent until the next
   message.
+- Every other enabled Agent is offered and selectable, so a Session whose Agent or
+  account has gone away can still move. The machine's inspection only informs: a
+  target it refuses is greyed and states why in its detail, and an unanswered one
+  is shown as normal. A refused switch is reported by the send, which keeps the
+  draft and the arm so another Agent can be chosen. A Session the reader cannot
+  send in offers no rail.
 - The arm is scoped to `{feature gate open} × {rail offered} × {sessionId} ×
   {current Agent}`. Any of those moving discards the arm, including the
-  persisted copy in the Session draft. A restored arm is re-validated against a
-  *settled* rail — an unresolved gate looks exactly like a closed one and is
-  never treated as proof of staleness.
-- Rows still being inspected are held in the same restrained treatment as
-  unavailable rows, so nothing can be armed before its machine has answered.
+  persisted copy in the Session draft. A restored arm does not depend on the
+  machine's current answer — an unresolved gate looks exactly like a closed one
+  and is never treated as proof of staleness.
 - One send has one destination (`resolveSessionComposerSendDestination`). It
   refuses rather than silently mis-delivering: `conflictingDestination` (the
   send would reach a voice adapter or execution run), `armedTargetUnreachable`

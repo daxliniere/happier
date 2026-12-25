@@ -3399,9 +3399,9 @@ export const ru: TranslationStructure = {
       openGithubTokenTemplateTitle: "Создать токен GitHub",
       openGithubTokenTemplateSubtitle: "Открыть GitHub с уже заполненными разрешениями, нужными Happier",
       disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-        `Отключить ${service} (${profileId})?`,
+        `Удалить ${service} (${profileId})?`,
       disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-        `Отключить ${service} (${profileId}) и удалить из ${groups}?`,
+        `Удалить ${service} (${profileId}) и убрать из ${groups}?`,
       prompts: {
         profileIdTitle: "ID профиля",
         profileIdBody: "Используйте короткую метку, например work, personal, alt.",
@@ -3450,8 +3450,8 @@ export const ru: TranslationStructure = {
         runtimeCooldownOverrideConfirm: "Все равно переключиться",
         disconnectGroupCleanupRetryTitle: "Удалить из пулов?",
         disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-          `${service} (${profileId}) все еще используется пулом аккаунтов. Удалить из пулов и отключить?`,
-        disconnectGroupCleanupRetryConfirm: "Удалить и отключить",
+          `${service} (${profileId}) все еще используется пулом аккаунтов. Убрать из пулов и удалить?`,
+        disconnectGroupCleanupRetryConfirm: "Убрать и удалить",
       },
       profiles: {
         empty: "Профилей пока нет.",
@@ -6088,6 +6088,7 @@ export const ru: TranslationStructure = {
     viewOptions: 'Параметры вида',
     searchSessions: 'Поиск сеансов',
     searchSessionsPlaceholder: 'Поиск сеансов...',
+    searchProgress: ({ searched, total }: { searched: number; total: number }) => `Проверено ${searched} из ${total}`,
     filterByTags: 'Фильтр по тегам',
     folders: 'Папки',
     addFolder: 'Добавить папку',
@@ -6706,6 +6707,9 @@ export const ru: TranslationStructure = {
     },
     toolCalls: "Вызовы инструментов",
     toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} ещё…`,
+    modelChange: {
+      dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Эта сессия переключена с ${from_} на ${to}`,
+    },
     agentContinuation: {
       currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Ведёт эту сессию.`,
       currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Последний раз использовался в этой сессии.`,

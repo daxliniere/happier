@@ -3208,9 +3208,9 @@ export const fr: TranslationStructure = {
             openGithubTokenTemplateTitle: 'Créer un token GitHub',
             openGithubTokenTemplateSubtitle: 'Ouvre GitHub avec les permissions dont Happier a besoin pré-remplies',
             disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                `Déconnecter ${service} (${profileId})?`,
+                `Retirer ${service} (${profileId})?`,
             disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-                `Déconnecter ${service} (${profileId}) et le retirer de ${groups}?`,
+                `Retirer ${service} (${profileId}) et le sortir de ${groups}?`,
             prompts: {
                 profileIdTitle: 'Id de profil',
                 profileIdBody: 'Utilise un libellé court comme work, personal, alt.',
@@ -3258,8 +3258,8 @@ export const fr: TranslationStructure = {
                 runtimeCooldownOverrideConfirm: 'Basculer quand même',
                 disconnectGroupCleanupRetryTitle: 'Retirer des pools ?',
                 disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                    `${service} (${profileId}) est encore utilisé par un pool de comptes. Le retirer des pools et le déconnecter ?`,
-                disconnectGroupCleanupRetryConfirm: 'Retirer et déconnecter',
+                    `${service} (${profileId}) est encore utilisé par un pool de comptes. Le retirer des pools et le supprimer ?`,
+                disconnectGroupCleanupRetryConfirm: 'Retirer et supprimer',
             },
             profiles: {
                 empty: 'Aucun profil pour l’instant.',
@@ -5769,6 +5769,9 @@ export const fr: TranslationStructure = {
         },
         toolCalls: 'Appels d’outils',
         toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} de plus…`,
+        modelChange: {
+            dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Cette session est passée de ${from_} à ${to}`,
+        },
         agentContinuation: {
             currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Exécute cette session.`,
             currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Dernier Agent utilisé par cette session.`,
@@ -6787,6 +6790,7 @@ export const fr: TranslationStructure = {
         viewOptions: 'Options d’affichage',
         searchSessions: 'Rechercher des sessions',
         searchSessionsPlaceholder: 'Rechercher des sessions…',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `${searched} sur ${total} parcourues`,
         filterByTags: 'Filtrer par tags',
         folders: 'Dossiers',
         addFolder: 'Ajouter un dossier',

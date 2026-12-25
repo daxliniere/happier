@@ -15,6 +15,7 @@ import { useWorkspaceFavicon } from './useWorkspaceFavicon';
 import { useUploadedWorkspaceIcon } from './useUploadedWorkspaceIcon';
 import { WorkspaceIconDialog } from './WorkspaceIconDialog';
 import type { WorkspaceIconPatch } from '@/sync/domains/session/organization/workspaceDisplay';
+import { CollapsedAttentionDots } from './CollapsedAttentionDots';
 import { Icon } from '@/components/ui/icons/Icon';
 import { useCustomSessionAppearanceColors } from '@/hooks/session/useSessionAppearance';
 import { resolveSessionAppearanceColor, type SessionAppearanceColor } from '@/sync/domains/session/organization/appearanceColor';
@@ -398,6 +399,12 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                                 </Text>
                             ) : shownTitle}
                         </Text>
+                        <CollapsedAttentionDots
+                            collapsed={collapsed}
+                            hasWarning={item.collapsedHasWarning}
+                            hasFailed={item.collapsedHasFailed}
+                            testIdPrefix={headerTestId}
+                        />
                         <View
                             style={styles.inlineActions}
                             onPointerEnter={isWeb ? () => setIsActionsHovered(true) : undefined}

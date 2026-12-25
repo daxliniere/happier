@@ -399,7 +399,7 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         expect(second.getCurrent().armedContinuation).toBeNull();
     });
 
-    it('clears a persisted arm whose target Agent is no longer eligible instead of restoring it', async () => {
+    it('restores a persisted arm even when the machine currently refuses its target', async () => {
         existingSessionDraftSemanticValues.write(SCOPE, 'session-1', 'routing.agentContinuation', {
             backendTargetKey: 'agent:codex',
             intent: armedIntentFor('codex'),
@@ -416,8 +416,8 @@ describe('useInSessionAgentPickerControls arm draft', () => {
 
         const hook = await renderControls({ entries: [entry('claude'), entry('codex'), entry('gemini')] });
 
-        expect(hook.getCurrent().armedContinuation).toBeNull();
-        expect(readPersistedArm()).toBeUndefined();
+        expect(hook.getCurrent().armedContinuation).toEqual(armedIntentFor('codex'));
+        expect(readPersistedArm()).toBeDefined();
     });
 
     it('clears a persisted arm formed against an Agent the Session no longer runs', async () => {
@@ -778,7 +778,7 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         expect(readPersistedArm()).toBeDefined();
     });
 
-    it('clears an arm only after a reconnect reinspection settles unavailable', async () => {
+    it('keeps the arm when a reconnect reinspection settles unavailable', async () => {
         const hook = await renderControls();
         await armTarget(hook, 'agent:codex');
         const localId = hook.getCurrent().armedContinuationLocalId;
@@ -801,12 +801,12 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         });
         await act(async () => { await Promise.resolve(); });
 
-        expect(hook.getCurrent().armedContinuation).toBeNull();
-        expect(hook.getCurrent().armedContinuationLocalId).toBeNull();
-        expect(readPersistedArm()).toBeUndefined();
+        expect(hook.getCurrent().armedContinuation).toEqual(armedIntentFor('codex'));
+        expect(hook.getCurrent().armedContinuationLocalId).toEqual(expect.any(String));
+        expect(readPersistedArm()).toBeDefined();
     });
 
-    it('clears an armed target that settles unavailable even while an eligible sibling keeps the rail visible', async () => {
+    it('keeps an armed target that settles unavailable, so the send can report it', async () => {
         const hook = await renderControls({ entries: [entry('claude'), entry('codex'), entry('gemini')] });
         await armTarget(hook, 'agent:codex');
         expect(hook.getCurrent().armedContinuation).toEqual(armedIntentFor('codex'));
@@ -830,9 +830,9 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         await act(async () => { await Promise.resolve(); });
 
         expect(readTargetOptionIds(hook)).toContain('agent:gemini');
-        expect(hook.getCurrent().armedContinuation).toBeNull();
-        expect(hook.getCurrent().armedContinuationLocalId).toBeNull();
-        expect(readPersistedArm()).toBeUndefined();
+        expect(hook.getCurrent().armedContinuation).toEqual(armedIntentFor('codex'));
+        expect(hook.getCurrent().armedContinuationLocalId).toEqual(expect.any(String));
+        expect(readPersistedArm()).toBeDefined();
     });
 
     it('keeps an issued submission in custody when its armed target settles unavailable', async () => {
@@ -868,9 +868,9 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         await armTarget(hook, 'agent:codex');
         expect(readPersistedArm()).toBeDefined();
 
-        // Every target refused: the rail is gone, and with it the only gesture that
-        // could cancel the arm. A persisted arm here would come back uncancellable.
-        await hook.rerender({ source: { ...supportedSource, machinePresence: 'offline' } });
+        // A reader who can no longer send gets no rail, and with it loses the only
+        // gesture that could cancel the arm. A persisted arm here would come back uncancellable.
+        await hook.rerender({ source: { ...supportedSource, canEditSession: false } });
 
         expect(hook.getCurrent().armedContinuation).toBeNull();
         expect(readPersistedArm()).toBeUndefined();

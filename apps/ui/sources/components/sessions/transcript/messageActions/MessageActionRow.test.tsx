@@ -125,7 +125,7 @@ describe('MessageActionRow', () => {
         );
 
         const row = screen.findByTestId('transcript-message-actions-row:web-inverted');
-        const timestamp = screen.findByTestId('transcript-message-timestamp:web-inverted');
+        const timestamp = screen.findByTestId('transcript-message-timestamp-box:web-inverted');
 
         expect(row?.props.pointerEvents).toBeUndefined();
         expect(flattenStyle(row?.props.style)).toEqual(expect.objectContaining({

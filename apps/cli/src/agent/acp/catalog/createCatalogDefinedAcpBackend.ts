@@ -27,7 +27,7 @@ export type CatalogDefinedAcpBackendOptions = AgentFactoryOptions & Readonly<{
   unsetEnv?: AcpBackendOptions['unsetEnv'];
   isAuthenticationSetupFailure?: AcpBackendOptions['isAuthenticationSetupFailure'];
   sessionModelAdapter?: AcpBackendOptions['sessionModelAdapter'];
-  midTurnPromptCapability?: AcpBackendOptions['midTurnPromptCapability'];
+  midTurnPrompts?: AcpBackendOptions['midTurnPrompts'];
   initialSessionModeId?: AcpBackendOptions['initialSessionModeId'];
   canUseAgentModes?: (agentVersion: string | undefined) => boolean;
   projectPlanReview?: AcpBackendOptions['projectPlanReview'];
@@ -86,7 +86,7 @@ export function createCatalogDefinedAcpBackend(
       : options.unsetEnv,
     isAuthenticationSetupFailure: options.isAuthenticationSetupFailure,
     sessionModelAdapter: options.sessionModelAdapter,
-    midTurnPromptCapability: options.midTurnPromptCapability,
+    midTurnPrompts: options.midTurnPrompts,
     sessionModesEnabled: config.supportsModes !== 'no',
     isSessionModeAllowed: canUseAgentModes
       ? (modeId, version) => modeId === options.initialSessionModeId

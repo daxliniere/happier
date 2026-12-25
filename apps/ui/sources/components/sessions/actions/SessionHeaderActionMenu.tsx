@@ -383,9 +383,14 @@ function SessionHeaderActionMenuInner(props: SessionHeaderActionMenuProps) {
         iconColor: theme.colors.chrome.header.foreground,
       });
       if (actionItem) {
-        out.push(archivePending && (actionId === SESSION_ACTION_ARCHIVE_ID || actionId === SESSION_ACTION_STOP_ID)
+        const menuItem = archivePending && (actionId === SESSION_ACTION_ARCHIVE_ID || actionId === SESSION_ACTION_STOP_ID)
           ? { ...actionItem, disabled: true }
-          : actionItem);
+          : actionItem;
+        if (actionId === SESSION_ACTION_PIN_ID || actionId === SESSION_ACTION_UNPIN_ID) {
+          out.splice(out[0]?.id === SESSION_HEADER_FIND_ITEM_ID ? 1 : 0, 0, menuItem);
+        } else {
+          out.push(menuItem);
+        }
         existingActionIds.add(actionId);
       }
     }

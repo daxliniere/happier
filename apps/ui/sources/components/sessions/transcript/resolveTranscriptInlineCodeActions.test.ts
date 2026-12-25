@@ -416,4 +416,31 @@ describe('resolveTranscriptInlineCodeActions', () => {
         expect(second).toBeNull();
         expect(statFile).toHaveBeenCalledTimes(2);
     });
+
+    it('maps a Windows UNC path that points inside the workspace onto the workspace-relative path', async () => {
+        const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'directory' as const }));
+        const openFolder = vi.fn();
+        const base = {
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/GGGG/projects/Get Bent Games/Pizza Parlour',
+            openFile: vi.fn(),
+            openFolder,
+            statFile,
+        };
+
+        const actions = await resolveTranscriptInlineCodeActions({
+            ...base,
+            text: '\\\\GGGG\\GGGG\\PROJECTS\\Get Bent Games\\Pizza Parlour\\Builds\\compression-test',
+        });
+
+        expect(statFile).toHaveBeenCalledWith('s1', 'Builds/compression-test');
+        expect(actions?.[0]?.id).toBe('open-folder');
+        actions?.[0]?.onPress();
+        expect(openFolder).toHaveBeenCalledWith('Builds/compression-test');
+
+        statFile.mockClear();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '\\\\GGGG\\GGGG\\PROJECTS\\Other\\Builds' })).resolves.toBeNull();
+        expect(statFile).not.toHaveBeenCalled();
+    });
 });

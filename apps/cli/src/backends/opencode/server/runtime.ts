@@ -21,6 +21,11 @@ import { isAbortLikeError } from '@/agent/executionRuns/runtime/turnDelivery';
 import { surfacePrimarySessionRuntimeIssue } from '@/agent/runtime/session/errors/surfacePrimarySessionRuntimeIssue';
 import { resolveModelOverridePrecedence } from '@/agent/runtime/modelOverridePrecedence';
 import {
+  createSessionModelChangeNotifier,
+  readLastAppliedModelId,
+  readPublishedModelCatalog,
+} from '@/agent/runtime/session/models/modelChangeNotice';
+import {
   notifyUnavailableSessionModel,
   resolveUnavailableSessionModel,
 } from '@/agent/runtime/session/models/resolveUnavailableSessionModel';
@@ -375,6 +380,11 @@ export function createOpenCodeServerRuntime(params: {
   let selectedAgent: string | null = null;
   let selectedModel: OpenCodeModelRef | null = null;
   let recordedModel: OpenCodeModelRef | null = null;
+  const formatModelId = (model: OpenCodeModelRef): string => `${model.providerID}/${model.modelID}`;
+  const modelChangeNotifier = createSessionModelChangeNotifier({
+    sendSessionEvent: (event) => params.session.sendSessionEvent(event),
+    readPublishedCatalog: () => readPublishedModelCatalog(params.session.getMetadataSnapshot(), provider),
+  });
   const configOverrides: Record<string, unknown> = {};
   let omitCustomMessageIdForResumedSession = false;
   let ensuredMcpServersForDirectory = false;
@@ -1193,6 +1203,8 @@ export function createOpenCodeServerRuntime(params: {
   };
 
   const notifyModelFallback = (fallback: NonNullable<ReturnType<typeof resolveUnavailableSessionModel>>): void => {
+    // This notice names both models; the switch notice would repeat it.
+    modelChangeNotifier.expectSilentSwitch(fallback.modelId);
     notifyUnavailableSessionModel({ provider, fallback, sendSessionEvent: (event) => params.session.sendSessionEvent(event) });
   };
 
@@ -4433,6 +4445,10 @@ export function createOpenCodeServerRuntime(params: {
         assertCurrentClient();
         sessionId = existing.id ?? resumeId;
         recordedModel = readOpenCodeRecordedModel(existing.model);
+        // OpenCode's own record is authoritative; servers that omit it leave Happier's applied record.
+        modelChangeNotifier.arm(recordedModel
+          ? formatModelId(recordedModel)
+          : readLastAppliedModelId(params.session.getMetadataSnapshot(), provider));
         foregroundToolTracker.resetForProviderSession(sessionId);
         omitCustomMessageIdForResumedSession = true;
         const sessionDirectory = normalizeString(existing.directory).trim();
@@ -4505,6 +4521,7 @@ export function createOpenCodeServerRuntime(params: {
       assertCurrentClient();
       sessionId = created.id;
       recordedModel = null;
+      modelChangeNotifier.arm();
       foregroundToolTracker.resetForProviderSession(sessionId);
       omitCustomMessageIdForResumedSession = false;
       const createdDirectory = normalizeString(created.directory).trim();
@@ -4665,11 +4682,14 @@ export function createOpenCodeServerRuntime(params: {
           return {
             model,
             promptOptions: fallback ? { ...(promptOptions.config ? { config: promptOptions.config } : {}) } : promptOptions,
-            confirmModelFallback: () => {
-              if (!fallback || !model || sessionId !== promptSessionId) return;
-              if (priorSelection && selectedModel === priorSelection) selectedModel = model;
-              if (priorRecordedModel && recordedModel === priorRecordedModel) recordedModel = model;
-              notifyModelFallback(fallback);
+            confirmDispatchedModel: () => {
+              if (!model || sessionId !== promptSessionId) return;
+              if (fallback) {
+                if (priorSelection && selectedModel === priorSelection) selectedModel = model;
+                if (priorRecordedModel && recordedModel === priorRecordedModel) recordedModel = model;
+                notifyModelFallback(fallback);
+              }
+              modelChangeNotifier.observe(formatModelId(model));
             },
           };
         } catch (error) {
@@ -4687,7 +4707,7 @@ export function createOpenCodeServerRuntime(params: {
         const historyModel = omitCustomMessageIdForResumedSession && !recordedModel && !selectedModel && !asRecord(paramsWithMeta.meta)?.model
           ? readOpenCodeLastUserModel(await readPrePromptMessages().catch(() => []))
           : null;
-        const { model, promptOptions: resolvedOptions, confirmModelFallback } = await resolveModelForDispatch(historyModel);
+        const { model, promptOptions: resolvedOptions, confirmDispatchedModel } = await resolveModelForDispatch(historyModel);
         if (turnDeferred !== thisTurnDeferred || sessionId !== promptSessionId) {
           await awaitPreDispatchTurnSettlement(thisTurnDeferred, 'active command turn ended before dispatch');
         }
@@ -4700,7 +4720,7 @@ export function createOpenCodeServerRuntime(params: {
             c.sessionCommand({ sessionId: promptSessionId, ...nativeCommand, agent, model, ...(resolvedOptions.variant ? { variant: resolvedOptions.variant } : {}), parts: [...parts] }),
             thisTurnDeferred.promise,
           ]);
-          confirmModelFallback();
+          confirmDispatchedModel();
           await paramsWithMeta.onProviderPromptSubmitted?.();
           paramsWithMeta.onProviderPromptAccepted?.();
           // V2 acknowledges callback completion, which can start a child session or no prompt.
@@ -4768,7 +4788,7 @@ export function createOpenCodeServerRuntime(params: {
         await awaitPreDispatchTurnSettlement(thisTurnDeferred, 'active prompt turn ended before prompt_async');
       }
 
-      const { model, promptOptions: resolvedOptions, confirmModelFallback } = await resolveModelForDispatch(historyModel);
+      const { model, promptOptions: resolvedOptions, confirmDispatchedModel } = await resolveModelForDispatch(historyModel);
       if (!isActiveSubmission(thisTurnDeferred, promptSessionId)) {
         await awaitPreDispatchTurnSettlement(thisTurnDeferred, 'active prompt turn ended before prompt_async');
       }
@@ -4828,7 +4848,7 @@ export function createOpenCodeServerRuntime(params: {
         rejectTurn(error);
         throw error;
       }
-      confirmModelFallback();
+      confirmDispatchedModel();
       void publishDynamicSessionOptionsBestEffort();
       await paramsWithMeta.onProviderPromptSubmitted?.();
       paramsWithMeta.onProviderPromptAccepted?.();
@@ -5079,6 +5099,7 @@ export function createOpenCodeServerRuntime(params: {
         selectedAgent = null;
         selectedModel = null;
         recordedModel = null;
+        modelChangeNotifier.reset();
         currentContextModelId = null;
         contextWindowTokensByModelId.clear();
         currentStep = null;

@@ -2105,7 +2105,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             openGithubTokenTemplateTitle: '建立 GitHub 權杖',
             openGithubTokenTemplateSubtitle: '開啟 GitHub，並預先填入 Happier 需要的權限',
             disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-                `斷開 ${service}（${profileId}）並從 ${groups} 中移除？`,
+                `移除 ${service}（${profileId}）並將其從 ${groups} 中取出？`,
             prompts: {
                 profileIdTitle: '設定檔 ID',
                 profileIdBody: '使用 work、personal、alt 這類短標籤。',
@@ -2145,8 +2145,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
                 runtimeCooldownOverrideConfirm: '仍然切換',
                 disconnectGroupCleanupRetryTitle: '從池中移除？',
                 disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                    `${service}（${profileId}）仍被帳號池使用。要從池中移除並斷開連線嗎？`,
-                disconnectGroupCleanupRetryConfirm: '移除並斷開',
+                    `${service}（${profileId}）仍被帳號池使用。要從池中取出並移除嗎？`,
+                disconnectGroupCleanupRetryConfirm: '取出並移除',
             },
             profiles: {
                 empty: '尚無設定檔。',
@@ -5483,6 +5483,9 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
           },
           toolCalls: '工具呼叫',
           toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} 更多…`,
+            modelChange: {
+                dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `這個工作階段已從 ${from_} 切換到 ${to}`,
+            },
             agentContinuation: {
                 currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。正在執行這個工作階段。`,
                 currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}。此工作階段上次使用。`,
@@ -6210,6 +6213,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         viewOptions: '檢視選項',
         searchSessions: '搜尋工作階段',
         searchSessionsPlaceholder: '搜尋工作階段...',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `已搜尋 ${searched}/${total}`,
         filterByTags: '依標籤篩選',
         folders: '資料夾',
         addFolder: '新增資料夾',

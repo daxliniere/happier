@@ -280,7 +280,7 @@ describe('AcpBackend session models', () => {
         expect(notices).toEqual([]);
 
         await requestModel();
-        await expect.poll(() => notices).toEqual([{ type: 'message', message: 'Model changed to Model B' }]);
+        await expect.poll(() => notices).toEqual([expect.objectContaining({ type: 'message', message: 'Model changed to Model B' })]);
       } finally { await runtime.reset(); }
     });
   });

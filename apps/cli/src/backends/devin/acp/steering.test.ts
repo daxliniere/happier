@@ -8,12 +8,16 @@ import { MessageBuffer } from '@/ui/ink/messageBuffer';
 
 import { createDevinBackend } from './backend';
 
-// Devin returns the same turn result for both prompt IDs. Deliver the steer
-// response first to exercise the race with primary prompt usage accounting.
+// Observed with Devin CLI 3000.18.2: a mid-turn prompt that carries a client message ID is
+// echoed immediately as a user_message_chunk with that ID, while every prompt RPC stays open
+// until the shared turn ends and then returns the same result. Deliver the steer responses
+// first to exercise the race with primary prompt usage accounting.
 const peer = `
   const lines = require('node:readline').createInterface({ input: process.stdin });
   const send = body => console.log(JSON.stringify({ jsonrpc: '2.0', ...body }));
+  const idKey = 'cognition.ai/clientMessageId';
   let primary;
+  const steers = [];
   lines.on('line', line => {
     const { id, method, params } = JSON.parse(line);
     if (id == null) return;
@@ -27,11 +31,17 @@ const peer = `
         send({ id, error: { code: -32602, message: 'steer rejected' } });
         return;
       }
+      const text = params.prompt[0].text;
+      const messageId = text === 'unmatched' ? 'another-message' : params._meta?.[idKey];
+      if (messageId) send({ method: 'session/update', params: { sessionId: params.sessionId,
+        update: { sessionUpdate: 'user_message_chunk', content: params.prompt[0], _meta: { [idKey]: messageId } } } });
       send({ method: 'session/update', params: { sessionId: params.sessionId,
         update: { sessionUpdate: 'agent_message_chunk', content: params.prompt[0] } } });
       if (primary == null) { primary = id; return; }
+      steers.push(id);
+      if (text !== 'last') return;
       const result = { stopReason: 'end_turn', usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
-      send({ id, result });
+      for (const steer of steers) send({ id: steer, result });
       send({ id: primary, result });
     } else send({ id, result: {} });
   });
@@ -85,10 +95,22 @@ it.each([true, false])('negotiates Devin mid-turn prompts (advertised: %s)', asy
     expect(accepted).not.toHaveBeenCalled();
     expect(state.capabilities?.inFlightSteerAvailable).toBe(false);
     expect(completions).toBe(0);
-    await runtime.steerPrompt('second');
+    // The receipt settles delivery while the turn is still running.
+    const secondAccepted = vi.fn();
+    await runtime.steerPrompt('second', { onProviderPromptAccepted: secondAccepted });
+    await vi.waitFor(() => expect(secondAccepted).toHaveBeenCalledOnce());
+    expect(completions).toBe(0);
+    // A receipt for a different message proves nothing, so this one waits for the turn result.
+    const unmatchedAccepted = vi.fn();
+    await runtime.steerPrompt('unmatched', { onProviderPromptAccepted: unmatchedAccepted });
+    await vi.waitFor(() => expect(output).toContain('unmatched'));
+    expect(unmatchedAccepted).not.toHaveBeenCalled();
+    await runtime.steerPrompt('last');
     await turn;
     await runtime.flushTurn();
-    expect(output).toBe('firstsecond');
+    expect(unmatchedAccepted).toHaveBeenCalledOnce();
+    expect(secondAccepted).toHaveBeenCalledOnce();
+    expect(output).toBe('firstsecondunmatchedlast');
     expect(completions).toBe(1);
     expect(usage).toBe(1);
     expect(state.capabilities?.inFlightSteerAvailable).toBe(false);

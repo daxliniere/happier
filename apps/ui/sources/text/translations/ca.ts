@@ -3294,9 +3294,9 @@ export const ca: TranslationStructure = {
             openGithubTokenTemplateTitle: 'Crea un token de GitHub',
             openGithubTokenTemplateSubtitle: 'Obre GitHub amb els permisos que Happier necessita ja emplenats',
             disconnectConfirmBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                `Desconnectar ${service} (${profileId})?`,
+                `Eliminar ${service} (${profileId})?`,
             disconnectGroupCleanupConfirmBody: ({ service, profileId, groups }: { service: string; profileId: string; groups: string }) =>
-                `Desconnectar ${service} (${profileId}) i treure'l de ${groups}?`,
+                `Eliminar ${service} (${profileId}) i treure'l de ${groups}?`,
             prompts: {
                 profileIdTitle: 'ID del perfil',
                 profileIdBody: 'Fes servir una etiqueta curta com feina, personal, alt.',
@@ -3344,8 +3344,8 @@ export const ca: TranslationStructure = {
                 runtimeCooldownOverrideConfirm: 'Canvia igualment',
                 disconnectGroupCleanupRetryTitle: 'Treure dels Pools?',
                 disconnectGroupCleanupRetryBody: ({ service, profileId }: { service: string; profileId: string }) =>
-                    `${service} (${profileId}) encara s’utilitza en un Pool de comptes. Treure'l dels Pools i desconnectar-lo?`,
-                disconnectGroupCleanupRetryConfirm: 'Treu i desconnecta',
+                    `${service} (${profileId}) encara s’utilitza en un Pool de comptes. Treure'l dels Pools i eliminar-lo?`,
+                disconnectGroupCleanupRetryConfirm: 'Treu i elimina',
             },
             profiles: {
                 empty: 'Encara no hi ha perfils.',
@@ -5785,6 +5785,9 @@ deps: {
         },
         toolCalls: 'Crides d’eines',
         toolCallsCollapsedPreviewMore: ({ count }: { count: number }) => `+${count} més…`,
+        modelChange: {
+            dividerTitle: ({ from: from_, to }: { from: string; to: string }) => `Aquesta sessió ha canviat de ${from_} a ${to}`,
+        },
         agentContinuation: {
             currentAgentAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Executant aquesta sessió.`,
             currentAgentLastUsedAccessibilityLabel: ({ agent }: { agent: string }) => `${agent}. Utilitzat per última vegada en aquesta sessió.`,
@@ -6801,6 +6804,7 @@ deps: {
         viewOptions: 'Opcions de vista',
         searchSessions: 'Cerca sessions',
         searchSessionsPlaceholder: 'Cerca sessions...',
+        searchProgress: ({ searched, total }: { searched: number; total: number }) => `Cercades ${searched} de ${total}`,
         filterByTags: 'Filtra per etiquetes',
         folders: 'Carpetes',
         addFolder: 'Afegeix carpeta',

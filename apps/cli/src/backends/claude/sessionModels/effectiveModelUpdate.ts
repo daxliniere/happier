@@ -1,6 +1,12 @@
-import { formatSessionModelChangedMessage } from '@/agent/runtime/session/formatSessionModelChangedMessage';
 import type { reconcileClaudeSessionModelsState } from './reconcileClaudeSessionModelsState';
+import { providers } from '@happier-dev/agents';
+import type { SessionModelChangeEvent } from '@happier-dev/protocol';
 import type { Metadata } from '@/api/types';
+import {
+  createSessionModelChangeNotifier,
+  readLastAppliedModelId,
+  type SessionModelChangeNotifier,
+} from '@/agent/runtime/session/models/modelChangeNotice';
 import { updateMetadataBestEffort } from '@/api/session/sessionWritesBestEffort';
 
 import { buildClaudeSessionModelsMetadataWithCurrentModelId } from '../remote/buildClaudeSessionModelsMetadataFromSupportedModels';
@@ -9,7 +15,7 @@ export type ClaudeEffectiveModelUpdateSource = 'statusline' | 'transcript' | 'sd
 export type ClaudeEffectiveModelObservation = Readonly<{ modelId: string; reasoningEffort?: string }>;
 
 type ClaudeEffectiveModelUpdateClient = Readonly<{
-  sendSessionEvent(event: { type: 'message'; message: string }, id?: string): void;
+  sendSessionEvent(event: SessionModelChangeEvent, id?: string): void;
   updateMetadata(updater: (metadata: Metadata) => Metadata): void | Promise<void>;
   getMetadataSnapshot?: () => Metadata | null;
 }>;
@@ -17,21 +23,57 @@ type ClaudeEffectiveModelUpdateClient = Readonly<{
 type EffectiveModelState = {
   lastSeenModelId: string | null;
   lastMetadataRequestKey: string | null;
-  lastEmittedTransitionKey: string | null;
+  changeNotifier: SessionModelChangeNotifier;
+  /** The model the notifier last saw, without any `[1m]` variant suffix. */
+  noticedModelId: string | null;
+  /** The model a live source has already reported leaving. */
+  supersededModelId: string | null;
 };
 
 const stateByClient = new WeakMap<object, EffectiveModelState>();
 
-function stateFor(client: object): EffectiveModelState {
+function stateFor(client: ClaudeEffectiveModelUpdateClient): EffectiveModelState {
   const existing = stateByClient.get(client);
   if (existing) return existing;
+  const changeNotifier = createSessionModelChangeNotifier({
+    sendSessionEvent: (event) => client.sendSessionEvent(event),
+    readPublishedCatalog: () => readClaudeSessionModelsState(readMetadataSnapshot(client))?.availableModels
+      ?.map(({ id, name }) => toNoticeModel(id, name)),
+  });
+  // The applied record is written from observed runtime evidence only, so it still names the model
+  // this session last ran on. `sessionModelsV1` can already name a newly picked model here.
+  const lastAppliedModelId = readLastAppliedModelId(readMetadataSnapshot(client), 'claude');
+  changeNotifier.arm(lastAppliedModelId ? providers.claude.stripClaude1mSuffix(lastAppliedModelId) : null);
   const created: EffectiveModelState = {
     lastSeenModelId: null,
     lastMetadataRequestKey: null,
-    lastEmittedTransitionKey: null,
+    changeNotifier,
+    noticedModelId: null,
+    supersededModelId: null,
   };
   stateByClient.set(client, created);
   return created;
+}
+
+/** Transcript rows carry the bare id of a `[1m]` variant, so notices compare models without the suffix. */
+function toNoticeModel(modelId: string, name: string | null): { id: string; name: string } {
+  const id = providers.claude.stripClaude1mSuffix(modelId);
+  return { id, name: providers.claude.normalizeClaudeModelDisplayName(name, id) };
+}
+
+function noticeModelChange(
+  state: EffectiveModelState,
+  params: Readonly<{ modelId: string; displayName: string | null; source: ClaudeEffectiveModelUpdateSource }>,
+): void {
+  const model = toNoticeModel(params.modelId, params.displayName);
+  if (params.source === 'transcript') {
+    // A request already in flight during a switch writes its row after the live source moved on.
+    if (model.id === state.supersededModelId) return;
+  } else if (state.noticedModelId !== model.id) {
+    state.supersededModelId = state.noticedModelId;
+  }
+  state.noticedModelId = model.id;
+  state.changeNotifier.observe(model.id, params.displayName ? [model] : null);
 }
 
 function readString(value: unknown): string | null {
@@ -100,21 +142,6 @@ function buildMetadataRequestKey(params: Readonly<{
   return `${params.modelId}|${params.displayName ?? ''}|${params.contextWindowTokens ?? ''}|${params.reasoningEffort ?? ''}`;
 }
 
-function buildModelChangedEventId(params: Readonly<{
-  fromModelId: string;
-  toModelId: string;
-}>): string {
-  return `claude:model-changed:${encodeURIComponent(params.fromModelId)}:${encodeURIComponent(params.toModelId)}`;
-}
-
-function resolveModelLabel(params: Readonly<{
-  metadata: Metadata | null | undefined;
-  modelId: string;
-  displayName: string | null;
-}>): string {
-  return params.displayName ?? readString(findSessionModelEntry(params.metadata, params.modelId)?.name) ?? params.modelId;
-}
-
 export function applyClaudeEffectiveModelUpdate(params: Readonly<{
   client: ClaudeEffectiveModelUpdateClient;
   reconcileModels?: typeof reconcileClaudeSessionModelsState;
@@ -135,6 +162,7 @@ export function applyClaudeEffectiveModelUpdate(params: Readonly<{
   const reasoningEffort = readString(params.reasoningEffort);
   const metadataSnapshot = readMetadataSnapshot(params.client);
   const previousModelId = readActiveClaudeModelId(metadataSnapshot) ?? state.lastSeenModelId;
+  noticeModelChange(state, { modelId, displayName, source: params.source });
   const metadataRequestKey = buildMetadataRequestKey({ modelId, displayName, contextWindowTokens, reasoningEffort });
 
   const alreadyAppliedInMemory = state.lastSeenModelId === modelId;
@@ -182,20 +210,6 @@ export function applyClaudeEffectiveModelUpdate(params: Readonly<{
       params.logPrefix,
       'runtime_model_update',
     );
-  }
-
-  if (previousModelId && previousModelId !== modelId) {
-    const transitionKey = `${previousModelId}\u0000${modelId}`;
-    if (state.lastEmittedTransitionKey !== transitionKey) {
-      state.lastEmittedTransitionKey = transitionKey;
-      params.client.sendSessionEvent(
-        {
-          type: 'message',
-          message: formatSessionModelChangedMessage(resolveModelLabel({ metadata: metadataSnapshot, modelId, displayName })),
-        },
-        buildModelChangedEventId({ fromModelId: previousModelId, toModelId: modelId }),
-      );
-    }
   }
 
   state.lastSeenModelId = modelId;
