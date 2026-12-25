@@ -194,13 +194,9 @@ export type LoadTargetWindowMessagesResult = Readonly<{
 }>;
 
 function isRetryableTargetWindowLoadError(error: unknown): boolean {
-    if (error instanceof SessionMessagePageDecryptionError || isTransientConnectivityError(error) || isSocketIoAckTimeoutError(error)) {
-        return true;
-    }
-    // React Native's fetch boundary uses this exact TypeError before endpoint
-    // supervision can turn later attempts into a named connectivity timeout.
-    return error instanceof TypeError
-        && error.message.trim().toLowerCase() === 'network request failed';
+    return error instanceof SessionMessagePageDecryptionError
+        || isTransientConnectivityError(error)
+        || isSocketIoAckTimeoutError(error);
 }
 
 import { createSyncGenerationGuard } from './domains/scope/syncGenerationGuard';
@@ -385,7 +381,10 @@ import {
     createSessionRequestWithServerScope,
     resolveSessionRequestForServerAccountScope,
 } from '@/sync/runtime/orchestration/serverScopedRpc/createSessionRequestWithServerScope';
-import { resolveServerScopedSessionContext } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerScopedSessionContext';
+import {
+    resolveServerScopedSessionContext,
+    type ResolvedServerSessionRpcContext,
+} from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerScopedSessionContext';
 import { prepareScopedPendingSessionEncryption } from '@/sync/runtime/orchestration/serverScopedRpc/resolveScopedPendingSessionEncryption';
 import { getServerFeaturesSnapshot } from '@/sync/api/capabilities/serverFeaturesClient';
 import { sessionRpcWithPreferredSessionScope } from '@/sync/runtime/orchestration/serverScopedRpc/sessionRpcWithPreferredSessionScope';
@@ -491,6 +490,7 @@ import {
     markPendingDeliveryHandledV2,
     sendPendingDeliveryAsNewV2,
     reorderPendingMessagesV2,
+    markPendingOutboxRetriesExhausted,
     replayPersistedPendingOutboxForSession,
     retryPendingOutboxOperationV2,
     restoreDiscardedPendingMessageV2,
@@ -3270,8 +3270,8 @@ class Sync {
             this.pendingOutboxOperationRetryTimers.delete(key);
         };
 
-        // Automatic outbox retries never give up silently: exhaustion keeps the durable row and
-        // exposes a typed failed send/cancellation state for explicit recovery.
+        // A refused operation keeps the durable row and exposes a typed failed send/cancellation
+        // state for explicit recovery. Exhausted retries do the same for a send only.
         const markSendFailed = async (): Promise<void> => {
             await setPendingMessageSendState(params.sessionId, params.localId, 'failed', params.outboxScope);
         };
@@ -3279,7 +3279,7 @@ class Sync {
         const scheduleRetryWithBackoff = async (attempt: number): Promise<void> => {
             const nextAttempt = attempt + 1;
             if (nextAttempt >= 6) {
-                await markSendFailed();
+                await markPendingOutboxRetriesExhausted(params.sessionId, params.localId, params.outboxScope);
                 clearRetry();
                 return;
             }
@@ -3319,7 +3319,7 @@ class Sync {
                 }
                 await scheduleRetryWithBackoff(attempt);
             } catch (error) {
-                if (error instanceof PendingOutboxSessionNotHydratedError) {
+                if (error instanceof PendingOutboxSessionNotHydratedError || isTransientConnectivityError(error)) {
                     await scheduleRetryWithBackoff(attempt);
                     return;
                 }
@@ -3973,12 +3973,19 @@ class Sync {
     }
 
     async deletePendingMessage(sessionId: string, pendingId: string): Promise<void> {
-        const ownerContext = await this.resolvePendingQueueOwnerContext(sessionId);
+        // Resolve only the route: another server's crypto context is fetched from that server, and
+        // a delete must not need it while offline.
+        const { context, outboxScope } = await this.resolvePendingQueueOwnerRoute(sessionId);
         await deletePendingMessageV2({
             sessionId,
             pendingId,
-            request: ownerContext.request,
-            outboxScope: ownerContext.outboxScope,
+            request: context.scope === 'active'
+                ? this.resolveActivePendingQueueOwnerContext(sessionId, outboxScope).request
+                : this.createScopedPendingQueueRequest(context, readServerFetchWriteTimeoutMs()),
+            outboxScope,
+            onRemovalDeferred: ({ localId }) => {
+                this.schedulePendingOutboxOperationRetry({ sessionId, localId, outboxScope });
+            },
         });
     }
 
@@ -4691,6 +4698,21 @@ class Sync {
         return context;
     }
 
+    private createScopedPendingQueueRequest(
+        context: Extract<ResolvedServerSessionRpcContext, { scope: 'scoped' }>,
+        writeTimeoutMs: number,
+    ) {
+        return createPendingQueueRequest({
+            writeTimeoutMs,
+            request: createSessionRequestForResolvedServerScope({
+                context,
+                activeRequest: async () => {
+                    throw new Error('Pending queue owner unexpectedly resolved through the active request');
+                },
+            }),
+        });
+    }
+
     private async resolvePendingQueueOwnerContext(
         sessionId: string,
         expectedActiveScope?: ServerAccountScope,
@@ -4730,15 +4752,7 @@ class Sync {
             return {
                 outboxScope: route.outboxScope,
                 isCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, route.outboxScope),
-                request: createPendingQueueRequest({
-                    writeTimeoutMs,
-                    request: createSessionRequestForResolvedServerScope({
-                        context,
-                        activeRequest: async () => {
-                            throw new Error('Pending queue owner unexpectedly resolved through the active request');
-                        },
-                    }),
-                }),
+                request: this.createScopedPendingQueueRequest(context, writeTimeoutMs),
                 enqueueEncryption: ownerEncryption,
                 readEncryption: ownerEncryption,
             };

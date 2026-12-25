@@ -236,6 +236,10 @@ const PENDING_EXPORT_CONTRACT: Readonly<Record<string, PendingExportContract>> =
         kind: 'not-a-server-mutation',
         why: 'The reader that OWNS the refresh token; membership is decided against its own response.',
     },
+    markPendingOutboxRetriesExhausted: {
+        kind: 'not-a-server-mutation',
+        why: 'Records that local retries ran out; it only touches the local send marker.',
+    },
     setPendingMessageSendState: {
         kind: 'not-a-server-mutation',
         why: 'Local send-state write; no server exchange.',

@@ -470,9 +470,30 @@ export async function setPendingMessageSendState(
         isPendingOutboxProjectionForIdentity(message, identity)
     );
     if (!existing) return;
-    if (existing.deliveryStatus === 'accepted' && sendState !== undefined) return;
+    // Acceptance settles a send. A removal of that accepted row is a separate write that can fail.
+    if (existing.deliveryStatus === 'accepted'
+        && existing.pendingOutboxOperation !== 'cancel'
+        && sendState !== undefined) return;
     if (existing.sendState === sendState) return;
     storage.getState().upsertPendingMessage(sessionId, { ...existing, sendState });
+}
+
+/**
+ * Automatic retries ran out without an answer from the server. A send needs the user's attention.
+ * A removal does not: its durable row is replayed on the next reconnect, and surfacing it here
+ * would bring back a message the user already deleted.
+ */
+export async function markPendingOutboxRetriesExhausted(
+    sessionId: string,
+    localId: string,
+    outboxScope: ServerAccountScope,
+): Promise<void> {
+    try {
+        if ((await findPendingOutboxMessage(sessionId, localId, outboxScope))?.operation === 'cancel') return;
+    } catch {
+        return;
+    }
+    await setPendingMessageSendState(sessionId, localId, 'failed', outboxScope);
 }
 
 function findPendingOutboxProjection(
@@ -542,6 +563,22 @@ function findPendingProjectionForServerMutation(
     if (exactId) return exactId;
     const identity = { sessionId, localId: pendingId, outboxScope } satisfies PendingOutboxProjectionIdentity;
     return messages.find((message) => isPendingOutboxProjectionForIdentity(message, identity)) ?? null;
+}
+
+function markPendingProjectionRemovalRequested(
+    sessionId: string,
+    localId: string,
+    outboxScope: ServerAccountScope,
+): void {
+    const projection = findPendingProjectionForServerMutation(sessionId, localId, outboxScope);
+    if (!projection || projection.pendingDeliveryStatus === 'external_handoff') return;
+    storage.getState().upsertPendingMessage(sessionId, {
+        ...projection,
+        pendingOutboxScope: outboxScope,
+        pendingOutboxOperation: 'cancel',
+        // A previous send or removal failure does not describe this attempt.
+        sendState: undefined,
+    });
 }
 
 function resolvePendingServerMutationTarget(
@@ -1292,11 +1329,6 @@ async function reconcileServerPendingSnapshotWithLocalOutbound(params: Readonly<
         }
     }
 
-    const serverPendingMessages = params.serverPendingMessages.map((message) =>
-        conflictingServerLocalIds.has(message.localId ?? message.id)
-            ? { ...message, pendingOutboxConflict: true as const }
-            : message
-    );
     const retainedOutboxRows = (await loadPendingOutboxForSession(params.sessionId, params.outboxScope));
     const retainedOutboxRowsByProjectionKey = new Map(retainedOutboxRows.map((row) => [
         pendingOutboxProjectionIdentityKey({
@@ -1306,6 +1338,22 @@ async function reconcileServerPendingSnapshotWithLocalOutbound(params: Readonly<
         }),
         row,
     ]));
+    const serverPendingMessages = params.serverPendingMessages.map((message): PendingMessage => {
+        const localId = message.localId ?? message.id;
+        if (conflictingServerLocalIds.has(localId)) return { ...message, pendingOutboxConflict: true };
+        if (retainedOutboxRowsByProjectionKey.get(projectionKeyForServerMessage(message))?.operation !== 'cancel'
+            || message.pendingDeliveryStatus === 'external_handoff') return message;
+        // The server still lists a row whose removal has not reached it yet.
+        const current = findPendingOutboxProjection(params.sessionId, localId, params.outboxScope);
+        return {
+            ...message,
+            pendingOutboxScope: params.outboxScope,
+            pendingOutboxOperation: 'cancel',
+            ...(current?.pendingOutboxOperation === 'cancel' && current.sendState === 'failed'
+                ? { sendState: 'failed' as const }
+                : {}),
+        };
+    });
     const serverLocalIds = new Set<string>();
     for (const message of params.serverPendingMessages) {
         if (message.localId) serverLocalIds.add(message.localId);
@@ -2519,11 +2567,17 @@ export async function updatePendingRequestedActionV2(params: {
     );
 }
 
+/**
+ * Delete a pending message. The request is durable: when the server cannot be reached, this
+ * resolves with the removal kept in the outbox and reports it through `onRemovalDeferred` so the
+ * caller can schedule its retry. It rejects only when the server refuses the removal.
+ */
 export async function deletePendingMessageV2(params: {
     sessionId: string;
     pendingId: string;
     request: (path: string, init?: RequestInit) => Promise<Response>;
     outboxScope: ServerAccountScope;
+    onRemovalDeferred?: (event: Readonly<{ localId: string }>) => void;
 }): Promise<void> {
     const { sessionId, request } = params;
     const mutationTarget = resolvePendingServerMutationTarget(sessionId, params.pendingId, params.outboxScope);
@@ -2553,13 +2607,7 @@ export async function deletePendingMessageV2(params: {
         const outboxScope = params.outboxScope;
         markPendingCancellationRequested(outboxScope, sessionId, localId);
         (await markPendingOutboxMessageCancelRequested(sessionId, localId, outboxScope));
-        const cancellationProjection = findPendingOutboxProjection(sessionId, localId, outboxScope);
-        if (cancellationProjection && isPendingOutboxProjectionForIdentity(cancellationProjection, identity)) {
-            storage.getState().upsertPendingMessage(sessionId, {
-                ...cancellationProjection,
-                pendingOutboxOperation: 'cancel',
-            });
-        }
+        markPendingProjectionRemovalRequested(sessionId, localId, outboxScope);
         let cancellationConfirmed = false;
         try {
             cancellationConfirmed = await runPendingEnqueueCommitInOrder(outboxScope, sessionId, async () => {
@@ -2590,8 +2638,12 @@ export async function deletePendingMessageV2(params: {
             storage.getState().clearSessionOptimisticThinking(sessionId);
         } catch (error) {
             clearPendingCancellationRequested(outboxScope, sessionId, localId);
-            (await setPendingMessageSendState(sessionId, localId, 'failed', outboxScope));
             storage.getState().clearSessionOptimisticThinking(sessionId);
+            if (isTransientConnectivityError(error)) {
+                params.onRemovalDeferred?.({ localId });
+                return;
+            }
+            (await setPendingMessageSendState(sessionId, localId, 'failed', outboxScope));
             throw error;
         }
         if (!cancellationConfirmed) {
@@ -2601,11 +2653,58 @@ export async function deletePendingMessageV2(params: {
     }
 
     const suppressStaleSnapshot = existing?.pendingDeliveryStatus !== 'external_handoff';
-    const response = await request(pendingMessagePath(sessionId, pendingId), { method: 'DELETE' });
-    if (!response.ok && response.status !== 404) {
-        assertPendingResponseOk(response, 'Failed to delete pending message');
+    // Record the removal before the write so neither an offline server nor an app restart loses it.
+    const removalRow = existing && suppressStaleSnapshot ? existing : null;
+    if (removalRow) {
+        (await savePendingOutboxMessage({
+            sessionId,
+            localId: pendingId,
+            createdAt: removalRow.createdAt,
+            text: removalRow.text,
+            ...(removalRow.displayText === undefined ? {} : { displayText: removalRow.displayText }),
+            rawRecord: removalRow.rawRecord,
+            operation: 'cancel',
+            // A cancel row is only ever replayed as DELETE, so its envelope carries no content.
+            request: {
+                v: 1,
+                body: JSON.stringify({
+                    localId: pendingId,
+                    content: { t: 'plain', v: {} },
+                    messageRole: 'user',
+                    requestedAction: { v: 1, kind: 'enqueue' },
+                }),
+            },
+        }, params.outboxScope));
+        markPendingProjectionRemovalRequested(sessionId, pendingId, params.outboxScope);
     }
-    supersedePendingSnapshotRefreshForLocalWrite(params.outboxScope, sessionId);
+    try {
+        await deletePendingOutboxMessageAtServer({
+            sessionId,
+            localId: pendingId,
+            outboxScope: params.outboxScope,
+            request,
+        });
+    } catch (error) {
+        if (removalRow) {
+            if (isTransientConnectivityError(error)) {
+                params.onRemovalDeferred?.({ localId: pendingId });
+                return;
+            }
+            // The server refused the removal, so the message is still queued there.
+            await removePendingOutboxMessage(sessionId, pendingId, params.outboxScope, 'cancel');
+            const refused = findPendingOutboxProjection(sessionId, pendingId, params.outboxScope);
+            if (refused?.pendingOutboxOperation === 'cancel') {
+                storage.getState().upsertPendingMessage(sessionId, {
+                    ...refused,
+                    pendingOutboxScope: removalRow.pendingOutboxScope,
+                    pendingOutboxOperation: removalRow.pendingOutboxOperation,
+                    sendState: removalRow.sendState,
+                });
+            }
+        }
+        throw error;
+    }
+    if (removalRow) await removePendingOutboxMessage(sessionId, pendingId, params.outboxScope, 'cancel');
     const currentCanonicalProjection = findCanonicalServerPendingProjection(
         sessionId,
         pendingId,

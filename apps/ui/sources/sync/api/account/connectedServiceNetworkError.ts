@@ -7,6 +7,7 @@ import {
   type ServerReadRequestInit,
 } from '@/sync/http/client';
 import { ServerReachabilityWaitTimeoutError } from '@/sync/runtime/connectivity/serverReachabilitySupervisorPool';
+import { isFetchRejectionError } from '@/sync/runtime/connectivity/transientConnectivityErrors';
 import { HappyError } from '@/utils/errors/errors';
 import { AsyncTimeoutError } from '@/utils/timing/time';
 
@@ -53,9 +54,6 @@ export class ConnectedServiceNetworkError extends HappyError {
   }
 }
 
-// Runtime-specific text of the TypeError fetch rejects with when no response arrives.
-const FETCH_REJECTION_MESSAGE = /failed to fetch|network request failed|load failed|fetch failed|networkerror when attempting to fetch/i;
-
 /**
  * Returns what can reliably be said about a request that failed before any HTTP response:
  * a timeout, or a rejected fetch whose cause (offline, VPN down, DNS, refused, CORS) the
@@ -76,7 +74,7 @@ export function classifyConnectedServiceTransportFailure(error: unknown): Connec
   if (!(error instanceof Error)) return null;
   if (error.name === 'TimeoutError') return 'timeout';
   if (error instanceof HappyError && error.kind === 'network') return 'unreachable';
-  if (error instanceof TypeError && FETCH_REJECTION_MESSAGE.test(error.message)) return 'unreachable';
+  if (isFetchRejectionError(error)) return 'unreachable';
   return null;
 }
 
