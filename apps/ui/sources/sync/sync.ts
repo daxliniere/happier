@@ -3332,7 +3332,7 @@ class Sync {
                     return;
                 }
                 if (isTerminalAuthError(error)) {
-                    recordTerminalAuthSyncError(error);
+                    recordTerminalAuthSyncError(error, { serverId: params.outboxScope.serverId });
                 }
                 await giveUp();
                 clearRetry();
@@ -3900,7 +3900,13 @@ class Sync {
                 for (const [sessionId, rows] of Object.entries(await loadPendingOutbox(outboxScope))) {
                     for (const row of rows) {
                         if (row.operation !== 'cancel') continue;
-                        this.schedulePendingOutboxOperationRetry({ sessionId, localId: row.localId, outboxScope });
+                        const identity = { sessionId, localId: row.localId, outboxScope };
+                        // A refused delete is already shown as failed and waits for the user, as on the active server.
+                        const refused = storage.getState().sessionPending[sessionId]?.messages?.some((message) =>
+                            message.sendState === 'failed' && isPendingOutboxProjectionForIdentity(message, identity)
+                        );
+                        if (refused) continue;
+                        this.schedulePendingOutboxOperationRetry(identity);
                     }
                 }
             } catch (error) {
