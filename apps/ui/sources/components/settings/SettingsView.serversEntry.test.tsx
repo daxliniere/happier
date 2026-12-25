@@ -36,7 +36,6 @@ function createPropPassthroughNode(name: string) {
 
 function createSettingsViewStorageOverrides() {
     return {
-        useEntitlement: () => false,
         useSettings: () => ({
             connectedDeviceV1_desktop: { name: 'LAPTOP-ZBP', platform: 'desktop', appVersion: '0.2.19-fork.23 (rc2)', lastSeen: Date.now() - 1000 },
             connectedDeviceV1_phone: { name: 'Phone', platform: 'android', appVersion: '0.2.19-fork.22 (rc2)', lastSeen: Date.now() - 2000 },
@@ -167,13 +166,11 @@ vi.mock('@/sync/domains/state/storage', async (importOriginal) => {
 vi.mock('@/sync/sync', () => ({
     sync: {
         refreshMachinesThrottled: vi.fn(async () => {}),
-        presentPaywall: vi.fn(async () => ({ success: false, error: 'nope' })),
         refreshProfile: vi.fn(async () => {}),
     },
 }));
 
 vi.mock('@/track', () => ({
-    trackPaywallButtonClicked: vi.fn(),
     trackWhatsNewClicked: vi.fn(),
 }));
 
@@ -224,10 +221,6 @@ vi.mock('@/agents/catalog/catalog', () => ({
     resolveAgentIdFromConnectedServiceId: () => null,
 }));
 
-vi.mock('@/components/settings/supportUsBehavior', () => ({
-    resolveSupportUsAction: () => 'github',
-}));
-
 vi.mock('@/utils/system/bugReportActionTrail', () => ({
     recordBugReportUserAction: vi.fn(),
 }));
@@ -245,6 +238,7 @@ vi.mock('@/hooks/server/useFeatureDecision', () => ({
 }));
 
 vi.mock('@/sync/domains/server/serverProfiles', () => ({
+    isHappierCloudServerUrl: () => false,
     getActiveServerSnapshot: () => ({ serverId: 'server-1', serverUrl: 'https://local.example.test', generation: 0 }),
     listServerProfiles: () => [],
     subscribeActiveServer: () => () => {},

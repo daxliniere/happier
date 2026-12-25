@@ -65,6 +65,12 @@ afterEach(() => {
 });
 
 describe('buildSessionViewShellSessionSignature', () => {
+    it('publishes an owner cloud-copy transition before the next metadata version', () => {
+        const hosted = createSession({ id: 'retained' });
+        const moved = { ...hosted, cloudCopyLeftAt: 150 };
+        expect(buildSessionViewShellSessionSignature(moved)).not.toBe(buildSessionViewShellSessionSignature(hosted));
+    });
+
     it('stays stable for timestamp-only session heartbeats', () => {
         const base = createSession();
         const heartbeat = createSession({
@@ -451,11 +457,9 @@ describe('useSessionViewShellSession', () => {
 
         const first = selectSessionViewShellSessionForRouteState({
             sessions: { 'session-1': serverASession },
-            sessionListViewDataByServerId: {},
         }, 'session-1', 'server-a');
         const second = selectSessionViewShellSessionForRouteState({
             sessions: { 'session-1': serverBSession },
-            sessionListViewDataByServerId: {},
         }, 'session-1', 'server-b');
 
         expect(first?.serverId).toBe('server-a');
@@ -472,7 +476,6 @@ describe('useSessionViewShellSession', () => {
 
         const selected = selectSessionViewShellSessionForRouteState({
             sessions: { 'session-1': scopedSession },
-            sessionListViewDataByServerId: {},
         }, 'session-1', 'server-alias');
 
         expect(selected?.serverId).toBe('server-actual');

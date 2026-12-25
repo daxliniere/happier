@@ -1,5 +1,5 @@
 import { runCliCommandBestEffort } from '@/capabilities/cliAuth/shared';
-import { resolveGithubCliCommandPath } from '@/capabilities/deps/gh';
+import { readGithubCliHostname, resolveGithubCliCommandPath } from '@/capabilities/deps/gh';
 
 export type GithubCliCommandResult = Readonly<{
     success: boolean;
@@ -27,17 +27,13 @@ export type GithubCliAuthDetectionResult =
 
 const DEFAULT_GITHUB_CLI_TIMEOUT_MS = 10_000;
 
-function resolveGithubCliTimeoutMs(): number {
+export function resolveGithubCliTimeoutMs(): number {
     const parsed = Number(String(process.env.HAPPIER_GITHUB_CLI_TIMEOUT_MS ?? '').replaceAll('_', '').trim());
     return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : DEFAULT_GITHUB_CLI_TIMEOUT_MS;
 }
 
 export function resolveGithubCliHost(providerBaseUrl: string): string {
-    try {
-        return new URL(providerBaseUrl).hostname;
-    } catch {
-        return 'github.com';
-    }
+    return readGithubCliHostname(providerBaseUrl) ?? 'github.com';
 }
 
 export const runGithubCliCommand: GithubCliCommandRunner = async (request) => {

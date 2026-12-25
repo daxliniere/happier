@@ -135,54 +135,54 @@ export const PermissionPromptCard = React.memo(function PermissionPromptCard(pro
                     </View>
                 }
             >
-            <View style={styles.header}>
-                <View style={styles.icon}>
-                    <Icon name="lock" size={16} color={theme.colors.state.neutral.foreground} />
-                </View>
-                <View style={styles.headerText}>
-                    <Text style={styles.title} numberOfLines={1}>
-                        {headerText.title}
-                    </Text>
-                    {effectiveSubtitle ? (
-                        <Text style={styles.subtitle} numberOfLines={2}>
-                            {effectiveSubtitle}
+                <View style={styles.header}>
+                    <View style={styles.icon}>
+                        <Icon name="lock" size={16} color={theme.colors.state.neutral.foreground} />
+                    </View>
+                    <View style={styles.headerText}>
+                        <Text style={styles.title} numberOfLines={1}>
+                            {headerText.title}
                         </Text>
+                        {effectiveSubtitle ? (
+                            <Text style={styles.subtitle} numberOfLines={2}>
+                                {effectiveSubtitle}
+                            </Text>
+                        ) : null}
+                    </View>
+                    {headerActions ? <View style={styles.headerActions}>{headerActions}</View> : null}
+                    {canOpenToolRoute ? (
+                        <Pressable
+                            testID="permission-prompt-view-tool"
+                            onPress={onViewTool}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('toolView.open')}
+                            style={({ pressed }) => [styles.viewButton, pressed && styles.viewButtonPressed]}
+                        >
+                            <Icon name="arrow-square-out" size={16} color={theme.colors.text.secondary} />
+                        </Pressable>
                     ) : null}
                 </View>
-                {headerActions ? <View style={styles.headerActions}>{headerActions}</View> : null}
-                {canOpenToolRoute ? (
-                    <Pressable
-                        testID="permission-prompt-view-tool"
-                        onPress={onViewTool}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('toolView.open')}
-                        style={({ pressed }) => [styles.viewButton, pressed && styles.viewButtonPressed]}
-                    >
-                        <Icon name="arrow-square-out" size={16} color={theme.colors.text.secondary} />
-                    </Pressable>
-                ) : null}
-            </View>
 
-            {isPreviewVisible ? (
-                <View style={styles.preview}>
-                    <ToolInlineBody
-                        mode="timeline"
-                        tool={model.tool}
-                        normalizedToolName={headerText.normalizedToolName}
-                        metadata={props.metadata}
-                        messages={[]}
-                        sessionId={props.sessionId}
-                        interaction={{
-                            canSendMessages: false,
-                            canApprovePermissions: props.canApprovePermissions,
-                            permissionDisabledReason: props.disabledReason,
-                        }}
-                        detailLevel={inlineDetailLevel === 'full' ? 'full' : 'summary'}
-                        sectionSpacing="compact"
-                        setHeaderActions={setHeaderActions}
-                    />
-                </View>
-            ) : null}
+                {isPreviewVisible ? (
+                    <View style={styles.preview}>
+                        <ToolInlineBody
+                            mode="timeline"
+                            tool={model.tool}
+                            normalizedToolName={headerText.normalizedToolName}
+                            metadata={props.metadata}
+                            messages={[]}
+                            sessionId={props.sessionId}
+                            interaction={{
+                                canSendMessages: false,
+                                canApprovePermissions: props.canApprovePermissions,
+                                permissionDisabledReason: props.disabledReason,
+                            }}
+                            detailLevel={inlineDetailLevel === 'full' ? 'full' : 'summary'}
+                            sectionSpacing="compact"
+                            setHeaderActions={setHeaderActions}
+                        />
+                    </View>
+                ) : null}
             </PromptCardLayout>
         </View>
     );

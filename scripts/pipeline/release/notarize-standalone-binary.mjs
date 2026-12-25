@@ -11,7 +11,6 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import cliDistBuildManifest from '../../../packages/cli-common/cliDistBuildManifest.cjs';
-import { createNodeArchive, extractNodeArchive } from './node-archive.mjs';
 
 const THIN_MACH_O_MAGICS = new Map([
   ['feedface', { littleEndian: false }],
@@ -387,6 +386,7 @@ function sleepSync(ms) {
 export function runCodesignWithRetry(
   command,
   {
+    missingTimestampOnly = false,
     attempts = DEFAULT_CODESIGN_ATTEMPTS,
     retryDelayMs = DEFAULT_CODESIGN_RETRY_DELAY_MS,
     runCommand = run,
@@ -398,10 +398,12 @@ export function runCodesignWithRetry(
     try {
       return runCommand(command);
     } catch (error) {
-      // Both mean Apple's timestamp service did not answer this signing request.
-      const timestampServiceUnavailable = /timestamp service is not available|timestamp was expected but was not found/iu.test(
-        commandFailureOutput(error),
-      );
+      // DMG relayout retries only the missing timestamp observed in release 46772333667.
+      // Standalone signing keeps its existing timestamp-service recovery contract.
+      const output = commandFailureOutput(error);
+      const timestampServiceUnavailable = missingTimestampOnly
+        ? /A timestamp was expected but was not found\./u.test(output)
+        : /timestamp service is not available|timestamp was expected but was not found/iu.test(output);
       if (!timestampServiceUnavailable || attempt >= attempts) {
         throw error;
       }
@@ -688,8 +690,8 @@ export async function finalizeDarwinReleaseArchive({
   identity: rawIdentity,
   evidencePath: rawEvidencePath,
   platform = process.platform,
-  extractArchiveImpl = extractNodeArchive,
-  createArchiveImpl = createNodeArchive,
+  extractArchiveImpl,
+  createArchiveImpl,
   notarizePayloadImpl = notarizeDarwinPayloadMain,
   verifyEvidenceImpl = verifyDarwinPayloadNotarizationEvidence,
   finalizePayloadBeforeSnapshot = () => {},
@@ -712,6 +714,12 @@ export async function finalizeDarwinReleaseArchive({
   const evidencePath = path.resolve(requireValue(rawEvidencePath, 'Darwin notarization evidence path'));
   if (!fs.statSync(archivePath, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`[release] Darwin archive does not exist: ${archivePath}`);
+  }
+  // DMG relayout shares codesign recovery and runs from dependency-free control.
+  if (!extractArchiveImpl || !createArchiveImpl) {
+    const { extractNodeArchive, createNodeArchive } = await import('./node-archive.mjs');
+    extractArchiveImpl ??= extractNodeArchive;
+    createArchiveImpl ??= createNodeArchive;
   }
 
   const workDir = makeWorkDirImpl();

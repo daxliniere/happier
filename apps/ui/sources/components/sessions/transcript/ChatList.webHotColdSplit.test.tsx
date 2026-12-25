@@ -68,7 +68,10 @@ installTranscriptCommonModuleMocks({
             useMessage: (_sessionId: string, messageId: string) =>
                 sessionMessagesState.messages.find((message) => message.id === messageId) ?? null,
             useMessagesByIds: (_sessionId: string, messageIds: readonly string[]) =>
-                sessionMessagesState.messages.filter((message) => messageIds.includes(message.id)),
+                messageIds.flatMap((id) => {
+                    const message = sessionMessagesState.messages.find((candidate) => candidate.id === id);
+                    return message ? [message] : [];
+                }),
             useSession: () => sessionState,
             useSessionChatFooterState: () => sessionState
                 ? {
@@ -79,6 +82,8 @@ installTranscriptCommonModuleMocks({
                 : null,
             useSessionActionDrafts: () => [],
             useSessionLatestThinkingMessageId: () => null,
+            useSessionLatestUserTextMessageId: () => null,
+            useIsFollowedByUserTextMessage: () => false,
             useSessionLatestThinkingMessageActivityAtMs: () => null,
             useSessionMessagesById: () =>
                 Object.fromEntries(sessionMessagesState.messages.map((message) => [message.id, message])),

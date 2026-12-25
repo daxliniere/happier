@@ -140,7 +140,10 @@ describe('openCodeUsageLimitRecoveryControlAdapter', () => {
     });
   });
 
-  it('anchors fallback timing to an existing intent instead of sliding from check-now time', async () => {
+  it.each([
+    { nowMs: 3_999, nextCheckAtMs: 4_000 },
+    { nowMs: 4_000, nextCheckAtMs: 7_000 },
+  ])('anchors fallback timing to the intent and re-arms an untimed wait once it elapses at $nowMs', async ({ nowMs, nextCheckAtMs }) => {
     const intent: SessionUsageLimitRecoveryV1 = {
       v: 1,
       status: 'waiting',
@@ -155,7 +158,7 @@ describe('openCodeUsageLimitRecoveryControlAdapter', () => {
       selectedAuth: { kind: 'native' },
     };
     const adapter = createOpenCodeUsageLimitRecoveryControlAdapter({
-      nowMs: () => 2_000,
+      nowMs: () => nowMs,
       processEnv: { HAPPIER_OPENCODE_USAGE_LIMIT_RECOVERY_FALLBACK_BACKOFF_MS: '3000' },
     });
 
@@ -169,7 +172,8 @@ describe('openCodeUsageLimitRecoveryControlAdapter', () => {
       metadata: {
         sessionUsageLimitRecoveryV1: {
           status: 'waiting',
-          nextCheckAtMs: 4_000,
+          resetAtMs: null,
+          nextCheckAtMs,
         },
       },
     });

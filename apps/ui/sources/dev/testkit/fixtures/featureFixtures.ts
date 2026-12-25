@@ -58,6 +58,8 @@ const BASE_ROOT_LAYOUT_FEATURES: RootLayoutFeatures = {
     features: {
         appLock: { emailRecovery: { enabled: false } },
         bugReports: { enabled: true },
+        plans: { enabled: false },
+        supporter: { enabled: false },
         e2ee: {
             keylessAccounts: { enabled: false },
         },
@@ -154,6 +156,7 @@ const BASE_ROOT_LAYOUT_FEATURES: RootLayoutFeatures = {
             login: {
                 keyChallenge: { enabled: true },
             },
+            signOutEverywhere: { enabled: true },
             pairing: {
                 desktopQrMobileScan: { enabled: true },
             },

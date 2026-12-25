@@ -1,5 +1,7 @@
+import { resolveConnectedServiceQuotaModelFamily } from '@happier-dev/agents';
 import {
     isConnectedServiceQuotaCreditMeter,
+    isConnectedServiceQuotaMeterApplicableToModel,
     readConnectedServiceLimitCategoryV1,
     type ConnectedServiceAuthGroupQuotaLimitSelectionV1,
     type ConnectedServiceQuotaMeterV1,
@@ -350,15 +352,12 @@ function resolveComparableFamily(meter: ConnectedServiceQuotaMeterV1): Connected
     const categoryRaw = readPublicLimitCategory(meter) ?? 'usage_limit';
     if (categoryRaw !== 'usage_limit' && categoryRaw !== 'rate_limit') return null;
 
+    // Model families are not a comparability boundary: account views keep every family's windows,
+    // and the composer gauge narrows to the active model's family before this grouping.
     const unit = typeof meter.unit === 'string' && meter.unit.trim().length > 0 ? meter.unit.trim() : 'unknown';
-    const familyId = readMetadataString(meter, 'quotaFamily')
-        ?? readMetadataString(meter, 'limitFamily')
-        ?? readMetadataString(meter, 'family')
-        ?? readMetadataString(meter, 'providerLimitFamily')
-        ?? '';
     return {
         category: categoryRaw,
-        key: `${categoryRaw}:${unit}:${familyId}`,
+        key: `${categoryRaw}:${unit}`,
     };
 }
 
@@ -426,16 +425,14 @@ function resolveMeterResetLabel(
     return isResetCountdownOutdated(nowMs, resetAtMs) ? null : formatResetCountdown(nowMs, resetAtMs, formatter, showSeconds);
 }
 
-function composeMeterDetailRightLabel(
+export function formatQuotaMeterRemaining(
     remainingPct: number | null,
     resetLabel: string | null,
-    formatter: ConnectedServiceQuotaGaugeLabelFormatter,
+    formatter: Pick<ConnectedServiceQuotaGaugeLabelFormatter, 'unavailable' | 'remaining' | 'remainingWithReset'>,
 ): string {
-    const remainingLabel = remainingPct === null ? '—' : `${Math.round(remainingPct)}%`;
-    if (remainingPct === null && resetLabel === null) return formatter.unavailable();
-    return resetLabel
-        ? formatter.remainingWithReset({ percent: remainingLabel, reset: resetLabel })
-        : formatter.remaining({ percent: remainingLabel });
+    const percent = remainingPct === null ? '—' : `${Math.round(remainingPct)}%`;
+    if (resetLabel) return formatter.remainingWithReset({ percent, reset: resetLabel });
+    return remainingPct === null ? formatter.unavailable() : formatter.remaining({ percent });
 }
 
 /**
@@ -448,13 +445,12 @@ export function resolveConnectedServiceQuotaMeterDetailLabel(params: Readonly<{
     nowMs: number;
     formatter: ConnectedServiceQuotaGaugeLabelFormatter;
 }>): string {
-    return composeMeterDetailRightLabel(
+    return formatQuotaMeterRemaining(
         params.remainingPct,
         resolveMeterResetLabel(params.nowMs, params.resetAtMs, params.formatter, params.remainingPct !== null && params.remainingPct <= 0),
         params.formatter,
     );
 }
-
 function buildMeterRow(
     meter: ConnectedServiceQuotaMeterV1,
     nowMs: number,
@@ -477,7 +473,7 @@ function buildMeterRow(
         remainingPct,
         usedPct,
         detailRightSemantics: 'remaining',
-        detailRightLabel: composeMeterDetailRightLabel(remainingPct, resetLabel, formatter),
+        detailRightLabel: formatQuotaMeterRemaining(remainingPct, resetLabel, formatter),
         usedLimitSemantics: hasUsedAmount ? 'used' : null,
         usedLimitLabel: hasUsedAmount
             ? formatter.used({ used: formatNumber(used), limit: formatNumber(limit) })
@@ -527,14 +523,17 @@ export function computeConnectedServiceQuotaGaugeViewModel(_params: Readonly<{
     if (_params.quotaLimitSelection === null) return null;
     const selectedSnapshot = projectConnectedServiceQuotaSnapshotForLimitSelection(_params.snapshot, _params.quotaLimitSelection);
     if (!selectedSnapshot) return null;
-    // Account windows remain account facts. A model reading is eligible only for
-    // its exact active identity; labels and provider limit ids imply no membership.
-    const activeModelId = _params.activeModelId?.trim();
+    // Account windows remain account facts. A model reading is eligible only for its exact active
+    // identity, a model-family window only for its declared families; labels and provider limit ids
+    // imply no membership.
+    const activeModelId = _params.activeModelId?.trim() || null;
+    const activeModel = {
+        modelId: activeModelId,
+        modelFamily: resolveConnectedServiceQuotaModelFamily(selectedSnapshot.serviceId, activeModelId),
+    };
     const snapshot = _params.activeModelId === undefined ? selectedSnapshot : {
         ...selectedSnapshot,
-        meters: selectedSnapshot.meters.filter(meter => meter.modelId
-            ? meter.modelId === activeModelId
-            : meter.scope !== 'model' && meter.limitScope !== 'model'),
+        meters: selectedSnapshot.meters.filter(meter => isConnectedServiceQuotaMeterApplicableToModel(meter, activeModel)),
     };
     const params = { ..._params, snapshot };
     const measuredMeters = snapshot.meters.filter((meter) => meter.meterId !== POOL_EXHAUSTED_METER_ID);
@@ -875,9 +874,11 @@ function classifyConnectedServiceGaugeSourceKind(params: Readonly<{
     }
 }
 
+type QuotaProfileIdentity = Readonly<{ serviceId: string; profileId: string }>;
+
 function snapshotsIdentifySameQuotaProfile(
-    left: ConnectedServiceQuotaSnapshotV1,
-    right: ConnectedServiceQuotaSnapshotV1,
+    left: QuotaProfileIdentity,
+    right: QuotaProfileIdentity,
 ): boolean {
     return left.serviceId === right.serviceId && left.profileId === right.profileId;
 }
@@ -894,23 +895,23 @@ function quotaSnapshotFetchedAtMs(snapshot: ConnectedServiceQuotaSnapshotV1): nu
     return snapshot.fetchedAtMs ?? snapshot.fetchedAt;
 }
 
-function runtimeIssueAndConnectedSnapshotShareProfile(
+function runtimeIssueSharesQuotaProfile(
     runtimeSnapshot: ConnectedServiceQuotaSnapshotV1,
-    connectedSnapshot: ConnectedServiceQuotaSnapshotV1,
+    profile: QuotaProfileIdentity,
 ): boolean {
-    return snapshotsIdentifySameQuotaProfile(runtimeSnapshot, connectedSnapshot)
-        || (runtimeSnapshot.serviceId === connectedSnapshot.serviceId
+    // Native runtime reports without a profile id refer to the session's selected native account.
+    return snapshotsIdentifySameQuotaProfile(runtimeSnapshot, profile)
+        || (runtimeSnapshot.serviceId === profile.serviceId
             && runtimeSnapshot.profileId === RUNTIME_ISSUE_NATIVE_PROFILE_ID
-            && NATIVE_QUOTA_PROFILE_ID_PATTERN.test(connectedSnapshot.profileId));
+            && NATIVE_QUOTA_PROFILE_ID_PATTERN.test(profile.profileId));
 }
 
+/** Both snapshots describe the same account. */
 function retainKnownQuotaWindows(
     runtimeSnapshot: ConnectedServiceQuotaSnapshotV1,
     connectedSnapshot: ConnectedServiceQuotaSnapshotV1,
     nowMs: number | undefined,
 ): ConnectedServiceQuotaSnapshotV1 {
-    if (!runtimeIssueAndConnectedSnapshotShareProfile(runtimeSnapshot, connectedSnapshot)) return runtimeSnapshot;
-
     const metersById = new Map<string, ConnectedServiceQuotaMeterV1>();
     // The runtime report is the fresher authority for the window it names, so it leads the
     // merge. A report that could not be attributed to a known window must not be ranked
@@ -935,27 +936,18 @@ function retainKnownQuotaWindows(
     };
 }
 
+/** Both snapshots describe the same account: a session report must not hide a newer shared observation. */
 function shouldPreferRuntimeIssueQuotaSnapshot(params: Readonly<{
     runtimeSnapshot: ConnectedServiceQuotaSnapshotV1;
     connectedSnapshot: ConnectedServiceQuotaSnapshotV1 | null;
 }>): boolean {
     if (!params.connectedSnapshot) return true;
-    const runtimeFetchedAtMs = quotaSnapshotFetchedAtMs(params.runtimeSnapshot);
-    const connectedFetchedAtMs = quotaSnapshotFetchedAtMs(params.connectedSnapshot);
-    // A session report must not hide a newer shared observation for the same account.
-    // Native runtime reports without a profile id refer to the session's selected native account.
-    const sameProfile = runtimeIssueAndConnectedSnapshotShareProfile(params.runtimeSnapshot, params.connectedSnapshot);
-    if (sameProfile) {
-        // A later fetch with no readable usage is not evidence that this exhausted allowance recovered.
-        // Keep its known zero until a usable observation arrives or its reset expires.
-        if (params.runtimeSnapshot.meters.some((meter) => deriveQuotaMeterValues(meter).remainingPct === 0)
-            && selectComparableConnectedServiceQuotaMeters(params.connectedSnapshot.meters).length === 0) return true;
-        return runtimeFetchedAtMs >= connectedFetchedAtMs;
-    }
-    const runtimeStaleAtMs = runtimeFetchedAtMs + params.runtimeSnapshot.staleAfterMs;
-    return runtimeFetchedAtMs >= connectedFetchedAtMs || runtimeStaleAtMs >= connectedFetchedAtMs;
+    // A later fetch with no readable usage is not evidence that this exhausted allowance recovered.
+    // Keep its known zero until a usable observation arrives or its reset expires.
+    if (params.runtimeSnapshot.meters.some((meter) => deriveQuotaMeterValues(meter).remainingPct === 0)
+        && selectComparableConnectedServiceQuotaMeters(params.connectedSnapshot.meters).length === 0) return true;
+    return quotaSnapshotFetchedAtMs(params.runtimeSnapshot) >= quotaSnapshotFetchedAtMs(params.connectedSnapshot);
 }
-
 /**
  * Production owner of the session provider-usage gauge source: routes both the
  * runtime-evidence projection and the polled connected-service snapshot
@@ -965,6 +957,7 @@ function shouldPreferRuntimeIssueQuotaSnapshot(params: Readonly<{
 export function selectConnectedServiceSessionProviderUsageGaugeSource(params: Readonly<{
     providerId: string | null;
     connectedServiceSnapshot: ConnectedServiceQuotaSnapshotV1 | null;
+    connectedServiceProfileRef?: QuotaProfileIdentity | null;
     connectedServiceRefProvenance: ConnectedServiceQuotaProfileRefProvenance | null | undefined;
     sessionCheckNowSupported?: boolean;
     recoveryCredits?: ConnectedServiceQuotaRecoveryCreditsV1 | null;
@@ -972,28 +965,29 @@ export function selectConnectedServiceSessionProviderUsageGaugeSource(params: Re
     /** When given, a usage-limit issue whose reset time has passed no longer speaks for the provider. */
     nowMs?: number;
 }>): ConnectedServiceQuotaGaugeSource | null {
-    const issueResetAtMs = params.runtimeIssue?.usageLimit?.resetAtMs;
+    const runtimeIssue = params.runtimeIssue;
+    const issueResetAtMs = runtimeIssue?.usageLimit?.resetAtMs;
     const runtimeIssueLimitLifted = params.nowMs !== undefined
         && typeof issueResetAtMs === 'number'
         && issueResetAtMs <= params.nowMs;
-    const runtimeIssueQuotaSnapshot = runtimeIssueLimitLifted
-        ? null
-        : deriveConnectedServiceQuotaSnapshotFromRuntimeIssue(params.runtimeIssue);
-    if (runtimeIssueQuotaSnapshot && shouldPreferRuntimeIssueQuotaSnapshot({
-        runtimeSnapshot: runtimeIssueQuotaSnapshot,
-        connectedSnapshot: params.connectedServiceSnapshot,
-    })) {
-        const recoveryCredits = params.connectedServiceSnapshot
-            && runtimeIssueAndConnectedSnapshotShareProfile(runtimeIssueQuotaSnapshot, params.connectedServiceSnapshot)
-            ? params.connectedServiceSnapshot.recoveryCredits ?? null
-            : params.recoveryCredits ?? null;
-        const snapshot = params.connectedServiceSnapshot
-            ? retainKnownQuotaWindows(runtimeIssueQuotaSnapshot, params.connectedServiceSnapshot, params.nowMs)
-            : runtimeIssueQuotaSnapshot;
+    const issueAgentId = resolveAgentIdFromFlavor(runtimeIssue?.provider);
+    const runtimeSnapshot = !runtimeIssueLimitLifted && issueAgentId === resolveAgentIdFromFlavor(params.providerId)
+        ? deriveConnectedServiceQuotaSnapshotFromRuntimeIssue(runtimeIssue)
+        : null;
+    const currentSnapshot = params.connectedServiceSnapshot;
+    const selectedProfile = params.connectedServiceProfileRef ?? currentSnapshot;
+    // Evidence naming a different login never replaces the selected account's own usage.
+    if (runtimeSnapshot
+        && (!selectedProfile || runtimeIssueSharesQuotaProfile(runtimeSnapshot, selectedProfile))
+        && shouldPreferRuntimeIssueQuotaSnapshot({ runtimeSnapshot, connectedSnapshot: currentSnapshot })) {
+        const recoveryCredits = currentSnapshot ? currentSnapshot.recoveryCredits : params.recoveryCredits;
+        const snapshot = currentSnapshot
+            ? retainKnownQuotaWindows(runtimeSnapshot, currentSnapshot, params.nowMs)
+            : runtimeSnapshot;
         return resolveConnectedServiceQuotaGaugeSource({
-            providerId: params.providerId ?? runtimeIssueQuotaSnapshot.providerId ?? runtimeIssueQuotaSnapshot.serviceId,
+            providerId: params.providerId ?? runtimeSnapshot.providerId ?? runtimeSnapshot.serviceId,
             sourceKind: 'native_runtime_evidence',
-            snapshot: withRecoveryCredits(snapshot, recoveryCredits ?? runtimeIssueQuotaSnapshot.recoveryCredits),
+            snapshot: withRecoveryCredits(snapshot, recoveryCredits),
         });
     }
     if (!params.connectedServiceSnapshot) return null;

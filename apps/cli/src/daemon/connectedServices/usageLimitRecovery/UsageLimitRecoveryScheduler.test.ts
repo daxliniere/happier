@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   SESSION_USAGE_LIMIT_RECOVERY_METADATA_KEY,
@@ -14,41 +14,35 @@ import {
 } from './UsageLimitRecoveryScheduler';
 
 describe('UsageLimitRecoveryScheduler', () => {
-  beforeEach(() => { vi.spyOn(Math, 'random').mockReturnValue(0); });
-  afterEach(() => { vi.restoreAllMocks(); });
-
-  it.each([0.25, 0.75])('spreads automatic reset and retry checks while explicit checks remain immediate (random=%s)', async (random) => {
-    vi.useFakeTimers();
-    vi.setSystemTime(1_000);
-    vi.mocked(Math.random).mockReturnValue(random);
-    const spreadMs = random === 0.25 ? 30_000 : 90_000;
-    const recoveredSessions: string[] = [];
+  it('checks matching local waits before reset and resumes only the session whose probe is ready', async () => {
+    const resumed: string[] = [];
+    const probed: string[] = [];
     const scheduler = new UsageLimitRecoveryScheduler({
-      nowMs: () => Date.now(),
+      nowMs: () => 1_000,
       recover: async (_intent, { sessionId }) => {
-        recoveredSessions.push(sessionId);
-        return { status: 'wait', nextCheckAtMs: Date.now() + 600_000 };
+        probed.push(sessionId);
+        return sessionId === 'ready' ? { status: 'ready' } : { status: 'wait', nextCheckAtMs: 60_000 };
       },
+      resume: async (intent) => { resumed.push(intent.issueFingerprint); },
     });
     try {
-      await scheduler.enable({ sessionId: 'automatic', issueFingerprint: 'limit', resetAtMs: 2_000,
-        selectedAuth: { kind: 'native' } });
-      await scheduler.enable({ sessionId: 'manual', issueFingerprint: 'limit', resetAtMs: 2_000,
-        selectedAuth: { kind: 'native' } });
-      await scheduler.checkNow({ sessionId: 'manual' });
-      expect(recoveredSessions).toEqual(['manual']);
-      await scheduler.cancel({ sessionId: 'manual' });
-      await vi.advanceTimersByTimeAsync(999 + spreadMs);
-      expect(recoveredSessions).toEqual(['manual']);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(recoveredSessions).toEqual(['manual', 'automatic']);
-      await vi.advanceTimersByTimeAsync(599_999 + spreadMs);
-      expect(recoveredSessions).toEqual(['manual', 'automatic']);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(recoveredSessions).toEqual(['manual', 'automatic', 'automatic']);
+      for (const sessionId of ['ready', 'exhausted', 'unrelated', 'cancelled', 'off']) {
+        await scheduler.enable({
+          sessionId, issueFingerprint: sessionId, resetAtMs: 60_000,
+          selectedAuth: { kind: 'native' },
+          resumePromptMode: sessionId === 'off' ? 'off' : 'standard',
+        });
+      }
+      await scheduler.cancel({ sessionId: 'cancelled' });
+      await scheduler.wakeMatchingQuotaRecoveries({
+        fetchedAtMs: 2_000,
+        matches: (_intent, sessionId) => sessionId !== 'unrelated',
+      });
+      expect(probed.sort()).toEqual(['exhausted', 'ready']);
+      expect(resumed).toEqual(['ready']);
+      expect(scheduler.read('exhausted')).toMatchObject({ status: 'waiting', attemptCount: 0 });
     } finally {
       scheduler.dispose();
-      vi.useRealTimers();
     }
   });
 

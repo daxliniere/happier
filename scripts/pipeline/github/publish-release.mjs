@@ -1,19 +1,22 @@
 // @ts-check
 
 import { parseArgs } from 'node:util';
+import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { buildRollingReleaseEditArgs } from './lib/gh-release-commands.mjs';
+import { assertReleaseSnapshotCurrent, buildRollingReleaseEditArgs, readReleaseSnapshotById } from './lib/gh-release-commands.mjs';
 import {
-  downloadReleaseAssetWithRetry,
+  downloadReleaseAssetById,
+  fileSha256,
   formatExecError,
+  isAlreadyUploadedReleaseAssetError,
   isTransientReleaseTransferError,
   resolveReleaseAssetTransferPolicy,
+  runReleaseAssetUpload,
+  uploadReleaseAssets,
 } from './lib/release-asset-transfer.mjs';
 
 function fail(message) {
@@ -131,43 +134,41 @@ function listFilesRecursively(filePath) {
   return out;
 }
 
-async function fileSha256(filePath) {
-  const hash = createHash('sha256');
-  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
-  return hash.digest('hex');
-}
-
-/** @param {{ tag: string; repo: string; name: string; expectedPath: string; env: Record<string, string>; policy: ReturnType<typeof resolveReleaseAssetTransferPolicy> }} input */
-async function assertRemoteAssetMatches({ tag, repo, name, expectedPath, env, policy }) {
+/** @param {{ repo: string; asset: { id: string; name: string; digest?: string }; expectedPath: string; env: Record<string, string>; policy: ReturnType<typeof resolveReleaseAssetTransferPolicy> }} input */
+async function assertRemoteAssetMatches({ repo, asset, expectedPath, env, policy }) {
+  if (asset.digest) {
+    if (asset.digest !== `sha256:${await fileSha256(expectedPath)}`) {
+      fail(`Immutable release asset differs from the authorized bytes: ${asset.name}`);
+    }
+    return;
+  }
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'happier-immutable-release-audit-'));
   try {
-    await downloadReleaseAssetWithRetry({
-      name,
-      policy,
-      download: (timeoutMs) => {
-        run('gh', [
-          'release', 'download', tag,
-          '--repo', repo,
-          '--pattern', name,
-          '--dir', scratch,
-          '--clobber',
-        ], { env, timeoutMs });
-      },
-    });
-    const downloadedPath = path.join(scratch, name);
-    if (!fs.existsSync(downloadedPath)) {
-      fail(`Immutable release audit did not download expected asset: ${name}`);
-    }
+    const downloadedPath = path.join(scratch, asset.name);
+    await downloadReleaseAssetById({ repo, asset, destination: downloadedPath, env, policy });
     const [expectedSha, downloadedSha] = await Promise.all([
       fileSha256(expectedPath),
       fileSha256(downloadedPath),
     ]);
     if (expectedSha !== downloadedSha) {
-      fail(`Immutable release asset differs from the authorized bytes: ${name}`);
+      throw new Error(`Immutable release asset differs from the authorized bytes: ${asset.name}`);
     }
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
   }
+}
+
+function readImmutableSnapshot(runOptions, localByName) {
+  const snapshot = readReleaseSnapshotById(run, runOptions);
+  if (!snapshot || snapshot.release.tagName !== runOptions.tag) {
+    fail(`GitHub release ${runOptions.releaseId} no longer identifies ${runOptions.tag}.`);
+  }
+  const names = new Set(snapshot.assets.map(({ name }) => name));
+  const unexpected = [...names].filter((name) => !localByName.has(name));
+  if (unexpected.length || names.size !== snapshot.assets.length) {
+    fail(`Immutable release contains unexpected or duplicate assets: ${unexpected.join(', ')}`);
+  }
+  return { ...snapshot, names };
 }
 
 /**
@@ -345,6 +346,7 @@ async function main() {
       'assets-dir': { type: 'string', default: '' },
       clobber: { type: 'string', default: 'false' },
       'prune-assets': { type: 'string', default: 'false' },
+      'preserve-assets': { type: 'string', default: '' },
       'release-message': { type: 'string', default: '' },
       'dry-run': { type: 'boolean', default: false },
       'max-commits': { type: 'string', default: '200' },
@@ -447,19 +449,14 @@ async function main() {
   const prereleaseFlag = prerelease ? ['--prerelease'] : [];
   const approvedReleaseBody = releaseMessage.trim();
 
-  // Ensure release exists.
+  // The tag lookup also resolves existing drafts. Keep its database ID for the audit and publication.
+  const viewArgs = ['release', 'view', tag, ...(!rollingTag ? ['--repo', repo, '--json', 'databaseId', '--jq', '.databaseId'] : [])];
+  let releaseId = '';
   let releaseExists = true;
   try {
-    run('gh', ['release', 'view', tag], { env: ghEnv, dryRun });
+    releaseId = run('gh', viewArgs, { env: ghEnv, dryRun }).trim();
   } catch {
     releaseExists = false;
-  }
-
-  let immutableDraft = !rollingTag;
-  if (!rollingTag && releaseExists && !dryRun) {
-    immutableDraft = parseBool(run('gh', [
-      'release', 'view', tag, '--repo', repo, '--json', 'isDraft', '--jq', '.isDraft',
-    ], { env: ghEnv }).trim(), 'GitHub Release isDraft');
   }
 
   if (!releaseExists) {
@@ -481,6 +478,7 @@ async function main() {
         { env: ghEnv, dryRun },
       );
     }
+    if (!rollingTag) releaseId = run('gh', viewArgs, { env: ghEnv, dryRun }).trim();
   }
 
   if (rollingTag && repo) {
@@ -524,7 +522,11 @@ async function main() {
     const releaseApi = `repos/${repo}/releases/tags/${tag}`;
     let assetIds = '';
     try {
-      assetIds = run('gh', ['api', releaseApi, '--jq', '.assets[].id'], { env: ghEnv, dryRun }).trim();
+      const preserved = String(values['preserve-assets'] ?? '').split('\n').filter(Boolean);
+      const query = preserved.length
+        ? `.assets[] | select(.name as $name | ${JSON.stringify(preserved)} | index($name) | not) | .id`
+        : '.assets[].id';
+      assetIds = run('gh', ['api', releaseApi, '--jq', query], { env: ghEnv, dryRun }).trim();
     } catch {
       assetIds = '';
     }
@@ -569,75 +571,59 @@ async function main() {
       }
       localByName.set(name, spec);
     }
-    const existingAssetNames = run('gh', [
-      'release', 'view', tag,
-      '--repo', repo,
-      '--json', 'assets',
-      '--jq', '.assets[].name',
-    ], { env: ghEnv, dryRun }).trim()
-      .split(/\r?\n/)
-      .map((name) => name.trim())
-      .filter(Boolean);
-    const unexpected = existingAssetNames.filter((name) => !localByName.has(name));
-    if (unexpected.length > 0) {
-      fail(`Immutable release contains unexpected pre-existing asset(s): ${unexpected.join(', ')}`);
+    if (!dryRun && !/^\d+$/.test(releaseId)) fail(`Missing GitHub release ID for ${tag}.`);
+    const snapshotOptions = { repo, releaseId, tag, env: ghEnv, dryRun };
+    let snapshot = dryRun ? null : readImmutableSnapshot(snapshotOptions, localByName);
+    const missing = [...localByName.entries()].filter(([name]) => !snapshot?.names.has(name));
+    if (snapshot && !snapshot.release.draft && missing.length > 0) {
+      fail(`Published immutable release is missing authorized asset(s): ${missing.map(([name]) => name).join(', ')}. Refusing to mutate it.`);
     }
-    const existing = new Set(existingAssetNames);
-    if (!immutableDraft) {
-      const missing = [...localByName.keys()].filter((name) => !existing.has(name));
-      if (missing.length > 0) {
-        fail(`Published immutable release is missing authorized asset(s): ${missing.join(', ')}. Refusing to mutate it.`);
+    for (const asset of snapshot?.assets ?? []) {
+      await assertRemoteAssetMatches({
+        repo, asset, expectedPath: /** @type {string} */ (localByName.get(asset.name)), env: ghEnv, policy: transferPolicy,
+      });
+    }
+    await uploadReleaseAssets(missing, async ([name, spec]) => {
+      const args = ['release', 'upload', tag, spec];
+      if (dryRun) {
+        run('gh', args, { env: ghEnv, dryRun });
+        return;
       }
-    }
-    if (!dryRun) {
-      for (const name of existingAssetNames) {
-        await assertRemoteAssetMatches({
-          tag,
-          repo,
-          name,
-          expectedPath: /** @type {string} */ (localByName.get(name)),
-          env: ghEnv,
-          policy: transferPolicy,
-        });
-      }
-    }
-    for (const [name, spec] of localByName) {
-      if (existing.has(name)) continue;
-      let uploaded = false;
       for (let attempt = 1; attempt <= uploadRetries; attempt += 1) {
         try {
-          run('gh', ['release', 'upload', tag, spec], {
-            env: ghEnv,
-            dryRun,
-            timeoutMs: transferTimeoutMs,
-          });
-          uploaded = true;
-          break;
+          await runReleaseAssetUpload(args, { env: ghEnv, timeoutMs: transferTimeoutMs });
+          return;
         } catch (err) {
-          if (!dryRun && isTransientReleaseTransferError(err) && attempt < uploadRetries) {
-            sleepSync(uploadRetryDelayMs);
-            continue;
-          }
-          throw err;
+          // A timed-out attempt may have landed. The audit below proves it matches.
+          if (attempt > 1 && isAlreadyUploadedReleaseAssetError(err)) return;
+          if (!isTransientReleaseTransferError(err) || attempt === uploadRetries) throw err;
+          await delay(uploadRetryDelayMs);
         }
       }
-      if (!uploaded) fail(`Failed to upload immutable release asset: ${name}`);
-    }
-    if (!dryRun) {
-      for (const [name, expectedPath] of localByName) {
+      throw new Error(`Failed to upload immutable release asset: ${name}`);
+    });
+    if (snapshot && missing.length > 0) {
+      snapshot = readImmutableSnapshot(snapshotOptions, localByName);
+      if (snapshot.assets.length !== localByName.size) {
+        fail('Immutable release is missing authorized assets after upload.');
+      }
+      if (!snapshot.release.draft) fail(`GitHub release ${releaseId} is no longer a draft.`);
+      for (const asset of snapshot.assets) {
         await assertRemoteAssetMatches({
-          tag,
-          repo,
-          name,
-          expectedPath,
-          env: ghEnv,
-          policy: transferPolicy,
+          repo, asset, expectedPath: /** @type {string} */ (localByName.get(asset.name)), env: ghEnv, policy: transferPolicy,
         });
       }
     }
     // The complete asset set stays private until every remote byte has passed the audit.
-    if (immutableDraft) {
-      run('gh', ['release', 'edit', tag, '--repo', repo, '--draft=false', '--latest=false'], { env: ghEnv, dryRun });
+    if (snapshot?.release.draft) {
+      if (readTagShaViaGithubApi({ repo, tag, env: ghEnv, dryRun }) !== sha) {
+        fail(`Immutable tag refs/tags/${tag} no longer points at the authorized SHA ${sha}.`);
+      }
+      assertReleaseSnapshotCurrent(run, { repo, snapshot, expectedTag: tag, expectedDraft: true, env: ghEnv });
+    }
+    if (dryRun || snapshot?.release.draft) {
+      run('gh', ['api', '-X', 'PATCH', `repos/${repo}/releases/${releaseId || '<release-id>'}`,
+        '-F', 'draft=false', '-f', 'make_latest=false'], { env: ghEnv, dryRun });
     }
     return;
   }

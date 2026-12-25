@@ -1,5 +1,7 @@
 import { chmodSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { argvOptionIndices } from '@/cli/commands/shared/argvFlags';
+import { countClaudeCliOptionValues } from '../cli/flagArity';
 import { findConnectedServiceChildSelection } from '@/daemon/connectedServices/connectedServiceChildEnvironment';
 import { CLAUDE_DEFAULT_CLEANUP_PERIOD_DAYS, readClaudeCleanupPeriodDays } from '../settings/claudeSessionRetentionSettings';
 import { resolveConfiguredClaudeConfigDir } from './resolveConfiguredClaudeConfigDir';
@@ -36,11 +38,10 @@ function resolveSharedNativeTranscriptRetention(env: NodeJS.ProcessEnv, proposed
     const native = readHomeCleanupPeriodDays(nativeHome);
     const active = readHomeCleanupPeriodDays(activeHome);
     if (!native || !active) return undefined;
-    const nativeDays = native.days;
-    const activeDays = proposedDays ?? active.days ?? CLAUDE_DEFAULT_CLEANUP_PERIOD_DAYS;
-    // An isolated settings home can otherwise apply its shorter policy to the native store.
-    // Native's explicit choice is the authority; an unset native key adds no launch policy.
-    return nativeDays !== undefined && nativeDays > activeDays ? nativeDays : undefined;
+    const launchDays = proposedDays ?? active.days ?? CLAUDE_DEFAULT_CLEANUP_PERIOD_DAYS;
+    // Either settings home can retain transcripts in their shared store.
+    const sharedDays = Math.max(launchDays, native.days ?? launchDays, active.days ?? launchDays);
+    return sharedDays > launchDays ? sharedDays : undefined;
 }
 
 function chmodPrivateFileIfSupported(path: string): void {
@@ -91,16 +92,21 @@ export function resolveClaudeLaunchSettingsOverlayArg(params: Readonly<{
     let userSettingsValue: string | undefined;
     const args = params.args;
     if (args) {
-        for (let index = 0; index < args.length;) {
+        const settingsIndices = new Set<number>();
+        for (const index of argvOptionIndices(args, countClaudeCliOptionValues)) {
             const arg = args[index];
             if (arg === '--settings') {
-                userSettingsValue ??= args[index + 1];
-                args.splice(index, typeof args[index + 1] === 'string' ? 2 : 1);
+                settingsIndices.add(index);
+                if (countClaudeCliOptionValues(args, index) === 1) {
+                    userSettingsValue ??= args[index + 1];
+                    settingsIndices.add(index + 1);
+                }
             } else if (arg.startsWith('--settings=')) {
                 userSettingsValue ??= arg.slice('--settings='.length);
-                args.splice(index, 1);
-            } else index++;
+                settingsIndices.add(index);
+            }
         }
+        args.splice(0, args.length, ...args.filter((_, index) => !settingsIndices.has(index)));
     }
 
     const settingsPath = params.settingsPath ? resolve(params.cwd ?? '.', params.settingsPath) : undefined;

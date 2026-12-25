@@ -69,6 +69,7 @@ describe('Popover nested modal portal target', () => {
         const anchor = document.createElement('button');
         const container = document.createElement('div');
         const onUnderlyingRowClick = vi.fn();
+        const onAction = vi.fn();
         document.body.append(anchor, container);
         const root = createRoot(container);
         try {
@@ -81,7 +82,7 @@ describe('Popover nested modal portal target', () => {
                             backdrop={false}
                             portal={{ web: true, native: false }}
                         >
-                            {() => <button data-testid="popover-action">Edit tag</button>}
+                            {() => <button data-testid="popover-action" onClick={onAction}>Edit tag</button>}
                         </Popover>
                     </div>,
                 );
@@ -93,6 +94,7 @@ describe('Popover nested modal portal target', () => {
                 action!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
             });
 
+            expect(onAction).toHaveBeenCalledOnce();
             expect(onUnderlyingRowClick).not.toHaveBeenCalled();
         } finally {
             await act(async () => { root.unmount(); });

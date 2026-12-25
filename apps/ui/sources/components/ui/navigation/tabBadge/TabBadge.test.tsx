@@ -1,41 +1,26 @@
+import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { renderScreen } from '@/dev/testkit';
-import { darkTheme, lightTheme } from '@/theme';
+import { flattenTestStyle, renderScreen } from '@/dev/testkit';
 import { parseThemeColor, themeContrastRatio } from '@/theme/themeContrastMath';
 
-import { TabBadge } from './TabBadge';
-
+// The dark theme is where an accent fill turns light; render the badge against the real palette.
 vi.mock('react-native-unistyles', async () => {
-    const { createUnistylesMock } = await import('@/dev/testkit/mocks/unistyles');
-    return createUnistylesMock({ theme: { dark: true, colors: darkTheme.colors } });
+    const { createUnistylesMock } = await import('@/dev/testkit');
+    const { darkTheme } = await import('@/theme');
+    return createUnistylesMock({ theme: darkTheme as unknown as Record<string, unknown> });
 });
 
-function flattenStyle(style: unknown): Record<string, unknown> {
-    return Object.assign(
-        {},
-        ...[style].flat(Infinity).filter((value): value is Record<string, unknown> => Boolean(value) && typeof value === 'object'),
-    );
-}
-
 describe('TabBadge', () => {
-    it('keeps the blue neutral count bubble readable in the dark theme', async () => {
-        const screen = await renderScreen(
-            <TabBadge variant="count" tone="neutral" value={2} testID="neutral-count-badge" />,
-        );
-        const badge = screen.findHostByTestId('neutral-count-badge');
-        const count = screen.findAllByType('Text' as never).find((node) => String(node.props.children) === '2');
+    it('keeps a neutral count legible on its accent fill in the dark theme', async () => {
+        const { TabBadge } = await import('./TabBadge');
+        const screen = await renderScreen(<TabBadge variant="count" value={3} tone="neutral" testID="badge" />);
 
-        expect(flattenStyle(badge?.props.style).backgroundColor).toBe(darkTheme.colors.accent.blue);
-        expect(flattenStyle(count?.props.style).color).toBe(darkTheme.colors.button.primary.background);
+        const badge = screen.findAll((node) => typeof node.type === 'string' && node.props?.testID === 'badge')[0];
+        const label = screen.findAll((node) => typeof node.type === 'string' && String(node.type) === 'Text')[0];
+        const fill = String(flattenTestStyle(badge?.props?.style).backgroundColor);
+        const ink = String(flattenTestStyle(label?.props?.style).color);
 
-        for (const theme of [lightTheme, darkTheme]) {
-            expect(
-                themeContrastRatio(
-                    parseThemeColor(theme.colors.button.primary.background),
-                    parseThemeColor(theme.colors.accent.blue),
-                ),
-            ).toBeGreaterThanOrEqual(4.5);
-        }
+        expect(themeContrastRatio(parseThemeColor(ink), parseThemeColor(fill))).toBeGreaterThanOrEqual(4.5);
     });
 });

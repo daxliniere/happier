@@ -29,7 +29,7 @@ import { readCodexRateLimitsSnapshot } from '../readCodexRateLimitsSnapshot';
 import type { CodexAppServerClient } from '../client/createCodexAppServerClient';
 import {
   isCodexRateLimitSnapshotExhausted,
-  readCodexRateLimitRecoveryResetAtMs,
+  readLatestExhaustedCodexRateLimitResetAtMs,
 } from '../rateLimitSnapshot';
 import { readCodexEnvironmentAuthTokens } from '../../cli/auth/readCodexEnvironmentAuthState';
 import { mapCodexRateLimitResetCreditsToQuotaRecoveryCredits } from '../../quota/codexQuotaRecoveryCredits';
@@ -332,7 +332,7 @@ export function createCodexAppServerUsageLimitRecoveryControlAdapter(deps: Reado
     const nextIntent = buildNextIntent({
       intent,
       exhausted,
-      resetAtMs: readCodexRateLimitRecoveryResetAtMs(rawSnapshot, observedAtMs),
+      resetAtMs: readLatestExhaustedCodexRateLimitResetAtMs(rawSnapshot, observedAtMs),
       recoveryCredits,
     });
     return {

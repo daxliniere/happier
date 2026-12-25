@@ -21,10 +21,10 @@ describe('useLazyDirectoryTree', () => {
         const getCachedEntries = (path: string) => entries.get(path) ?? null;
         let pendingSrc: ReturnType<typeof createDeferred<LazyDirectoryTreeLoadResult>> | null = null;
         // Directory I/O is the boundary; the tree state and refresh effects stay real.
-        const loadDirectoryEntries = async (path: string): Promise<LazyDirectoryTreeLoadResult> => {
+        const loadDirectoryEntries = vi.fn(async (path: string): Promise<LazyDirectoryTreeLoadResult> => {
             if (path === 'src' && pendingSrc) return pendingSrc.promise;
             return { ok: true, entries: entries.get(path) ?? [] };
-        };
+        });
         const expandedPaths = ['src', 'docs'];
         const onExpandedPathsChange = vi.fn();
         const hook = await renderHook(({ reloadToken }: { reloadToken: number }) => useLazyDirectoryTree({
@@ -36,7 +36,9 @@ describe('useLazyDirectoryTree', () => {
 
         entries.set('docs', [{ name: 'renamed.txt', path: 'docs/renamed.txt', type: 'file' }]);
         pendingSrc = createDeferred<LazyDirectoryTreeLoadResult>();
+        loadDirectoryEntries.mockClear();
         await hook.rerender({ reloadToken: 1 });
+        expect(loadDirectoryEntries.mock.calls.flat().sort()).toEqual(['', 'docs', 'src']);
         await act(async () => {
             pendingSrc?.resolve({ ok: true, entries: entries.get('src')! });
         });
@@ -46,8 +48,10 @@ describe('useLazyDirectoryTree', () => {
         // Another refresh in the same session must not reuse the previous listing.
         pendingSrc = null;
         entries.set('docs', [{ name: 'renamed-again.txt', path: 'docs/renamed-again.txt', type: 'file' }]);
+        loadDirectoryEntries.mockClear();
         await hook.rerender({ reloadToken: 2 });
         expect(paths()).toEqual(['src', 'src/index.ts', 'docs', 'docs/renamed-again.txt']);
+        expect(loadDirectoryEntries.mock.calls.flat().sort()).toEqual(['', 'docs', 'src']);
     });
 
     async function waitForNodePaths(api: { nodes: Array<{ path: string }> }, expectedPaths: readonly string[]) {

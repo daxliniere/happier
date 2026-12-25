@@ -18,6 +18,7 @@ const TRANSCRIPT_SELECT_MODE_ICON_SIZE = 18;
 
 export function SelectMessageButton(props: Readonly<{
     messageId: string;
+    memberMessageIds?: readonly string[];
     enabled: boolean;
     visible: boolean;
     role?: TranscriptSelectableMessageRole;
@@ -29,7 +30,7 @@ export function SelectMessageButton(props: Readonly<{
 }>): React.ReactElement | null {
     const { theme } = useUnistyles();
     const actions = useOptionalTranscriptSelectionActions();
-    const row = useOptionalTranscriptSelectionRow(props.messageId);
+    const row = useOptionalTranscriptSelectionRow(props.memberMessageIds ?? props.messageId);
     const visible = props.visible || row.isSelectionMode;
 
     if (!actions || !props.enabled || !visible) return null;
@@ -39,7 +40,7 @@ export function SelectMessageButton(props: Readonly<{
         ? undefined
         : (isSelectionToggle ? TRANSCRIPT_SELECT_MODE_HIT_SLOP : TRANSCRIPT_SELECT_ACTION_HIT_SLOP);
     const iconName = isSelectionToggle
-        ? (row.isSelected ? 'check-square' : 'square')
+        ? (row.isPartiallySelected ? 'minus-square' : row.isSelected ? 'check-square' : 'square')
         : 'check-circle';
     const iconColor = row.isSelected ? theme.colors.state.active.foreground : theme.colors.text.secondary;
     const accessibilityLabel = isSelectionToggle && props.role && props.previewText != null
@@ -49,12 +50,12 @@ export function SelectMessageButton(props: Readonly<{
     return (
         <PressableSurface
             testID={props.testID}
-            onPress={isSelectionToggle ? row.toggle : () => actions.enter(props.messageId)}
+            onPress={isSelectionToggle ? row.toggle : () => actions.enter(props.memberMessageIds ?? props.messageId)}
             onHoverIn={props.onHoverIn}
             onHoverOut={props.onHoverOut}
             hitSlop={hitSlop}
             accessibilityRole={isSelectionToggle ? 'checkbox' : 'button'}
-            accessibilityState={isSelectionToggle ? { checked: row.isSelected } : undefined}
+            accessibilityState={isSelectionToggle ? { checked: row.isPartiallySelected ? 'mixed' : row.isSelected } : undefined}
             accessibilityLabel={accessibilityLabel}
             webTooltip={accessibilityLabel}
             tone="none"

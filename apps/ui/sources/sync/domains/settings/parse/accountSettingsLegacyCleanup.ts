@@ -38,6 +38,8 @@ export const DROPPED_ACCOUNT_SETTINGS_KEYS = new Set<string>([
     'sessionMruOrderV1',
     'connectedServicesQuotaSummaryStrategyByKey',
     'transcriptMessageTimestampsEnabled',
+    'reviewPromptAnswered',
+    'reviewPromptLikedApp',
 ]);
 
 export function isDroppedLegacyServerSelectionKey(key: string): boolean {

@@ -1,3 +1,6 @@
+import { readSpawnConfigOptionOverrideValue } from '@happier-dev/protocol';
+import { readNonBlankSessionControlIdentifier } from '@/agent/runtime/sessionControlIdentifiers';
+import { resolveClaudeDefaultEffortForModel } from '../utils/claudeEffort';
 import { ClaudeSdkAgentBackend } from '@/backends/claude/sdkAgentBackend/ClaudeSdkAgentBackend';
 import type { ExecutionRunBackendFactory } from '@/agent/executionRuns/registry/executionRunBackendTypes';
 import type { BackendIsolationBundle, BackendIsolationRequest } from '@/runtime/isolation/types';
@@ -11,11 +14,14 @@ export const executionRunBackendFactory: ExecutionRunBackendFactory = (opts) => 
   return new ClaudeSdkAgentBackend({
     cwd: opts.cwd,
     modelId: opts.modelId ?? 'default',
+    reasoningEffort: readNonBlankSessionControlIdentifier(
+      readSpawnConfigOptionOverrideValue(opts.sessionConfigOptionOverrides, 'reasoning_effort'),
+    ) ?? resolveClaudeDefaultEffortForModel(opts.modelId),
     permissionHandler: opts.permissionHandler,
     settingsPath: opts.isolation?.settingsPath,
     env: {
       ...opts.isolation?.env,
-      ...resolveClaudeSessionEnvOverlay({ claudeCodeIncludeInNativeHistory: opts.accountSettings?.claudeCodeIncludeInNativeHistory === true }),
+      ...resolveClaudeSessionEnvOverlay({ claudeCodeIncludeInNativeHistory: opts.accountSettings?.claudeCodeIncludeInNativeHistory }),
     },
   });
 };
@@ -34,11 +40,11 @@ export function resolveIsolation(request: BackendIsolationRequest, baseBundle: B
   return {
     ...baseBundle,
     settingsPath,
-    cleanup: async () => {
+    cleanup: async (context) => {
       try {
         await rm(root, { recursive: true, force: true });
       } finally {
-        await baseBundle.cleanup?.();
+        await baseBundle.cleanup?.(context);
       }
     },
   };

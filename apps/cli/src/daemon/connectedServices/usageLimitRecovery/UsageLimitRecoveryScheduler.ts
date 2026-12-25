@@ -54,6 +54,7 @@ export type UsageLimitRecoverySchedulerRecoveryResult =
   | Readonly<{
       status: 'wait';
       nextCheckAtMs: number;
+      resetAtMs?: number | null;
       lastProbeError?: string | null;
       selectedAuth?: SessionUsageLimitRecoveryAuthSelectionV1;
       recoveryCredits?: ConnectedServiceQuotaRecoveryCreditsV1;
@@ -132,8 +133,6 @@ function usageLimitRecoverySelectedAuthMatchesIdentity(input: Readonly<{
 }
 
 const DEFAULT_USAGE_LIMIT_RECOVERY_MAX_ATTEMPTS = 3;
-// Spread automatic checks over two minutes so sessions sharing a reset do not all resume together.
-const USAGE_LIMIT_RECOVERY_TIMER_JITTER_MS = 2 * 60_000;
 const DEFAULT_USAGE_LIMIT_RECOVERY_TERMINAL_RECORD_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
 /**
@@ -176,7 +175,6 @@ export class UsageLimitRecoveryScheduler {
     });
     this.scheduler = new DurableBackoffRecoveryScheduler<UsageLimitRecoveryIntent>({
       nowMs: deps.nowMs,
-      timerJitterMs: () => Math.floor(Math.random() * USAGE_LIMIT_RECOVERY_TIMER_JITTER_MS),
       store: deps.store,
       normalizeIntent: (value) => isUsageLimitRecoveryIntent(value) ? value : null,
       getStatus: (intent) => intent.status === 'armed'
@@ -290,6 +288,7 @@ export class UsageLimitRecoveryScheduler {
           intent: {
             ...intent,
             status: 'waiting' as const,
+            resetAtMs: recovery.resetAtMs === undefined ? intent.resetAtMs : recovery.resetAtMs,
             nextCheckAtMs,
             lastProbeError: recovery.lastProbeError ?? null,
             selectedAuth: recovery.selectedAuth ?? intent.selectedAuth,
@@ -498,6 +497,19 @@ export class UsageLimitRecoveryScheduler {
       });
     }
     return await this.wake({ sessionId: input.sessionId, reason: 'check_now' });
+  }
+
+  async wakeMatchingQuotaRecoveries(input: Readonly<{
+    fetchedAtMs: number;
+    matches: (intent: UsageLimitRecoveryIntent, sessionId: string) => boolean;
+  }>): Promise<void> {
+    await this.scheduler.wakeMatching({
+      reason: 'check_now',
+      matches: (intent, sessionId) => (intent.status === 'waiting' || intent.status === 'armed')
+        && intent.resumePromptMode !== 'off' && input.fetchedAtMs > intent.armedAtMs
+        && input.matches(intent, sessionId),
+      isSameAttempt: hasSameUsageLimitRecoveryIdentity,
+    });
   }
 
   async wake(input: Readonly<{ sessionId: string; reason: 'timer' | 'check_now' }>): Promise<Readonly<{ status: string }>> {

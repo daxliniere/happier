@@ -23,7 +23,7 @@ describe('useSessionListStorageKind', () => {
         const hook = await renderHook(() => useSessionListStorageKind());
 
         expect(hook.getCurrent().directSessionsEnabled).toBe(true);
-        expect(hook.getCurrent().storageKind).toBe('all');
+        expect(hook.getCurrent().storageFilter).toBe('all');
         expect(getStorage().getState().localSettings.sessionsListStorageTab).toBe(previousTab);
         await hook.unmount();
     });
@@ -38,7 +38,7 @@ describe('useSessionListStorageKind', () => {
         const hook = await renderHook(() => useSessionListStorageKind());
 
         expect(hook.getCurrent().directSessionsEnabled).toBe(false);
-        expect(hook.getCurrent().storageKind).toBe('persisted');
+        expect(hook.getCurrent().storageFilter).toBe('persistedWithRetained');
         await hook.unmount();
     });
 });

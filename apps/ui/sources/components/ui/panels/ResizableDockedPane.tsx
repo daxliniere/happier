@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Platform, Pressable, View } from 'react-native';
+import { Platform, Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 import { t } from '@/text';
 import { useResizableDockedPaneCore, type DockedPaneResizeCommitMeta } from './resizable/resizableDockedPaneCore';
@@ -15,6 +15,7 @@ export type ResizableDockedPaneProps = Readonly<{
     resizeEdge?: 'left' | 'right';
     onResizeHandleActiveChange?: (active: boolean) => void;
     children: React.ReactNode;
+    contentStyle?: StyleProp<ViewStyle>;
     testID?: string;
 }>;
 
@@ -106,7 +107,7 @@ export const ResizableDockedPane = React.memo((props: ResizableDockedPaneProps) 
                     />
                 </Pressable>
             ) : null}
-            <View style={{ flex: 1, width: '100%', minHeight: 0 }}>{props.children}</View>
+            <View style={[{ flex: 1, width: '100%', minHeight: 0 }, props.contentStyle]}>{props.children}</View>
         </View>
     );
 });

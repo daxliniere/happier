@@ -35,6 +35,10 @@ const keyboardShortcutHandlersRef = vi.hoisted(() => ({
     current: null as Record<string, (() => void)> | null,
 }));
 const sessionListRenderableReadSpy = vi.hoisted(() => vi.fn());
+const sessionListVirtualizedRefHandle = vi.hoisted(() => ({
+    scrollToOffset: vi.fn(),
+    scrollToIndex: vi.fn(),
+}));
 const sessionListRenderablesForSubscriptionTests: Record<string, any> = {};
 
 let sessionTagsV1: Record<string, string[]> = {};
@@ -375,6 +379,7 @@ vi.mock('@/components/ui/lists/flashListCompat/SessionListVirtualizedList', asyn
         componentName: 'FlashListCompat',
         renderItems: true,
         memoizeItems: true,
+        refHandle: sessionListVirtualizedRefHandle,
     }).module.FlashList,
 }));
 
@@ -453,6 +458,7 @@ vi.mock('@/components/ui/status/StatusDot', () => ({
 vi.mock('@/utils/platform/responsive', () => ({
     useIsTablet: () => isTabletDevice,
     getDeviceType: () => 'phone',
+    useDeviceType: () => (isTabletDevice ? 'tablet' : 'phone'),
 }));
 
 installSessionShellCommonModuleMocks({
@@ -503,6 +509,7 @@ installSessionShellCommonModuleMocks({
     },
     storage: async (importOriginal) => {
         const { createStorageModuleMock, createReactiveStorageStoreMock } = await import('@/dev/testkit/mocks/storage');
+        const storage = createReactiveStorageStoreMock({ ...storageState, localSettings: localSettingsDefaults });
         return createStorageModuleMock({
             importOriginal,
             overrides: {
@@ -541,8 +548,9 @@ installSessionShellCommonModuleMocks({
                     return [null, vi.fn()];
                 },
                 useSessionFolderAssignmentsBySessionKey: () => sessionFolderAssignmentsBySessionKey,
+                useLocalSetting: (key) => storage((state) => state.localSettings[key]),
                 useLocalSettingMutable: useLocalSettingMutableMock,
-                storage: createReactiveStorageStoreMock(storageState),
+                storage,
             },
         });
     },
@@ -576,6 +584,7 @@ vi.mock('@/sync/sync', () => ({
     sync: {
         fetchMoreSessions: fetchMoreSessionsMock,
         fetchSessionListSearchHistory: fetchSessionListHistoryMock,
+        registerSessionListViewportRows: () => () => {},
         refreshSessions: refreshSessionsMock,
         markSessionListScrollActivity: markSessionListScrollActivityMock,
     },
@@ -731,6 +740,15 @@ function findSessionItem(
     sessionId: string,
 ) {
     return screen.findByTestId(`session-list-session:${sessionId}`);
+}
+
+function hasAncestorOfType(node: { parent?: unknown } | null, typeName: string): boolean {
+    let current = (node as { parent?: { type?: unknown; parent?: unknown } | null } | null)?.parent ?? null;
+    while (current) {
+        if (String(current.type) === typeName) return true;
+        current = (current.parent as typeof current | undefined) ?? null;
+    }
+    return false;
 }
 
 function expectPresent<T>(value: T | null | undefined, label: string): T {
@@ -1027,11 +1045,14 @@ describe('SessionsList (native virtualization)', () => {
             screen.findByTestId('session-list-search-input'),
             'expected search input',
         );
+        // Recycled or offscreen list cells unmount their subtree; the focused field must not live in one.
+        expect(hasAncestorOfType(input, 'FlashListCompat')).toBe(false);
         await act(async () => {
             input.props.onChangeText?.('other-repo');
         });
 
         expect(screen.findAllByTestId('session-list-header:pinned')).toHaveLength(1);
+        expect(screen.findByTestId('session-list-search-input')).toBe(input);
         expect(screen.findAllByTestId('session-list-session:sess_a')).toHaveLength(0);
         expect(screen.findAllByTestId('session-list-header:active')).toHaveLength(1);
         expect(screen.findAllByTestId('session-list-session:sess_b')).toHaveLength(1);
@@ -1052,6 +1073,57 @@ describe('SessionsList (native virtualization)', () => {
         });
         expect(screen.findByTestId('session-list-search-input')?.props.value).toBe('');
         expect(screen.findAllByTestId('session-list-session:sess_a')).toHaveLength(1);
+    });
+
+    it('restarts changed search results at the top and steps the recovery reminder aside, but ignores keystrokes that change nothing', async () => {
+        mockVisibleSessionListViewData = [
+            {
+                type: 'header',
+                title: 'Active',
+                headerKind: 'active',
+                groupKey: 'active',
+                serverId: 'server_a',
+                serverName: 'Server A',
+            },
+            {
+                type: 'session',
+                session: sessionA,
+                groupKey: 'active',
+                groupKind: 'active',
+                serverId: 'server_a',
+                serverName: 'Server A',
+            },
+            {
+                type: 'session',
+                session: sessionB,
+                groupKey: 'active',
+                groupKind: 'active',
+                serverId: 'server_a',
+                serverName: 'Server A',
+            },
+        ];
+
+        const screen = await renderSessionsList();
+        expect(screen.root.findAll((node) => String(node.type) === 'RecoveryKeyReminderBanner')).toHaveLength(1);
+        sessionListVirtualizedRefHandle.scrollToOffset.mockClear();
+
+        await act(async () => {
+            expectPresent(screen.findByTestId('session-list-search-input'), 'expected search input')
+                .props.onChangeText?.('other-repo');
+        });
+        expect(sessionListVirtualizedRefHandle.scrollToOffset).toHaveBeenLastCalledWith({ offset: 0, animated: false });
+        // Results start right under the field: the reminder steps aside while a query is active.
+        expect(screen.root.findAll((node) => String(node.type) === 'RecoveryKeyReminderBanner')).toHaveLength(0);
+
+        // A keystroke that leaves the same results showing does not move the reader.
+        sessionListVirtualizedRefHandle.scrollToOffset.mockClear();
+        await act(async () => {
+            expectPresent(screen.findByTestId('session-list-search-input'), 'expected search input')
+                .props.onChangeText?.('other-rep');
+        });
+        expect(screen.findAllByTestId('session-list-session:sess_b')).toHaveLength(1);
+        expect(screen.findAllByTestId('session-list-session:sess_a')).toHaveLength(0);
+        expect(sessionListVirtualizedRefHandle.scrollToOffset).not.toHaveBeenCalled();
     });
 
     it('keeps the main section headings and the search field when nothing matches, then restores rows', async () => {
@@ -1347,8 +1419,35 @@ describe('SessionsList (native virtualization)', () => {
         // never bring a stale height from a different position into view,
         // while position flips within the same height class (first↔middle)
         // do not force a remount.
-        expect(list.props.getItemType?.(visibleSessionListViewData[1], 1)).toBe('session:default:body');
-        expect(list.props.getItemType?.(visibleSessionListViewData[2], 2)).toBe('session:default:tail');
+        expect(list.props.getItemType?.(visibleSessionListViewData[1], 1)).toMatch(/^session:default:body:/);
+        expect(list.props.getItemType?.(visibleSessionListViewData[2], 2)).toMatch(/^session:default:tail:/);
+    });
+
+    it('refreshes session recycling pools when the text scale changes row height', async () => {
+        const { storage } = await import('@/sync/domains/state/storage');
+        const screen = await renderSessionsList();
+        const list = () => expectPresent(
+            screen.root.findAll((node) => String(node.type) === 'FlashListCompat')[0],
+            'expected native FlashListCompat',
+        );
+        const data = expectPresent(mockVisibleSessionListViewData, 'expected visible session list data');
+        const headerType = list().props.getItemType(data[0], 0);
+        const bodyType = list().props.getItemType(data[1], 1);
+        const tailType = list().props.getItemType(data[2], 2);
+        const initialExtraData = list().props.extraData;
+
+        const originalSettings = storage.getState().localSettings;
+        try {
+            await act(async () => storage.setState({ localSettings: { ...originalSettings, uiFontScale: 1.7 } }));
+
+            expect(list().props.extraData).not.toBe(initialExtraData);
+            expect(list().props.getItemType(data[0], 0)).toBe(headerType);
+            expect(list().props.getItemType(data[1], 1)).not.toBe(bodyType);
+            expect(list().props.getItemType(data[2], 2)).not.toBe(tailType);
+            expect(list().props.getItemType(data[1], 1)).not.toBe(list().props.getItemType(data[2], 2));
+        } finally {
+            await act(async () => storage.setState({ localSettings: originalSettings }));
+        }
     });
 
     it('uses the shared virtualized surface for first-page-sized web lists', async () => {
@@ -1426,8 +1525,8 @@ describe('SessionsList (native virtualization)', () => {
 
         expect(screen.root.findAll((node) => String(node.type) === 'FlatList')).toHaveLength(0);
         expect(flashList.props.getItemType?.(mockVisibleSessionListViewData[0], 0)).toBe('header:date');
-        expect(flashList.props.getItemType?.(mockVisibleSessionListViewData[1], 1)).toBe('session:default:body');
-        expect(flashList.props.getItemType?.(mockVisibleSessionListViewData[2], 2)).toBe('session:default:body');
+        expect(flashList.props.getItemType?.(mockVisibleSessionListViewData[1], 1)).toMatch(/^session:default:body:/);
+        expect(flashList.props.getItemType?.(mockVisibleSessionListViewData[2], 2)).toMatch(/^session:default:body:/);
     });
 
     it('renders the full priority prefix before inactive history on large web lists', async () => {

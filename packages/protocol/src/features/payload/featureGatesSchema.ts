@@ -19,6 +19,8 @@ export const FeatureGatesSchema = lazySchema(() => z.object({
     .optional()
     .default({ emailRecovery: DEFAULT_GATE_DISABLED }),
   bugReports: FeatureGateSchema.optional().default(DEFAULT_GATE_DISABLED),
+  plans: FeatureGateSchema.optional().default(DEFAULT_GATE_DISABLED),
+  supporter: FeatureGateSchema.optional().default(DEFAULT_GATE_DISABLED),
   e2ee: z
     .object({
       keylessAccounts: FeatureGateSchema.optional().default(DEFAULT_GATE_DISABLED),
@@ -195,6 +197,7 @@ export const FeatureGatesSchema = lazySchema(() => z.object({
         })
         .optional()
         .default({ keyChallenge: DEFAULT_GATE_ENABLED }),
+      signOutEverywhere: FeatureGateSchema.optional().default(DEFAULT_GATE_DISABLED),
       pairing: z
         .object({
           desktopQrMobileScan: FeatureGateSchema.optional().default(DEFAULT_GATE_DISABLED),
@@ -213,6 +216,7 @@ export const FeatureGatesSchema = lazySchema(() => z.object({
       recovery: { providerReset: DEFAULT_GATE_DISABLED },
       mtls: DEFAULT_GATE_DISABLED,
       login: { keyChallenge: DEFAULT_GATE_ENABLED },
+      signOutEverywhere: DEFAULT_GATE_DISABLED,
       pairing: { desktopQrMobileScan: DEFAULT_GATE_DISABLED },
       ui: { recoveryKeyReminder: DEFAULT_GATE_DISABLED },
     }),

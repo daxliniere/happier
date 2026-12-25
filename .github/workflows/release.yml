@@ -1,9 +1,30 @@
-name: RELEASE — Publish (preview + production)
-run-name: ${{ inputs.hmaint_operation_id != '' && format('RELEASE — Publish ({0}, {1})', inputs.hmaint_operation_id, inputs.hmaint_attempt_id) || 'RELEASE — Publish (manual)' }}
+name: RELEASE — Publish
+run-name: ${{ inputs.nodes != '' && format('RELEASE node ({0}, {1})', inputs.hmaint_operation_id, inputs.placement) || inputs.hmaint_operation_id != '' && format('RELEASE — Publish ({0}, {1})', inputs.hmaint_operation_id, inputs.hmaint_attempt_id) || ((github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'dev')) && 'RELEASE — Publish (dev)' || 'RELEASE — Publish (manual)') }}
 
 on:
+  schedule:
+    # Before the heavy nightly suites: all workflows share one hosted-runner pool.
+    - cron: "43 0 * * *"
   workflow_dispatch:
     inputs:
+      nodes:
+        description: "Runner node IDs and exact artifact bindings for this placement group"
+        type: string
+        default: ""
+      placement:
+        description: "Runner placement class"
+        type: string
+        default: ""
+      channel:
+        description: "Dev requests use dev; standard requests remain hmaint-only"
+        required: false
+        default: ""
+        type: string
+      source_ref:
+        description: "Dev only — optional exact source SHA, paired with ci_run_id"
+        required: false
+        default: ""
+        type: string
       validation_profile:
         description: "Release validation contract (stable adds full source checks and semantic compatibility/preview review)"
         required: true
@@ -12,6 +33,17 @@ on:
         options:
           - integrated
           - stable
+          - hotfix
+      hotfix_publish_ui_web:
+        description: Prepared hotfix intent includes the UI web artifact
+        required: false
+        default: false
+        type: boolean
+      hotfix_base_ref:
+        description: "Hotfix — immutable stable release tag used by the approved analysis"
+        required: false
+        default: ""
+        type: string
       dry_run:
         description: "Safety — Run checks and show plan, but do not push/deploy"
         required: true
@@ -19,17 +51,16 @@ on:
         type: boolean
       environment:
         description: "Deploy — Target environment (deploy/<env>/*)"
-        required: true
+        required: false
         type: choice
-        default: preview
+        default: ""
         options:
-          - preview
+          - ""
           - production
-          - preview-and-production
       deploy_targets:
         description: "Deploy — Comma-separated targets: ui,server,website,docs,cli,stack,server_runner"
-        required: true
-        default: ui,server,website,docs
+        required: false
+        default: ""
         type: string
       force_deploy:
         description: "Deploy — Force promote + deploy for enabled targets even if no relevant changes are detected (useful after infra failures)"
@@ -87,7 +118,7 @@ on:
         default: ""
         type: string
       ci_run_id:
-        description: "Completed canonical push CI run ID for this exact source (required unless dry-run or CI is explicitly waived)"
+        description: "Completed canonical push CI run ID for this exact source (required unless CI is explicitly waived)"
         required: false
         default: ""
         type: string
@@ -104,23 +135,23 @@ on:
       hmaint_attempt_id:
         description: "Safety — conductor execution attempt identity"
         required: false
-        default: "attempt_1"
+        default: ""
         type: string
       release_notes_id:
         description: "Release notes — Exact approved project release ID"
-        required: true
+        required: false
         type: string
       confirm:
         description: "Confirm — Choose the exact action for this environment"
-        required: true
+        required: false
+        default: ""
         type: choice
         options:
-          - release dev to preview
+          - ""
           - release preview to main
           - reset main from preview
           - release dev to main
           - reset main from dev
-          - release dev to preview and main
 permissions:
   actions: read
   contents: write
@@ -130,357 +161,622 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: release-unified-${{ inputs.environment }}
+  group: ${{ inputs.nodes != '' && format('release-node-{0}-{1}-{2}', inputs.hmaint_operation_id, inputs.placement, fromJSON(inputs.nodes).ids) || format('release-unified-{0}', (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.channel == 'dev')) && 'dev' || inputs.environment) }}
   cancel-in-progress: false
 
 jobs:
-  trusted_ref_guard:
-    name: Admit trusted release workflow ref
+  hotfix_analysis:
+    name: Analyze hotfix scope and native baselines
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.nodes == '' && inputs.channel != 'dev' && inputs.validation_profile == 'hotfix' }}
+    outputs:
+      analysis: ${{ steps.analyze.outputs.analysis }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
     steps:
-      - name: Reject cross-repository or untrusted release control
-        env:
-          CALLER_REPOSITORY: ${{ github.repository }}
-          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
-          WORKFLOW_REF: ${{ job.workflow_ref }}
-        run: |
-          set -euo pipefail
-          test "$CALLER_REPOSITORY" = "$WORKFLOW_REPOSITORY"
-          case "$WORKFLOW_REF" in
-            "$WORKFLOW_REPOSITORY/.github/workflows/release.yml@refs/heads/dev"|\
-            "$WORKFLOW_REPOSITORY/.github/workflows/release.yml@refs/heads/preview"|\
-            "$WORKFLOW_REPOSITORY/.github/workflows/release.yml@refs/heads/main") ;;
-            *) echo "Untrusted release workflow ref: $WORKFLOW_REF" >&2; exit 1 ;;
-          esac
-      - name: Verify workflow-control SHA
-        env:
-          WORKFLOW_CONTROL_SHA: ${{ inputs.workflow_control_sha }}
-          WORKFLOW_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          if [ -z "$WORKFLOW_CONTROL_SHA" ]; then
-            exit 0
-          fi
-          if ! [[ "$WORKFLOW_CONTROL_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "workflow_control_sha must be exactly 40 lowercase hexadecimal characters." >&2
-            exit 1
-          fi
-          if [ "$WORKFLOW_SHA" != "$WORKFLOW_CONTROL_SHA" ]; then
-            echo "Workflow-control SHA drift: loaded '$WORKFLOW_SHA', expected '$WORKFLOW_CONTROL_SHA'." >&2
-            exit 1
-          fi
-
-  release_actor_guard:
-    name: Release actor guard
-    needs: [trusted_ref_guard, release_preflight]
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Checkout
+      - &checkout_release_history
+        name: Checkout trusted workflow control
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Bind analysis to trusted workflow control
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          REQUESTED_CONTROL_SHA: ${{ inputs.workflow_control_sha }}
+          CONTROL_SHA: ${{ job.workflow_sha }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: node scripts/pipeline/release/prepare-hosted-release.mjs --check-control
+      - uses: ./.github/actions/enable-corepack-yarn
+      - &restore_yarn_downloads
+        name: Restore Yarn dependency downloads
+        uses: ./.github/actions/install-yarn-dependencies
+        with:
+          restore-only: 'true'
+      - name: Analyze the exact hotfix candidate
+        id: analyze
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS: ${{ toJSON(inputs) }}
+        run: node scripts/pipeline/release/prepare-hosted-release.mjs --analyze-hotfix
+
+  coordinator:
+    name: Run the release graph
+    needs: [hotfix_analysis]
+    # A failed analysis still gets the bound admission-failure status.
+    if: ${{ !cancelled() && inputs.nodes == '' }}
+    environment: release-shared
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - *checkout_release_history
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Bind coordinator to trusted workflow control
+        env:
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          REQUESTED_CONTROL_SHA: ${{ inputs.workflow_control_sha }}
+          CONTROL_SHA: ${{ job.workflow_sha }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: node scripts/pipeline/release/prepare-hosted-release.mjs --check-control
       - name: Authorize release actor
         uses: ./.github/actions/release-actor-guard
         with:
           team_slug: release-admins
           app_id: ${{ secrets.RELEASE_BOT_APP_ID }}
           private_key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      - name: Execute the release graph
+        id: run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BOT_APP_ID: ${{ secrets.RELEASE_BOT_APP_ID }}
+          RELEASE_BOT_PRIVATE_KEY: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          INPUTS: ${{ toJSON(inputs) }}
+          CONTROL_SHA: ${{ job.workflow_sha }}
+          HOTFIX_ANALYSIS: ${{ needs.hotfix_analysis.result == 'success' && needs.hotfix_analysis.outputs.analysis || '' }}
+          RELEASE_SYNC_DEV_FROM_MAIN: ${{ vars.RELEASE_SYNC_DEV_FROM_MAIN }}
+        run: node scripts/pipeline/run.mjs release --run hosted --out "$RUNNER_TEMP/release-operation"
+      - name: Project recorded release outcomes
+        if: always()
+        env:
+          INPUTS: ${{ toJSON(inputs) }}
+        run: node scripts/pipeline/run.mjs release --run hosted --project-status --out "$RUNNER_TEMP/release-operation"
+      - name: Upload maintainer release status
+        if: ${{ always() && inputs.dry_run != true }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ (github.event_name == 'schedule' || inputs.channel == 'dev') && 'happier-release-status-dev' || 'happier-release-status' }}
+          path: ${{ runner.temp }}/release-operation/public/release-status.json
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Upload release operation status
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cli-release-operation-${{ github.event_name == 'schedule' && 'dev' || inputs.channel == 'dev' && 'dev' || inputs.environment }}
+          path: ${{ runner.temp }}/release-operation/release-status.json
+          if-no-files-found: ignore
+          overwrite: true
 
-  release_preflight:
-    name: Release preflight (inputs + exact source)
-    needs: [trusted_ref_guard]
+  admit_release_node:
+    name: Admit exact release node request
+    # Dynamic placements and secret-free build/pack runners consume this admission.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.nodes != '' && !contains(fromJSON('["darwin","docker","linux-release-shared","dev-ios","issues"]'), inputs.placement) }}
+    environment: release-shared
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
     permissions:
+      actions: read
       contents: read
     outputs:
-      source_sha: ${{ steps.source.outputs.authorized_sha }}
-      channels: ${{ inputs.environment == 'preview-and-production' && '["preview","production"]' || format('["{0}"]', inputs.environment) }}
-      source_ref: ${{ steps.dispatch.outputs.source_ref }}
-      base_ref: ${{ steps.dispatch.outputs.base_ref }}
-      validation_profile: ${{ steps.profile.outputs.profile }}
-      checks_profile: ${{ steps.profile.outputs.checks_profile }}
+      control_sha: ${{ steps.admit.outputs.control_sha }}
+      authorized_sha: ${{ steps.admit.outputs.authorized_sha }}
+      version: ${{ steps.admit.outputs.version }}
+      stack_version: ${{ steps.admit.outputs.stack_version }}
+      server_version: ${{ steps.admit.outputs.server_version }}
+      publish_cli: ${{ steps.admit.outputs.publish_cli }}
+      publish_stack: ${{ steps.admit.outputs.publish_stack }}
+      publish_server: ${{ steps.admit.outputs.publish_server }}
+      tag: ${{ steps.admit.outputs.tag }}
+      launcher_run: ${{ steps.admit.outputs.launcher_run }}
+      runner: ${{ steps.admit.outputs.runner }}
+      expo: ${{ steps.admit.outputs.expo }}
+      apple_store: ${{ steps.admit.outputs.apple_store }}
+      google_play: ${{ steps.admit.outputs.google_play }}
+      native_cache_digest: ${{ steps.admit.outputs.digest }}
+      desktop_darwin: ${{ steps.admit.outputs.desktop_darwin }}
     steps:
-      - name: Checkout trusted release control
+      - &node_control
+        name: Checkout workflow control
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           persist-credentials: false
-      - name: Setup Node
+          fetch-depth: 1
+      - &node_setup
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .node-version
-      - name: Resolve public profile
-        id: profile
+      - &node_bind
+        name: Bind node dispatch to trusted workflow control
         env:
-          VALIDATION_PROFILE: ${{ inputs.validation_profile }}
-        run: |
-          set -euo pipefail
-          node scripts/pipeline/release-validation/resolve-profile.mjs "$VALIDATION_PROFILE"
-      - name: Validate release dispatch
-        id: dispatch
-        env:
-          AUTHORIZED_PROMOTION_SOURCE_SHA: ${{ inputs.authorized_promotion_source_sha }}
-          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
-          HMAINT_OPERATION_ID: ${{ inputs.hmaint_operation_id }}
-          HMAINT_ATTEMPT_ID: ${{ inputs.hmaint_attempt_id }}
-          RELEASE_NOTES_ID: ${{ inputs.release_notes_id }}
-          RELEASE_ENVIRONMENT: ${{ inputs.environment }}
-          RELEASE_CONFIRM: ${{ inputs.confirm }}
-          CONFIRM: ${{ inputs.environment == 'preview-and-production' && 'release dev to preview' || inputs.confirm }}
-          DEPLOY_TARGETS: ${{ inputs.deploy_targets }}
-          UI_EXPO_ACTION: ${{ inputs.ui_expo_action }}
-          DESKTOP_MODE: ${{ inputs.desktop_mode }}
-          ENVIRONMENT: ${{ inputs.environment == 'preview-and-production' && 'preview' || inputs.environment }}
-          DRY_RUN: ${{ inputs.dry_run }}
-          WAIVE_CI: ${{ inputs.waive_ci }}
-          INCLUDE_VALIDATION_SUITES: ${{ inputs.include_validation_suites }}
-          WAIVE_VALIDATION_SUITES: ${{ inputs.waive_validation_suites }}
-          OVERRIDE_REASON: ${{ inputs.override_reason }}
-        run: |
-          set -euo pipefail
-          if [ "$RELEASE_ENVIRONMENT" = preview-and-production ] && [ "$RELEASE_CONFIRM" != 'release dev to preview and main' ]; then
-            echo 'Combined release requires its exact confirmation action.' >&2
-            exit 1
-          fi
-          node scripts/pipeline/release/validate-release-dispatch.mjs
-      - name: Bind exact release source
-        id: source
-        env:
-          AUTHORIZED_PROMOTION_SOURCE_SHA: ${{ inputs.authorized_promotion_source_sha }}
-          RESUME_RUN_ID: ${{ inputs.resume_run_id }}
-          SOURCE_REF: ${{ steps.dispatch.outputs.source_ref }}
-        run: |
-          set -euo pipefail
-          source_ref="refs/heads/$SOURCE_REF"
-          if [ -n "$RESUME_RUN_ID" ] && [ -n "$AUTHORIZED_PROMOTION_SOURCE_SHA" ]; then
-            source_ref="$AUTHORIZED_PROMOTION_SOURCE_SHA"
-          fi
-          args=(
-            --source-ref "$source_ref"
-            --allow-source-ancestor
-            --remote origin
-            --github-output "$GITHUB_OUTPUT"
-          )
-          if [ -n "$AUTHORIZED_PROMOTION_SOURCE_SHA" ]; then
-            args+=(--authorized-sha "$AUTHORIZED_PROMOTION_SOURCE_SHA")
-          fi
-          node scripts/pipeline/github/resolve-authorized-release-source.mjs "${args[@]}"
-      - name: Record explicit maintainer overrides
-        if: ${{ inputs.waive_ci == true || inputs.waive_validation_suites != '' }}
-        env:
-          WAIVE_CI: ${{ inputs.waive_ci }}
-          WAIVE_VALIDATION_SUITES: ${{ inputs.waive_validation_suites }}
-          OVERRIDE_REASON: ${{ inputs.override_reason }}
-        run: |
-          {
-            echo '### Maintainer release overrides'
-            if [ "$WAIVE_CI" = "true" ]; then echo '- Exact-SHA CI evidence: **WAIVED**'; fi
-            if [ -n "$WAIVE_VALIDATION_SUITES" ]; then echo "- Validation suites: **WAIVED** ($WAIVE_VALIDATION_SUITES)"; fi
-            echo "- Reason: $OVERRIDE_REASON"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  snapshot_release_issues:
-    needs: [release_preflight]
-    if: ${{ inputs.environment == 'preview-and-production' }}
-    continue-on-error: true
-    name: Snapshot source issues before either channel advances
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      issues: read
-    outputs:
-      eligible: ${{ steps.snapshot.outputs.eligible }}
-      source_issues_json: ${{ steps.snapshot.outputs.source_issues_json }}
-      dev_issues_json: ${{ steps.snapshot.outputs.dev_issues_json }}
-      preview_issues_json: ${{ steps.snapshot.outputs.preview_issues_json }}
-    steps:
-      - name: Checkout trusted combined-release control
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          INPUT_CHANNEL: ${{ inputs.channel }}
+        run: node scripts/pipeline/release/prepare-hosted-release.mjs --check-control
+      - &node_actor
+        name: Authorize node dispatch actor
+        uses: ./.github/actions/release-actor-guard
         with:
-          persist-credentials: false
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version-file: .node-version
-      - name: Snapshot issues eligible for the exact dev candidate
-        id: snapshot
+          team_slug: release-admins
+          app_id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private_key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+      - &node_admit
+        name: Admit exact source, CI evidence or waiver, and node identities
+        id: admit
         env:
-          DRY_RUN: ${{ inputs.dry_run }}
-          GITHUB_TOKEN: ${{ github.token }}
-          CANDIDATE_SHA: ${{ needs.release_preflight.outputs.source_sha }}
-        run: |
-          set -euo pipefail
-          if [ "$DRY_RUN" = true ]; then
-            {
-              echo 'eligible=false'
-              echo 'source_issues_json=[]'
-              echo 'dev_issues_json=[]'
-              echo 'preview_issues_json=[]'
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          source_issues_json="$(node scripts/pipeline/github/reconcile-issue-stage.mjs snapshot --repo "$GITHUB_REPOSITORY" --from-stage 'stage:source' --candidate-sha "$CANDIDATE_SHA")"
-          dev_issues_json="$(node scripts/pipeline/github/reconcile-issue-stage.mjs snapshot --repo "$GITHUB_REPOSITORY" --from-stage 'stage:dev' --candidate-sha "$CANDIDATE_SHA")"
-          preview_issues_json="$(node scripts/pipeline/github/reconcile-issue-stage.mjs snapshot --repo "$GITHUB_REPOSITORY" --from-stage 'stage:preview' --candidate-sha "$CANDIDATE_SHA")"
-          {
-            echo "source_issues_json=$source_issues_json"
-            echo "dev_issues_json=$dev_issues_json"
-            echo "preview_issues_json=$preview_issues_json"
-            echo 'eligible=true'
-          } >> "$GITHUB_OUTPUT"
+          INPUTS: ${{ toJSON(inputs) }}
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pipeline/run.mjs release-node --admit-request-env --out "$RUNNER_TEMP/admitted-node.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: admitted-release-node
+          path: ${{ runner.temp }}/admitted-node.json
+          if-no-files-found: error
 
-  source_validation:
-    name: Validate shared exact source once
-    needs: [release_preflight, release_actor_guard]
-    uses: ./.github/workflows/release-source-validation.yml
+  release_node_linux_untrusted:
+    if: ${{ inputs.nodes != '' && contains(fromJSON('["linux-untrusted","desktop-darwin-build","desktop-linux-build","desktop-windows-build"]'), inputs.placement) }}
+    needs: [admit_release_node]
+    runs-on: ${{ needs.admit_release_node.outputs.runner || 'ubuntu-24.04' }}
     permissions:
       actions: read
       contents: read
-      pull-requests: read
-    with:
-      source_sha: ${{ needs.release_preflight.outputs.source_sha }}
-      source_branch: ${{ needs.release_preflight.outputs.source_ref }}
-      validation_profile: ${{ needs.release_preflight.outputs.validation_profile }}
-      base_refs: ${{ inputs.environment == 'preview-and-production' && 'preview,main' || inputs.environment == 'preview' && 'preview' || 'main' }}
-      ci_run_id: ${{ inputs.ci_run_id }}
-      dry_run: ${{ inputs.dry_run }}
-      waive_ci: ${{ inputs.waive_ci }}
-      deploy_targets: ${{ inputs.deploy_targets }}
-      force_deploy: ${{ inputs.force_deploy }}
-      resume_cli_requested: ${{ inputs.resume_run_id != '' }}
-      resume_stack_requested: ${{ inputs.resume_run_id != '' }}
-      resume_server_requested: ${{ inputs.resume_run_id != '' }}
-  release_channels:
-    name: Release ${{ matrix.channel }} channel
-    strategy:
-      fail-fast: false
-      matrix:
-        channel: ${{ fromJSON(needs.release_preflight.outputs.channels) }}
-    needs: [snapshot_release_issues, source_validation, release_preflight]
+    steps:
+      - name: Checkout workflow control
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ needs.admit_release_node.outputs.control_sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: admitted-release-node
+          path: ${{ runner.temp }}
+      - uses: ./.github/actions/enable-corepack-yarn
+      - *restore_yarn_downloads
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          no-cache: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
+          bun-version: 1.4.4
+      - uses: ./.github/actions/setup-xcode
+        if: runner.os == 'macOS'
+        with:
+          xcode_version: "26.2"
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+        if: startsWith(inputs.placement, 'desktop-')
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: ./.github/actions/install-tauri-linux-dependencies
+        if: inputs.placement == 'desktop-linux-build'
+      - name: Run admitted placement nodes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POSTHOG_API_KEY: ${{ vars.POSTHOG_API_KEY }}
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+        run: node scripts/pipeline/run.mjs release-node --request "$RUNNER_TEMP/admitted-node.json" --out "$RUNNER_TEMP/release-node"
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: ${{ runner.temp }}/release-node/results
+          include-hidden-files: true
+          if-no-files-found: error
+
+  release_node_darwin:
+    if: ${{ inputs.nodes != '' && inputs.placement == 'darwin' }}
+    runs-on: macos-15
+    timeout-minutes: 240
     permissions:
-      actions: write
-      contents: write
-      id-token: write
-      issues: write
+      actions: read
+      contents: read
+    environment: release-shared
+    steps:
+      - *node_control
+      - *node_setup
+      - *node_bind
+      - *node_actor
+      - *node_admit
+      - &admitted_node_control
+        name: Load the admitted control revision
+        if: steps.admit.outputs.control_sha != job.workflow_sha
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ steps.admit.outputs.control_sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: ./.github/actions/enable-corepack-yarn
+      - *restore_yarn_downloads
+      - uses: ./.github/actions/setup-xcode
+        if: steps.admit.outputs.desktop_darwin == 'true'
+        with:
+          xcode_version: "26.2"
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+        if: steps.admit.outputs.desktop_darwin == 'true'
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: steps.admit.outputs.desktop_darwin == 'true'
+        with:
+          no-cache: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
+          bun-version: 1.4.4
+      - name: Setup Apple code signing identity
+        id: apple_id
+        uses: ./.github/actions/setup-apple-codesigning
+        with:
+          certificate: ${{ secrets.APPLE_CERTIFICATE }}
+          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - run: if [ "$(uname -m)" = arm64 ]; then softwareupdate --install-rosetta --agree-to-license; fi
+      - name: Run admitted placement nodes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          POSTHOG_API_KEY: ${{ vars.POSTHOG_API_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ steps.admit.outputs.desktop_darwin == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ steps.admit.outputs.desktop_darwin == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          RELEASE_SIGNING_IDENTITY: ${{ steps.apple_id.outputs.identity }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_PRIVATE_KEY: ${{ secrets.APPLE_API_PRIVATE_KEY }}
+        run: node scripts/pipeline/run.mjs release-node --request "$RUNNER_TEMP/admitted-node.json" --out "$RUNNER_TEMP/release-node"
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: ${{ runner.temp }}/release-node/results
+          if-no-files-found: error
+      - name: Clean Apple signing material
+        if: always() && steps.apple_id.outputs.keychain-path != ''
+        env:
+          KEYCHAIN_PATH: ${{ steps.apple_id.outputs.keychain-path }}
+          CERTIFICATE_PATH: ${{ steps.apple_id.outputs.certificate-path }}
+        run: |
+          security delete-keychain "$KEYCHAIN_PATH" >/dev/null 2>&1 || true
+          rm -f "$CERTIFICATE_PATH"
+
+  release_node_docker:
+    if: ${{ inputs.nodes != '' && inputs.placement == 'docker' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: release-shared
+    permissions:
+      actions: read
+      contents: read
       packages: write
-      pull-requests: read
-    uses: ./.github/workflows/release-channel.yml
-    secrets: inherit
-    with:
-      validation_profile: ${{ needs.release_preflight.outputs.validation_profile }}
-      dry_run: ${{ inputs.dry_run }}
-      environment: ${{ matrix.channel }}
-      deploy_targets: ${{ inputs.deploy_targets }}
-      force_deploy: ${{ inputs.force_deploy }}
-      ui_expo_action: ${{ inputs.ui_expo_action }}
-      desktop_mode: ${{ inputs.desktop_mode }}
-      waive_ci: ${{ inputs.waive_ci }}
-      include_validation_suites: ${{ inputs.include_validation_suites }}
-      waive_validation_suites: ${{ inputs.waive_validation_suites }}
-      override_reason: ${{ inputs.override_reason }}
-      authorized_promotion_source_sha: ${{ needs.release_preflight.outputs.source_sha }}
-      workflow_control_sha: ${{ inputs.workflow_control_sha }}
-      ci_run_id: ${{ inputs.ci_run_id }}
-      resume_run_id: ${{ inputs.resume_run_id }}
-      hmaint_operation_id: ${{ inputs.hmaint_operation_id }}
-      hmaint_attempt_id: ${{ inputs.hmaint_attempt_id }}
-      release_notes_id: ${{ inputs.release_notes_id }}
-      confirm: ${{ inputs.environment == 'preview-and-production' && (matrix.channel == 'preview' && 'release dev to preview' || 'release dev to main') || inputs.confirm }}
-      combined_preview_production: ${{ inputs.environment == 'preview-and-production' }}
-
-      shared_source_contracts_preview: ${{ needs.source_validation.outputs.source_contracts_preview }}
-      shared_source_contracts_production: ${{ needs.source_validation.outputs.source_contracts_production }}
-      shared_binary_smoke_preview: ${{ needs.source_validation.outputs.binary_smoke_preview }}
-      shared_binary_smoke_production: ${{ needs.source_validation.outputs.binary_smoke_production }}
-      shared_source_validation_sha: ${{ needs.source_validation.outputs.source_sha }}
-      shared_ci_result: ${{ needs.source_validation.outputs.ci_result }}
-      shared_mysql_result: ${{ needs.source_validation.outputs.mysql_result }}
-      shared_platform_result: ${{ needs.source_validation.outputs.platform_result }}
-      shared_trust_roots_result: ${{ needs.source_validation.outputs.trust_roots_result }}
-    if: ${{ always() && needs.release_preflight.result == 'success' && needs.source_validation.result == 'success' }}
-  advance_release_issues:
-    name: Advance issues to the highest completed channel
-    if: ${{ always() && inputs.environment == 'preview-and-production' && inputs.dry_run != true && needs.snapshot_release_issues.outputs.eligible == 'true' }}
-    needs: [snapshot_release_issues, release_channels]
-    continue-on-error: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      issues: write
-      actions: read
     steps:
-      - name: Checkout trusted combined-release control
+      - *node_control
+      - *node_setup
+      - *node_bind
+      - *node_actor
+      - *node_admit
+      - *admitted_node_control
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - name: Publish admitted Docker images
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOCKERHUB_USERNAME: ${{ steps.admit.outputs.docker_hub == 'true' && secrets.DOCKERHUB_USERNAME || '' }}
+          DOCKERHUB_TOKEN: ${{ steps.admit.outputs.docker_hub == 'true' && secrets.DOCKERHUB_TOKEN || '' }}
+          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME != '' && secrets.GHCR_USERNAME || github.actor }}
+          GHCR_TOKEN: ${{ secrets.GHCR_PAT != '' && secrets.GHCR_PAT || github.token }}
+        run: node scripts/pipeline/run.mjs release-node --request "$RUNNER_TEMP/admitted-node.json" --out "$GITHUB_WORKSPACE/.release-node"
+      - name: Update Docker Hub README (relay-server)
+        if: hashFiles('.release-node/results/release-node-docker-publish/relay-server.md') != ''
+        continue-on-error: true
+        uses: peter-evans/dockerhub-description@432a30c9e07499fd01da9f8a49f0faf9e0ca5b77
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: happierdev/relay-server
+          readme-filepath: .release-node/results/release-node-docker-publish/relay-server.md
+          short-description: Self-host the Happier Server (Docker image)
+      - name: Update Docker Hub README (dev-box)
+        if: hashFiles('.release-node/results/release-node-docker-publish/dev-box.md') != ''
+        continue-on-error: true
+        uses: peter-evans/dockerhub-description@432a30c9e07499fd01da9f8a49f0faf9e0ca5b77
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: happierdev/dev-box
+          readme-filepath: .release-node/results/release-node-docker-publish/dev-box.md
+          short-description: Happier dev box (CLI + daemon in Docker)
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: .release-node/results
+          if-no-files-found: error
+          include-hidden-files: true
+
+  release_node_linux_release_shared:
+    if: ${{ inputs.nodes != '' && (inputs.placement == 'linux-release-shared' || inputs.placement == 'dev-ios') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    environment: release-shared
+    steps:
+      - *node_control
+      - *node_setup
+      - *node_bind
+      - *node_actor
+      - *node_admit
+      - *admitted_node_control
+      - uses: ./.github/actions/enable-corepack-yarn
+      - *restore_yarn_downloads
+      - uses: ./.github/actions/bootstrap-minisign
+      - name: Create scoped release token
+        id: app_token
+        uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
+        with:
+          app-id: ${{ secrets.RELEASE_BOT_APP_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-actions: read
+          permission-workflows: ${{ steps.admit.outputs.workflow_writer == 'true' && 'write' || '' }}
+      - name: Run admitted placement nodes
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token }}
+          MINISIGN_SECRET_KEY: ${{ steps.admit.outputs.shared_signing_secrets_allowed == 'true' && secrets.MINISIGN_SECRET_KEY || '' }}
+          MINISIGN_PASSPHRASE: ${{ steps.admit.outputs.shared_signing_secrets_allowed == 'true' && secrets.MINISIGN_PASSPHRASE || '' }}
+          SENTRY_AUTH_TOKEN: ${{ steps.admit.outputs.shared_signing_secrets_allowed == 'true' && secrets.SENTRY_AUTH_TOKEN || '' }}
+          EXPO_TOKEN: ${{ steps.admit.outputs.expo == 'true' && secrets.EXPO_TOKEN || '' }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ steps.admit.outputs.google_play == 'true' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
+          APPLE_API_PRIVATE_KEY: ${{ steps.admit.outputs.apple_store == 'true' && secrets.APPLE_API_PRIVATE_KEY || '' }}
+          RELEASE_BOT_APP_ID: ${{ steps.admit.outputs.cross_repo_app == 'true' && secrets.RELEASE_BOT_APP_ID || '' }}
+          RELEASE_BOT_PRIVATE_KEY: ${{ steps.admit.outputs.cross_repo_app == 'true' && secrets.RELEASE_BOT_PRIVATE_KEY || '' }}
+          HOMEBREW_TAP_REPO_NAME: ${{ vars.HOMEBREW_TAP_REPO_NAME }}
+          RUNTIME_ACTIVITY_ROLLOUT_STAGE: ${{ vars[format('HAPPIER_{0}_SERVER_RUNTIME_ACTIVITY_ROLLOUT_STAGE', inputs.channel == 'production' && 'PRODUCTION' || 'PREVIEW')] }}
+          RUNTIME_ACTIVITY_MINIMUM_FENCE_SHA: ${{ vars[format('HAPPIER_{0}_SERVER_FENCE_AWARE_MINIMUM_SHA', inputs.channel == 'production' && 'PRODUCTION' || 'PREVIEW')] }}
+          RUNTIME_ACTIVITY_R2_DRAINED_SHA: ${{ vars[format('HAPPIER_{0}_SERVER_SESSION_SYNC_R2_DRAINED_SHA', inputs.channel == 'production' && 'PRODUCTION' || 'PREVIEW')] }}
+          SERVER_API_VERSION_URL: ${{ vars[format('HAPPIER_SERVER_API_{0}_VERSION_URL', inputs.channel == 'production' && 'PRODUCTION' || 'PREVIEW')] }}
+        run: node scripts/pipeline/run.mjs release-node --request "$RUNNER_TEMP/admitted-node.json" --out "$RUNNER_TEMP/release-node"
+      - name: Upload detached iOS operation status
+        if: ${{ always() && inputs.placement == 'dev-ios' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cli-release-operation-dev
+          path: ${{ runner.temp }}/release-node/release-status.json
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: ${{ runner.temp }}/release-node/results
+          if-no-files-found: error
+
+  release_node_ui:
+    if: ${{ inputs.nodes != '' && contains(fromJSON('["desktop-linux","desktop-windows","mobile-android","mobile-ios","mobile-reconcile"]'), inputs.placement) }}
+    needs: [admit_release_node]
+    runs-on: ${{ needs.admit_release_node.outputs.runner || fromJSON('{"mobile-android":"ubuntu-24.04","mobile-ios":"xcode-27","mobile-reconcile":"ubuntu-24.04"}')[inputs.placement] }}
+    permissions:
+      actions: read
+      contents: read
+    environment: release-shared
+    steps:
+      - name: Checkout workflow control
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ needs.admit_release_node.outputs.control_sha }}
           persist-credentials: false
-      - name: Setup Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+          fetch-depth: 1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .node-version
-      - name: Download terminal channel statuses
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          pattern: happier-release-status-*
-          path: ${{ runner.temp }}/release-channel-statuses
-          merge-multiple: false
-      - name: Select the highest completed channel
-        id: channel_status
-        env:
-          STATUS_DIRECTORY: ${{ runner.temp }}/release-channel-statuses
+          name: admitted-release-node
+          path: ${{ runner.temp }}
+      - uses: ./.github/actions/enable-corepack-yarn
+      - *restore_yarn_downloads
+      - uses: ./.github/actions/setup-xcode
+        if: inputs.placement == 'mobile-ios'
+        with:
+          xcode_version: "27.1"
+      - uses: ./.github/actions/reclaim-ios-runner-disk
+        if: inputs.placement == 'mobile-ios'
+      - name: Select hosted Android toolchain
+        if: inputs.placement == 'mobile-android'
         run: |
           set -euo pipefail
-          node --input-type=module <<'NODE'
-          import { appendFile, readFile } from 'node:fs/promises';
-          import { join } from 'node:path';
-          let stage = '';
-          for (const [channel, candidate] of [['preview', 'stage:preview'], ['production', 'stage:stable']]) {
-            let status;
-            try {
-              status = JSON.parse(await readFile(join(process.env.STATUS_DIRECTORY, `happier-release-status-${channel}`, 'release-status.json'), 'utf8'));
-            } catch (error) {
-              if (error.code === 'ENOENT') continue; // A channel can fail before projecting status.
-              throw error;
-            }
-            if (status.terminal === 'complete' || status.terminal === 'published') stage = candidate;
-          }
-          await appendFile(process.env.GITHUB_OUTPUT, `to_stage=${stage}\n`);
-          NODE
-      - name: Advance the initially eligible issues to the completed channel
-        if: ${{ steps.channel_status.outputs.to_stage != '' }}
+          test -d "$JAVA_HOME_17_X64"
+          test -d "$ANDROID_HOME"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+      - name: Restore Android native build inputs
+        if: inputs.placement == 'mobile-android'
+        uses: ./.github/actions/cache-android-native-inputs
+        with:
+          digest: ${{ needs.admit_release_node.outputs.native_cache_digest }}
+      - name: Restore iOS native build inputs
+        if: inputs.placement == 'mobile-ios'
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          # EAS local host builds run pod install; keep its download cache only.
+          path: ~/Library/Caches/CocoaPods
+          key: ios-native-v1-${{ runner.os }}-${{ needs.admit_release_node.outputs.native_cache_digest }}
+          restore-keys: |
+            ios-native-v1-${{ runner.os }}-
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: startsWith(inputs.placement, 'desktop-')
+        with:
+          no-cache: ${{ github.event_name != 'push' || github.ref != 'refs/heads/dev' }}
+          bun-version: 1.4.4
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c
+        if: startsWith(inputs.placement, 'desktop-')
+      - uses: ./.github/actions/install-tauri-linux-dependencies
+        if: inputs.placement == 'desktop-linux'
+        with:
+          bundled-webkit: 'true'
+      - name: Run admitted placement nodes
+        shell: bash
         env:
-          DEV_ISSUES_JSON: ${{ needs.snapshot_release_issues.outputs.dev_issues_json }}
-          GITHUB_TOKEN: ${{ github.token }}
-          SOURCE_ISSUES_JSON: ${{ needs.snapshot_release_issues.outputs.source_issues_json }}
-          PREVIEW_ISSUES_JSON: ${{ needs.snapshot_release_issues.outputs.preview_issues_json }}
-          TO_STAGE: ${{ steps.channel_status.outputs.to_stage }}
-        run: |
-          set -euo pipefail
-          node scripts/pipeline/github/reconcile-issue-stage.mjs advance \
-            --repo "$GITHUB_REPOSITORY" \
-            --issues-json "$SOURCE_ISSUES_JSON" \
-            --from-stage "stage:source" \
-            --to-stage "$TO_STAGE"
-          node scripts/pipeline/github/reconcile-issue-stage.mjs advance \
-            --repo "$GITHUB_REPOSITORY" \
-            --issues-json "$DEV_ISSUES_JSON" \
-            --from-stage "stage:dev" \
-            --to-stage "$TO_STAGE"
-          if [ "$TO_STAGE" = "stage:stable" ]; then
-            node scripts/pipeline/github/reconcile-issue-stage.mjs advance \
-              --repo "$GITHUB_REPOSITORY" \
-              --issues-json "$PREVIEW_ISSUES_JSON" \
-              --from-stage "stage:preview" \
-              --to-stage "$TO_STAGE"
-          fi
+          GH_TOKEN: ${{ github.token }}
+          POSTHOG_API_KEY: ${{ vars.POSTHOG_API_KEY }}
+          SENTRY_DSN: ${{ vars.SENTRY_DSN }}
+          EXPO_TOKEN: ${{ needs.admit_release_node.outputs.expo == 'true' && secrets.EXPO_TOKEN || '' }}
+          SENTRY_AUTH_TOKEN: ${{ needs.admit_release_node.outputs.expo == 'true' && secrets.SENTRY_AUTH_TOKEN || '' }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ needs.admit_release_node.outputs.google_play == 'true' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON || '' }}
+          APPLE_API_PRIVATE_KEY: ${{ needs.admit_release_node.outputs.apple_store == 'true' && secrets.APPLE_API_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ startsWith(inputs.placement, 'desktop-') && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ startsWith(inputs.placement, 'desktop-') && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          APP_STORE_CONNECT_PUBLICDEV_EXTERNAL_GROUPS: ${{ vars.APP_STORE_CONNECT_PUBLICDEV_EXTERNAL_GROUPS }}
+          APP_STORE_CONNECT_PUBLICDEV_SUBMIT_BETA_REVIEW: ${{ vars.APP_STORE_CONNECT_PUBLICDEV_SUBMIT_BETA_REVIEW }}
+          APP_STORE_CONNECT_PUBLICDEV_WAIT_PROCESSING: ${{ vars.APP_STORE_CONNECT_PUBLICDEV_WAIT_PROCESSING }}
+          APP_STORE_CONNECT_PUBLICDEV_PROCESSING_TIMEOUT_SECONDS: ${{ vars.APP_STORE_CONNECT_PUBLICDEV_PROCESSING_TIMEOUT_SECONDS }}
+          APP_STORE_CONNECT_PRODUCTION_EXTERNAL_GROUPS: ${{ vars.APP_STORE_CONNECT_PRODUCTION_EXTERNAL_GROUPS }}
+          APP_STORE_CONNECT_PRODUCTION_SUBMIT_BETA_REVIEW: ${{ vars.APP_STORE_CONNECT_PRODUCTION_SUBMIT_BETA_REVIEW }}
+          APP_STORE_CONNECT_PRODUCTION_WAIT_PROCESSING: ${{ vars.APP_STORE_CONNECT_PRODUCTION_WAIT_PROCESSING }}
+          APP_STORE_CONNECT_PRODUCTION_PROCESSING_TIMEOUT_SECONDS: ${{ vars.APP_STORE_CONNECT_PRODUCTION_PROCESSING_TIMEOUT_SECONDS }}
+        run: node scripts/pipeline/run.mjs release-node --request "$RUNNER_TEMP/admitted-node.json" --out "$RUNNER_TEMP/release-node"
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: ${{ runner.temp }}/release-node/results
+          if-no-files-found: error
+
+  release_node_windows:
+    if: ${{ inputs.nodes != '' && inputs.placement == 'windows' }}
+    needs: [admit_release_node]
+    runs-on: windows-2022
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout workflow control
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ needs.admit_release_node.outputs.control_sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: admitted-release-node
+          path: ${{ runner.temp }}
+      - name: Run admitted placement nodes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: cmd
+        run: call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x64 && node scripts/pipeline/run.mjs release-node --request "%RUNNER_TEMP%\admitted-node.json" --out "%RUNNER_TEMP%\release-node"
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: ${{ runner.temp }}/release-node/results
+          if-no-files-found: error
+
+  release_node_linux_arm64:
+    if: ${{ inputs.nodes != '' && inputs.placement == 'linux-arm64' }}
+    needs: [admit_release_node]
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout workflow control
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ needs.admit_release_node.outputs.control_sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: admitted-release-node
+          path: ${{ runner.temp }}
+      - uses: ./.github/actions/enable-corepack-yarn
+      - *restore_yarn_downloads
+      - name: Run admitted placement nodes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pipeline/run.mjs release-node --request "$RUNNER_TEMP/admitted-node.json" --out "$RUNNER_TEMP/release-node"
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: ${{ runner.temp }}/release-node/results
+          if-no-files-found: error
+
+  release_node_issues:
+    if: ${{ inputs.nodes != '' && inputs.placement == 'issues' }}
+    environment: release-shared
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - *node_control
+      - *node_setup
+      - *node_bind
+      - *node_actor
+      - *node_admit
+      - *admitted_node_control
+      - name: Run admitted placement nodes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/pipeline/run.mjs release-node --request "$RUNNER_TEMP/admitted-node.json" --out "$RUNNER_TEMP/release-node"
+      - name: Upload placement results
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-node-results
+          path: ${{ runner.temp }}/release-node/results
+          if-no-files-found: error
+
+  release_node_npm:
+    if: ${{ inputs.nodes != '' && inputs.placement == 'npm-oidc' }}
+    needs: [admit_release_node]
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/release-npm.yml
+    with:
+      channel: ${{ inputs.channel }}
+      authorized_sha: ${{ needs.admit_release_node.outputs.authorized_sha }}
+      cli_version: ${{ needs.admit_release_node.outputs.version }}
+      launcher_run: ${{ needs.admit_release_node.outputs.launcher_run }}
+      npm_tag: ${{ needs.admit_release_node.outputs.tag }}
+      stack_version: ${{ needs.admit_release_node.outputs.stack_version }}
+      server_version: ${{ needs.admit_release_node.outputs.server_version }}
+      publish_cli: ${{ needs.admit_release_node.outputs.publish_cli == 'true' }}
+      publish_stack: ${{ needs.admit_release_node.outputs.publish_stack == 'true' }}
+      publish_server: ${{ needs.admit_release_node.outputs.publish_server == 'true' }}

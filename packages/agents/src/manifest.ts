@@ -6,6 +6,7 @@ export const DEFAULT_AGENT_ID: AgentId = 'claude';
 const NO_NATIVE_IMAGE_GENERATION = 'unsupported' as const;
 const GENERIC_SESSION_MEDIA_OUTPUT = 'supported' as const;
 const EXPERIMENTAL_SESSION_MEDIA_OUTPUT = 'experimental' as const;
+const CLAUDE_TRANSCRIPT_PATH_METADATA_KEY = 'claudeTranscriptPath';
 
 function providerDetectKey(agentId: AgentId): string {
     return getProviderCliRuntimeSpec(agentId).binaryName;
@@ -22,7 +23,9 @@ export const AGENTS_CORE = {
             supportedServiceIds: ['claude-subscription', 'anthropic'],
             usageServiceIds: ['claude-subscription', 'anthropic'],
             quotaResetServiceIds: ['claude-subscription'],
+            accountUsageReads: [{ serviceId: 'claude-subscription', defaultEnabled: true, confirmBeforeEnabling: false }],
             sessionAuthSwitch: {
+                accountSwitchTiming: 'mid_turn',
                 continuityMode: 'restart_same_home',
                 supportedTransitions: ['same_connected_group'],
                 providerStateSharingRequired: {
@@ -52,7 +55,7 @@ export const AGENTS_CORE = {
             // The Agent's own session-log POINTER for the handoff brief, not a
             // resume gate (`AM-24`). The predecessor key name is retained
             // deliberately — see `AgentResumeConfig`.
-            vendorResumeContinuityProofField: 'claudeTranscriptPath',
+            vendorResumeContinuityProofField: CLAUDE_TRANSCRIPT_PATH_METADATA_KEY,
         },
         sessionStorage: { direct: true, persisted: true },
         sessionCapabilities: {
@@ -61,7 +64,15 @@ export const AGENTS_CORE = {
             sessionRollback: { conversation: 'unsupported' },
             usageLimitRecovery: { checkNow: 'supported' },
         },
-        handoff: { vendorStateTransfer: 'supported', existingState: true },
+        handoff: {
+            vendorStateTransfer: 'supported',
+            existingState: true,
+            sourcePlacementMetadataKeys: [
+                CLAUDE_TRANSCRIPT_PATH_METADATA_KEY,
+                'claudeLastCheckpointId',
+                'claudeLastAssistantUuid',
+            ],
+        },
         localControl: { supported: true, topology: 'exclusive', attachStrategy: 'tmux' },
         runtimeInput: {
             inFlightSteerSupported: true,
@@ -84,7 +95,9 @@ export const AGENTS_CORE = {
             supportedServiceIds: ['openai-codex', 'openai'],
             usageServiceIds: ['openai-codex', 'openai'],
             quotaResetServiceIds: ['openai-codex'],
+            accountUsageReads: [{ serviceId: 'openai-codex', defaultEnabled: true, confirmBeforeEnabling: false }],
             sessionAuthSwitch: {
+                accountSwitchTiming: 'mid_turn',
                 continuityMode: 'restart_shared_state_required',
                 supportedTransitions: ['same_connected_group'],
                 providerStateSharingRequired: {
@@ -172,6 +185,7 @@ export const AGENTS_CORE = {
             supportedServiceIds: ['openai-codex', 'openai', 'claude-subscription', 'anthropic'],
             // OpenCode's own usage is its Go/Console account; the logins it borrows are other providers' usage.
             usageServiceIds: ['opencode-console'],
+            accountUsageReads: [{ serviceId: 'opencode-console', defaultEnabled: true, confirmBeforeEnabling: false }],
             sessionAuthSwitch: {
                 continuityMode: 'restart_same_home',
                 supportedTransitions: ['native_to_connected', 'connected_to_native', 'connected_to_connected'],
@@ -231,6 +245,7 @@ export const AGENTS_CORE = {
         connectedServices: {
             supportedServiceIds: ['gemini'],
             usageServiceIds: ['gemini'],
+            accountUsageReads: [{ serviceId: 'gemini', defaultEnabled: false, confirmBeforeEnabling: true }],
             sessionAuthSwitch: {
                 continuityMode: 'restart_same_home',
                 supportedTransitions: ['native_to_connected', 'connected_to_connected', 'same_connected_group'],
@@ -383,6 +398,10 @@ export const AGENTS_CORE = {
         connectedServices: {
             supportedServiceIds: [],
             usageServiceIds: ['devin'],
+            accountUsageReads: [{
+                serviceId: 'devin', defaultEnabled: false, confirmBeforeEnabling: true, consentNoticeKind: 'native_cli_token',
+                learnMoreUrl: 'https://docs.devin.ai/cli/enterprise/devin-auth',
+            }],
         },
         resume: { vendorResume: 'supported', vendorResumeIdField: 'devinSessionId' },
         sessionStorage: { direct: true, persisted: true },
@@ -569,9 +588,32 @@ export const AGENTS_CORE = {
         detectKey: providerDetectKey('agy'),
         flavorAliases: [],
         cloudConnect: { vendorKey: 'antigravity', status: 'wired' },
+        // agy runs a known slash command found anywhere in a prompt, not only a leading one. Built-in
+        // commands named in the agy 1.x changelog (agy has no machine-readable command listing offline).
+        promptSlashCommandsRunAnywhere: [
+            'add-dir', 'agents', 'artifact', 'browser', 'btw', 'changelog', 'clear', 'codesearch', 'compact',
+            'config', 'context', 'copy', 'credits', 'diff', 'effort', 'fast', 'fork', 'goal', 'help', 'hooks',
+            'keybindings', 'learn', 'login', 'logout', 'mcp', 'model', 'new', 'open', 'permissions', 'plan',
+            'planning', 'plugin', 'plugins', 'projects', 'quota', 'record', 'remote-control', 'rename', 'resume',
+            'rewind', 'search', 'settings', 'skills', 'swarm', 'tasks', 'teamwork', 'teamwork-preview', 'theme',
+            'thinking', 'title', 'usage', 'voice',
+        ],
         connectedServices: {
             supportedServiceIds: ['antigravity'],
             usageServiceIds: ['antigravity'],
+            // agy 1.5.x `/logout` deletes the signed-in token and `/login` starts a new Google sign-in.
+            accountSlashCommands: ['/login', '/logout'],
+            accountUsageReads: [{
+                serviceId: 'antigravity', defaultEnabled: false, confirmBeforeEnabling: true,
+                learnMoreUrl: 'https://antigravity.google/docs/faq',
+                // `agy usage` meters each model group apart; its bucket ids start with these ids
+                // (`gemini-weekly`, `3p-5h`). Observed agy 1.5.25: Gemini and Orchestrator models
+                // (`gemini-*`) vs "Claude and GPT models".
+                modelFamilies: [
+                    { id: 'gemini', modelIdPrefixes: ['gemini-'] },
+                    { id: '3p', modelIdPrefixes: ['claude-', 'gpt-'] },
+                ],
+            }],
             sessionAuthSwitch: {
                 continuityMode: 'restart_shared_state_required',
                 supportedTransitions: ['same_connected_group'],
@@ -595,23 +637,35 @@ export const AGENTS_CORE = {
             },
         },
         resume: { vendorResume: 'supported', vendorResumeIdField: 'agySessionId' },
-        // The managed ACP server owns an opaque provider session id, but Happier does not
+        // The ACP server owns an opaque provider session id, but Happier does not
         // read an Agy-native transcript store directly.
         sessionStorage: { direct: false, persisted: true },
         sessionCapabilities: {
-            sessionListing: 'unsupported',
-            sessionFork: { conversation: 'unsupported', fromMessage: 'unsupported' },
+            // ACP session/list (1.5.20+ lists only this CLI's conversations) and session/fork (1.5.23+).
+            // The live ACP handshake gates both before dispatch on older releases.
+            sessionListing: 'supported',
+            sessionListingSource: 'acp',
+            sessionFork: { conversation: 'supported', fromMessage: 'unsupported' },
             sessionRollback: { conversation: 'unsupported' },
             usageLimitRecovery: { checkNow: 'supported' },
         },
         handoff: { vendorStateTransfer: 'unsupported' },
         // Interactive `agy` stays the system-first terminal/local-control surface.
-        // The managed `agy_acp_server` ACP transport never shares session identity with it
-        // until a real create → list/load round trip proves equivalence.
+        // `agy acp` sessions never share session identity with it until a real
+        // create → list/load round trip proves equivalence.
         localControl: { supported: true, topology: 'exclusive', attachStrategy: 'tmux' },
+        // agy acp steers a running turn when another session/prompt arrives (CLI 1.5.0 notes; verified on 1.5.18).
+        // Observed on 1.5.25: the reply being streamed keeps streaming after the steer and ends with a
+        // usage_update; the steer's own answer follows it.
+        runtimeInput: {
+            inFlightSteerSupported: true,
+            terminalPromptInjectionSupported: false,
+            inFlightSteerReplyBoundary: 'usage_report',
+        },
         tools: { delivery: 'native_mcp', support: 'supported' },
         media: {
-            acceptsImageInput: 'experimental',
+            // agy 1.5.18 advertises promptCapabilities.image and answered a live PNG prompt correctly.
+            acceptsImageInput: 'supported',
             emitsSessionMedia: GENERIC_SESSION_MEDIA_OUTPUT,
             nativeImageGeneration: NO_NATIVE_IMAGE_GENERATION,
         },

@@ -4,9 +4,10 @@ type ApiRateLimitDefaults = Readonly<{
     defaultMax: number;
     defaultWindow: string;
     /**
-     * How to key the rate limit. Defaults to `user` (verified user id with IP fallback).
+     * How to key the rate limit. Defaults to `user` (verified user id with IP fallback). `sign-in` keys each sign-in
+     * of a user apart, so an ended one can't use up the budget of the device recovering the account.
      */
-    keyMode?: "user" | "ip";
+    keyMode?: "user" | "ip" | "sign-in";
 }>;
 
 const API_HOT_ENDPOINT_RATE_LIMIT_DEFAULTS = {
@@ -32,6 +33,7 @@ const API_HOT_ENDPOINT_RATE_LIMIT_DEFAULTS = {
     "diagnostics.bugReportSnapshot": { defaultMax: 30, defaultWindow: "1 minute", keyMode: "user" },
     "voice.token": { defaultMax: 10, defaultWindow: "1 minute", keyMode: "user" },
     "voice.sessionComplete": { defaultMax: 60, defaultWindow: "1 minute", keyMode: "user" },
+    "auth.signOutEverywhere": { defaultMax: 10, defaultWindow: "1 minute", keyMode: "sign-in" },
     "auth.pairing.start": { defaultMax: 60, defaultWindow: "1 minute", keyMode: "user" },
     "auth.pairing.status": { defaultMax: 240, defaultWindow: "1 minute", keyMode: "user" },
     "auth.pairing.consume": { defaultMax: 60, defaultWindow: "1 minute", keyMode: "user" },
@@ -46,6 +48,10 @@ const API_HOT_ENDPOINT_RATE_LIMIT_DEFAULTS = {
     "account.connectedClients": { defaultMax: 60, defaultWindow: "1 minute", keyMode: "user" },
     "appLock.recovery.manage": { defaultMax: 20, defaultWindow: "1 minute", keyMode: "user" },
     "appLock.recovery.public": { defaultMax: 10, defaultWindow: "1 minute", keyMode: "ip" },
+    // Each refresh or portal open spends provider reads; provider 429s would stall real purchases.
+    "billing.refresh": { defaultMax: 10, defaultWindow: "1 minute", keyMode: "user" },
+    "supporter.lookup": { defaultMax: 20, defaultWindow: "1 minute", keyMode: "ip" },
+    "supporter.profile": { defaultMax: 10, defaultWindow: "1 minute", keyMode: "user" },
 } as const satisfies Record<string, ApiRateLimitDefaults>;
 
 export type ApiHotEndpointRateLimitId = keyof typeof API_HOT_ENDPOINT_RATE_LIMIT_DEFAULTS;
@@ -80,7 +86,7 @@ export function resolveApiHotEndpointRateLimit(
         opts?.keyGenerator ??
         (defaults.keyMode === "ip"
             ? createApiRateLimitKeyGenerator(env, { strategy: "ip-only" })
-            : createApiRateLimitKeyGenerator(env, { scope: "route" }));
+            : createApiRateLimitKeyGenerator(env, { scope: "route", perSignIn: defaults.keyMode === "sign-in" }));
 
     return resolveRouteRateLimit(env, {
         maxEnvKey: keys.maxEnvKey,

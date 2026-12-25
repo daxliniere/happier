@@ -294,7 +294,7 @@ export const openCodeConsoleQuotaFetcherDescriptor: ConnectedServiceQuotaFetcher
     serviceId: OPEN_CODE_CONSOLE_SERVICE_ID,
     nativeUsageProviderId: OPEN_CODE_PROVIDER_ID,
     pollPolicy: { minPollIntervalMs: 5 * 60_000 },
-    readNativeCredentialForUsage: async ({ snapshot, now }) => {
+    readRequestedNativeCredentialForUsage: async ({ snapshot, now }) => {
       const record = nativeUsageCredential(snapshot, now) ?? nativePersonalGoUsageCredential(snapshot, env, now);
       return record ? { providerId: OPEN_CODE_PROVIDER_ID, record } : null;
     },

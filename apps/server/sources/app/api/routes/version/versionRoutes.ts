@@ -1,4 +1,5 @@
 import { z } from "zod";
+
 import { type Fastify } from "../../types";
 import packageJson from "../../../../../package.json";
 import forkBuild from "../../../../../../../fork/build-version.json";
@@ -19,11 +20,11 @@ const LegacyClientVersionCheckResponseSchema = z.object({
 }).strict();
 
 /**
- * Registers the client version endpoints: a `GET` reachability probe and a
+ * Registers the client version endpoints: a `GET` server version and reachability probe and a
  * `POST` upgrade check accepting both the v1 protocol body and the legacy
  * `{ platform, version, app_id }` shape still sent by deployed native builds.
- * This endpoint reports distribution update state only. Protocol capabilities
- * are negotiated independently through `/v1/features`.
+ * The POST checks distribution update state. Clients negotiate protocol
+ * capabilities through `/v1/features`.
  */
 export function versionRoutes(app: Fastify) {
     app.get('/v1/version', {

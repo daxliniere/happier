@@ -1,8 +1,9 @@
 import { Fastify } from "../types";
 import { log } from "@/utils/logging/log";
+import { redactHttpRequestUrl } from "@/utils/logging/redactHttpRequestUrl";
 import { auth } from "@/app/auth/auth";
+import { readSignIn } from "@/app/auth/signIn/signIn";
 import { enforceLoginEligibility } from "@/app/auth/enforceLoginEligibility";
-import { redactPublicShareCapabilityUrl } from "@happier-dev/protocol";
 
 function shouldLogAuthDecoratorDiagnostics(): boolean {
     return process.env.HAPPIER_AUTH_DECORATOR_DIAGNOSTIC_LOGS === "1"
@@ -18,7 +19,7 @@ export function enableAuthentication(app: Fastify) {
             if (logDiagnostics) {
                 log(
                     { module: 'auth-decorator' },
-                    `Auth check - path: ${redactPublicShareCapabilityUrl(request.url)}, has header: ${!!authHeader}`,
+                    `Auth check - path: ${redactHttpRequestUrl(request.url)}, has header: ${!!authHeader}`,
                 );
             }
             if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -33,8 +34,12 @@ export function enableAuthentication(app: Fastify) {
                 return reply.code(401).send({ error: 'Invalid token', code: 'invalid-token' });
             }
 
-            const eligibility = await enforceLoginEligibility({ accountId: verified.userId, env: process.env });
+            const signIn = readSignIn(verified);
+            const eligibility = await enforceLoginEligibility({ accountId: verified.userId, env: process.env, signIn });
             if (!eligibility.ok) {
+                if (eligibility.error === "sign-in-ended") {
+                    return reply.code(401).send({ error: 'Invalid token', code: 'invalid-token' });
+                }
                 if (eligibility.statusCode === 401) {
                     return reply.code(401).send({ error: "Invalid token", code: "account-not-found" });
                 }
@@ -52,6 +57,7 @@ export function enableAuthentication(app: Fastify) {
                 log({ module: 'auth-decorator' }, `Auth success - user: ${verified.userId}`);
             }
             request.userId = verified.userId;
+            request.signIn = signIn;
         } catch (error) {
             return reply.code(401).send({ error: 'Authentication failed' });
         }

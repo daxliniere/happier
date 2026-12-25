@@ -1,5 +1,6 @@
-export type SessionDeleteTarget = Readonly<{
-    id: string;
+import type { Prisma } from '@prisma/client';
+
+type SessionDeleteTarget = Readonly<{
     accountId: string;
     shares: ReadonlyArray<Readonly<{ sharedWithUserId: string }>>;
 }>;
@@ -7,23 +8,25 @@ export type SessionDeleteTarget = Readonly<{
 export async function loadSessionDeleteRecipients(
     tx: {
         session: {
-            findFirst: (args: unknown) => Promise<SessionDeleteTarget | null>;
+            findFirst: (args: {
+                where: Prisma.SessionWhereInput;
+                select: { accountId: true; shares: { select: { sharedWithUserId: true } } };
+            }) => Promise<SessionDeleteTarget | null>;
         };
     },
     params: {
         sessionId: string;
         ownerAccountId?: string | null;
-        sessionWhereGuard?: Record<string, unknown>;
+        sessionWhereGuard?: Prisma.SessionWhereInput;
     },
-): Promise<SessionDeleteTarget | null> {
+): Promise<Readonly<{ accountId: string; recipientAccountIds: readonly string[] }> | null> {
     const where = params.ownerAccountId
         ? { id: params.sessionId, accountId: params.ownerAccountId, ...(params.sessionWhereGuard ?? null) }
         : { id: params.sessionId, ...(params.sessionWhereGuard ?? null) };
 
-    return await tx.session.findFirst({
+    const session = await tx.session.findFirst({
         where,
         select: {
-            id: true,
             accountId: true,
             shares: {
                 select: {
@@ -32,4 +35,9 @@ export async function loadSessionDeleteRecipients(
             },
         },
     });
+    if (!session) return null;
+    return {
+        accountId: session.accountId,
+        recipientAccountIds: [...new Set([session.accountId, ...session.shares.map(share => share.sharedWithUserId)])].sort(),
+    };
 }

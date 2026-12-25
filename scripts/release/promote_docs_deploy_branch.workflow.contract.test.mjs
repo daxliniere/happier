@@ -21,7 +21,7 @@ test('promote-docs records the deploy branch and publishes the validated artifac
   assert.match(raw, /group: deploy-ref-\$\{\{ github\.repository \}\}-\$\{\{ inputs\.environment \}\}-docs/);
   assert.match(raw, /deploy_cloudflare:/);
   assert.match(raw, /Download the exact built site/);
-  assert.doesNotMatch(raw, /node scripts\/pipeline\/deploy\/trigger-webhooks\.mjs/);
+  assert.doesNotMatch(raw, /CF_WEBHOOK_DEPLOY_CLIENT_(ID|SECRET)/);
   assert.doesNotMatch(raw, /Wait for deploy workflow/i);
 
   const workflow = parse(raw);
@@ -31,7 +31,7 @@ test('promote-docs records the deploy branch and publishes the validated artifac
   const publish = deploy.steps.find((step) => step.name === 'Publish to Cloudflare');
   assert.equal(upload.with.name, 'docs-out-${{ needs.resolve_source.outputs.candidate_sha }}');
   assert.equal(download.with.name, 'docs-out-${{ needs.resolve_source.outputs.candidate_sha }}');
-  assert.deepEqual(deploy.needs, ['release_actor_guard', 'resolve_source', 'validate_candidate', 'promote']);
+  for (const dependency of ['trusted_ref_guard', 'release_actor_guard', 'resolve_source', 'validate_candidate', 'promote']) assert.ok(deploy.needs.includes(dependency), `deployment requires ${dependency}`);
   assert.equal(publish.env.RELEASE_SHA, '${{ needs.resolve_source.outputs.candidate_sha }}');
   assert.doesNotMatch(String(upload.with.name) + String(download.with.name) + String(publish.run), /github\.sha/);
 });

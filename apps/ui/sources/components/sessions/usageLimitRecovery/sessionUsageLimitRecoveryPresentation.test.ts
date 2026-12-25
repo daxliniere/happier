@@ -109,7 +109,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
 
         const presentation = buildSessionUsageLimitRecoveryPresentation(input);
         expect(presentation?.banner.body).toBe('session.usageLimitRecovery.genericBody');
-        expect(presentation?.banner).not.toHaveProperty('resetCountdown');
+        expect(presentation?.banner).not.toHaveProperty('quotaWait');
         expect(buildSessionUsageLimitStatusBadgePresentation(input)?.label)
             .toBe('session.usageLimitRecovery.statusAccountRotationPending');
     });
@@ -169,9 +169,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         const input = { featureEnabled: true, latestTurnStatus: 'failed', issue, recovery,
             rememberedMode: 'ask', checkNowSupported: true, translate: (key: string) => key, formatTime: String } as const;
 
-        expect(buildSessionUsageLimitRecoveryPresentation(input)?.banner.resetCountdown).toEqual({
-            deadlineMs: 5_000, timeLabel: '5000',
-        });
+        expect(buildSessionUsageLimitRecoveryPresentation(input)?.banner.quotaWait?.deadlineMs).toBe(5_000);
         expect(buildSessionUsageLimitStatusBadgePresentation(input)?.label)
             .toBe('session.usageLimitRecovery.statusWaitingResetUntil');
     });
@@ -729,7 +727,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         });
 
         expect(presentation?.banner.body).toBe(`session.usageLimitRecovery.resetBody:time:${resetAtMs}`);
-        expect(presentation?.banner.resetCountdown).toEqual({ deadlineMs: resetAtMs, timeLabel: `time:${resetAtMs}` });
+        expect(presentation?.banner.quotaWait?.deadlineMs).toBe(resetAtMs);
         expect(presentation?.banner.primaryAction.kind).toBe('cancel');
         expect(badge?.label).toBe(`session.usageLimitRecovery.statusWaitingResetUntil:time:${resetAtMs}`);
     });
@@ -1060,6 +1058,39 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
         })?.key).toBe('session-usage-limit-recovery');
     });
 
+    it('passes absolute time and relative duration to the real reset translation', () => {
+        const issue = usageIssue('codex', 5_000);
+        const presentation = buildSessionUsageLimitRecoveryPresentation({
+            featureEnabled: true,
+            latestTurnStatus: 'failed',
+            issue,
+            recovery: null,
+            rememberedMode: 'ask',
+            translate: translateSessionUsageLimitRecovery,
+            formatTime: () => '12:30',
+        });
+
+        expect(presentation?.banner.quotaWait?.renderBody('5s')).toContain('12:30 (5s)');
+    });
+
+    it('offers manual continuation when a provider has no quota probe and no reset', () => {
+        const issue = usageIssue('claude', null);
+        const build = (checkNowSupported: boolean) => buildSessionUsageLimitRecoveryPresentation({
+            featureEnabled: true,
+            latestTurnStatus: 'failed',
+            issue,
+            recovery: null,
+            rememberedMode: 'ask',
+            checkNowSupported,
+            hasInterruptedWorkToResume: true,
+            translate: (key) => key,
+            formatTime: String,
+        });
+
+        expect(build(false)?.banner.secondaryActions.map(({ kind }) => kind)).toEqual(['resume_now', 'remember']);
+        expect(build(true)?.banner.secondaryActions.map(({ kind }) => kind)).toEqual(['check_now', 'remember']);
+    });
+
     describe('recovery stopped by the daemon', () => {
         const recoveryFor = (issue: SessionRuntimeIssueV1, overrides: Partial<SessionUsageLimitRecoveryV1> = {}): SessionUsageLimitRecoveryV1 => ({
             v: 1, status: 'cancelled', issueFingerprint: buildUsageLimitIssueFingerprint(issue),
@@ -1194,7 +1225,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
             expect(presentation?.banner.title).toBe('session.usageLimitRecovery.switchedAccountTitle');
             expect(presentation?.banner.body).toBe('session.usageLimitRecovery.switchedAccountBody');
             expect(presentation?.banner.primaryAction.kind).toBe('resume_now');
-            expect(presentation?.banner.resetCountdown).toBeUndefined();
+            expect(presentation?.banner.quotaWait).toBeUndefined();
             expect(presentation?.banner.secondaryActions.map((action) => action.kind)).not.toContain('check_now');
         });
 
@@ -1209,7 +1240,7 @@ describe('sessionUsageLimitRecoveryPresentation', () => {
 
             expect(presentation?.banner.title).toBe('session.usageLimitRecovery.title');
             expect(presentation?.banner.primaryAction.kind).not.toBe('resume_now');
-            expect(presentation?.banner.resetCountdown).toBeDefined();
+            expect(presentation?.banner.quotaWait).toBeDefined();
         });
     });
 });

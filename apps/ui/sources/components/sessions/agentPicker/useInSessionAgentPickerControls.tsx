@@ -324,7 +324,10 @@ export type InSessionAgentPickerControls = Readonly<{
      */
     setArmedContinuationConnectedServices: (connectedServices: ConnectedServiceBindingsV1) => void;
     /** Spends the matching live and persisted submission once canonical custody consumes it. */
-    clearArmedContinuationSubmissionIfCurrent: (submission: SessionArmedAgentContinuationSubmission) => boolean;
+    clearArmedContinuationSubmissionIfCurrent: (
+        submission: SessionArmedAgentContinuationSubmission,
+        armDisposition?: 'clear' | 'keep',
+    ) => void;
     /** Captures the exact canonical user-message request before transition dispatch. */
     recordArmedContinuationSubmission: (submission: SessionArmedAgentContinuationSubmission) => boolean;
     /**
@@ -626,24 +629,28 @@ export function useInSessionAgentPickerControls(
         persistArmedContinuation(null);
     }, [persistArmedContinuation]);
 
-    // Custody spends both projections of the same submission, even before the
-    // target metadata arrives. Ordinary disarming retains submitted custody;
-    // this compare-clear is its sole spending owner and preserves a newer arm.
+    // Settle both projections of the issued submission. A definitive refusal
+    // releases its input snapshot while keeping the choice available to edit.
     const clearArmedContinuationSubmissionIfCurrent = React.useCallback((
         expected: SessionArmedAgentContinuationSubmission,
-    ): boolean => {
+        armDisposition: 'clear' | 'keep' = 'clear',
+    ): void => {
         const persisted = draftSessionId === null
             ? undefined
             : readPersistedArmedContinuation(accountScope, draftSessionId);
         const persistedMatches = persisted?.submission?.localId === expected.localId;
-        const liveMatches = armed?.submission?.localId === expected.localId;
-        if (!persistedMatches && !liveMatches) return false;
+        const settle = (current: ArmedAgentContinuation): ArmedAgentContinuation | null => {
+            if (armDisposition === 'clear') return null;
+            const { submission: _submission, ...choice } = current;
+            return choice;
+        };
         if (persistedMatches && draftSessionId !== null) {
-            clearPersistedArmedContinuation(accountScope, draftSessionId);
+            const next = settle(persisted);
+            if (next) writePersistedArmedContinuation(accountScope, draftSessionId, next);
+            else clearPersistedArmedContinuation(accountScope, draftSessionId);
         }
-        setArmed((current) => current?.submission?.localId === expected.localId ? null : current);
-        return true;
-    }, [accountScope, armed?.submission?.localId, draftSessionId]);
+        setArmed((current) => current?.submission?.localId === expected.localId ? settle(current) : current);
+    }, [accountScope, draftSessionId]);
 
     // The submission identity for the armed choice, derived from the choice
     // itself rather than minted at whichever affordance established it.

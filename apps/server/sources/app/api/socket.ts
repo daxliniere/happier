@@ -9,6 +9,8 @@ import { Server, Socket } from "socket.io";
 import { log } from "@/utils/logging/log";
 import { auth } from "@/app/auth/auth";
 import { decrementWebSocketConnection, incrementWebSocketConnection, websocketEventsCounter } from "../monitoring/metrics2";
+import { linkSignInToMachine } from "@/app/auth/signIn/machineSignIn";
+import { isSignInCurrent, readSignIn } from "@/app/auth/signIn/signIn";
 import { enforceLoginEligibility } from "@/app/auth/enforceLoginEligibility";
 import { usageHandler } from "./socket/usageHandler";
 import { rpcHandler } from "./socket/rpcHandler";
@@ -19,7 +21,7 @@ import { machineTransferHandler } from "./socket/machineTransferHandler";
 import { artifactUpdateHandler } from "./socket/artifactUpdateHandler";
 import { accessKeyHandler } from "./socket/accessKeyHandler";
 import { getSocketRooms } from "./socketRooms";
-import { CONNECTED_SERVICE_READER_SUPPORT_SOCKET_AUTH_FIELD, readConnectedServiceReaderSupport } from "@happier-dev/protocol";
+import { CONNECTED_SERVICE_READER_SUPPORT_SOCKET_AUTH_FIELD, readConnectedServiceReaderSupport, SESSION_UPDATE_INTEREST_SOCKET_AUTH_FIELD, LIVE_TRANSCRIPT_DISABLED_SOCKET_AUTH_FIELD } from "@happier-dev/protocol";
 import {
     SOCKET_RPC_DEFAULT_MAX_HTTP_BUFFER_BYTES,
     SOCKET_RPC_PING_INTERVAL_MS,
@@ -40,7 +42,7 @@ import { describeLoggableError } from "@/utils/logging/describeLoggableError";
 import { registerSessionRuntimeActivitySnapshotSocketEvent } from "@/app/session/runtimeActivity/socketEvents";
 import { publishSessionPublisherLifecycleUpdate } from "@/app/session/runtimeActivity/publishPublisherLifecycleUpdate";
 import { registerUiFocusSocketEvent } from "./socket/registerUiFocusSocketEvent";
-import { readHappierSocketData } from "./socket/socketData";
+import { readHappierSocketData, type HappierSocketData } from "./socket/socketData";
 import { registerReleasedUiV021SessionEndSocketEvent } from "@/app/session/compatibility/registerReleasedUiV021SessionEndSocketEvent";
 
 export const DEFAULT_SOCKET_MAX_HTTP_BUFFER_SIZE = SOCKET_RPC_DEFAULT_MAX_HTTP_BUFFER_BYTES;
@@ -85,6 +87,16 @@ export function emitSocketPlannedRestart(
         ? Math.floor(retryAfterMs)
         : DEFAULT_SOCKET_PLANNED_RESTART_RETRY_AFTER_MS;
     io.emit('server:restarting', { retryAfterMs: normalizedRetryAfterMs });
+}
+
+async function isSocketStillAllowed(socketData: HappierSocketData, connection: ClientConnection): Promise<boolean> {
+    if (!socketData.signIn || !(await isSignInCurrent(db, socketData.signIn))) return false;
+    if (connection.connectionType !== 'machine-scoped') return true;
+    const machine = await db.machine.findFirst({
+        where: { accountId: connection.userId, id: connection.machineId },
+        select: { revokedAt: true },
+    });
+    return machine !== null && machine.revokedAt === null;
 }
 
 export function startSocket(app: Fastify) {
@@ -173,11 +185,13 @@ export function startSocket(app: Fastify) {
             return next(rejectSocket({ statusCode: 401, error: 'invalid-token' }));
         }
 
-        const eligibility = await enforceLoginEligibility({ accountId: verified.userId, env: process.env });
+        const signIn = readSignIn(verified);
+        const eligibility = await enforceLoginEligibility({ accountId: verified.userId, env: process.env, signIn });
         if (!eligibility.ok) {
             return next(rejectSocket({
                 statusCode: eligibility.statusCode,
-                error: eligibility.error,
+                // Clients already know this answer: they stop retrying and ask the person to sign in.
+                error: eligibility.error === 'sign-in-ended' ? 'invalid-token' : eligibility.error,
                 ...(eligibility.error === 'provider-required' ? { provider: eligibility.provider } : {}),
             }));
         }
@@ -218,6 +232,21 @@ export function startSocket(app: Fastify) {
                     ).owner,
                 }));
             }
+
+            // Linked only once this socket owns the Machine: a refused claim leaves no trace of the sign-in on it.
+            const releaseClaim = () => machineSocketOwnershipRegistry.releaseOwner({
+                accountId: verified.userId,
+                machineId: machineId!,
+                socketId: socket.id,
+            });
+            const linked = await linkSignInToMachine(signIn, machineId!).catch(async (error: unknown) => {
+                await releaseClaim();
+                throw error;
+            });
+            if (!linked) {
+                await releaseClaim();
+                return next(rejectSocket({ statusCode: 401, error: 'invalid-token' }));
+            }
         }
 
         if (clientType === 'session-scoped' && sessionId) {
@@ -233,6 +262,7 @@ export function startSocket(app: Fastify) {
         }
 
         socketData.userId = verified.userId;
+        socketData.signIn = signIn;
         socketData.clientType = clientType;
         socketData.clientPurpose = clientPurpose;
         socketData.sessionId = sessionId;
@@ -320,24 +350,37 @@ export function startSocket(app: Fastify) {
                 machineId
             };
         } else {
+            const interest: unknown = socket.handshake.auth[SESSION_UPDATE_INTEREST_SOCKET_AUTH_FIELD];
             connection = {
                 connectionType: 'user-scoped',
                 socket,
-                userId
+                userId,
+                ...(clientType === 'user-scoped' && typeof interest === 'string' && interest.trim() && interest === interest.trim()
+                    ? { sessionUpdateInterest: interest }
+                    : {}),
+                ...(clientType === 'user-scoped' && socket.handshake.auth[LIVE_TRANSCRIPT_DISABLED_SOCKET_AUTH_FIELD] === true
+                    ? { liveTranscriptDisabled: true }
+                    : {}),
             };
         }
         eventRouter.addConnection(userId, connection);
         incrementWebSocketConnection(connection.connectionType);
 
-        // Join Socket.IO rooms for multi-process fanout (Phase 5).
-        // Note: we keep the existing in-memory routing for now; rooms are a forward-compat hook.
+        // Join Socket.IO rooms for multi-process fanout.
         socket.join(getSocketRooms({
-            userId,
+            ...connection,
             clientType: metadata.clientType,
-            sessionId,
-            machineId,
             connectedServiceIds: socketData.connectedServiceIds,
+            terminalSignInId: socketData.signIn?.terminalSignInId,
         }));
+        // The handshake check ran before the join, so a sign-out in between found no socket to close.
+        void isSocketStillAllowed(socketData, connection).catch((error) => {
+            log({ module: 'websocket', level: 'warn', userId, error: describeLoggableError(error) },
+                'Failed to confirm the sign-in after connecting; closing the socket');
+            return false;
+        }).then((allowed) => {
+            if (!allowed) socket.disconnect(true);
+        });
 
         // Broadcast daemon online status
         if (connection.connectionType === 'machine-scoped') {

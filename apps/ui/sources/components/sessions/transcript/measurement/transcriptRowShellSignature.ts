@@ -1,3 +1,4 @@
+import { transcriptMessageRowOwnsId } from '@/components/sessions/transcript/thinking/thinkingGroupRows';
 import { resolvePendingMessageDisplayText } from '@/components/sessions/pending/pendingMessageDisplayText';
 import type { ChatListItem } from '@/components/sessions/chatListItems';
 import type { TranscriptTurn } from '@/components/sessions/transcript/turnGrouping/buildTranscriptTurns';
@@ -54,10 +55,7 @@ export function resolveTranscriptItemActiveThinkingMessageId(
 ): string | null {
     if (!activeThinkingMessageId) return null;
     if (item.kind === 'message') {
-        if (item.messageId === activeThinkingMessageId) return activeThinkingMessageId;
-        return item.thinkingGroupMessageIds?.includes(activeThinkingMessageId) === true
-            ? item.messageId
-            : null;
+        return transcriptMessageRowOwnsId(item, activeThinkingMessageId) ? item.messageId : null;
     }
     if (item.kind === 'turn') {
         return turnContainsMessageId(item.turn, activeThinkingMessageId) ? activeThinkingMessageId : null;
@@ -119,6 +117,12 @@ export function buildTranscriptRowShellSignature(params: Readonly<{
      * that answers this question. Rows other than `action-draft` never call it.
      */
     resolveActionDraftFieldOptions: ResolveSessionActionFieldOptions;
+    /**
+     * Whether an agent reply's suggested-reply buttons are hidden because the user answered. The
+     * buttons collapse without a content write, so an offscreen row needs this to drop the height it
+     * was measured at while they showed.
+     */
+    resolveSuggestedRepliesAnswered: (message: Message) => boolean;
     resolveThinkingExpanded: (messageId: string) => boolean;
     sessionActive: boolean;
     widthBucket: string;
@@ -141,8 +145,8 @@ export function buildTranscriptRowShellSignature(params: Readonly<{
     if (item.kind === 'message') {
         const message = params.getMessageById(item.messageId);
         const rowState = resolveMessageRowState({
-            activeThinkingMessageId: params.activeThinkingMessageId,
-            isLatestCommittedActivity: item.messageId === params.latestCommittedActivityKey,
+            activeThinkingMessageId: resolveTranscriptItemActiveThinkingMessageId(item, params.activeThinkingMessageId),
+            isLatestCommittedActivity: transcriptMessageRowOwnsId(item, params.latestCommittedActivityKey),
             message,
             sessionActive: params.sessionActive,
         });
@@ -153,19 +157,24 @@ export function buildTranscriptRowShellSignature(params: Readonly<{
             // rows that can actually grow; `resolveMessageRowState` owns the decision.
             structuralKey: TRANSCRIPT_GROWING_ROW_STATES.has(rowState)
                 ? buildGrowingMessageShellStructuralKey(item.messageId)
-                : (item.thinkingGroupMessageIds ?? [item.messageId])
-                    .map((messageId) => buildMessageShellStructuralKey(
+                : item.thinkingGroupMessageIds
+                    ? item.thinkingGroupMessageIds.map((messageId) => buildMessageShellStructuralKey(
                         messageId,
-                        params.getMessageById(messageId),
+                        messageId === item.messageId ? message : params.getMessageById(messageId),
                         params.getMessageRevisionById(messageId),
-                    ))
-                    .join('|'),
+                    )).join('|')
+                    : buildMessageShellStructuralKey(item.messageId, message, params.getMessageRevisionById(item.messageId)),
             expansionKey: [
                 'tools:none',
                 buildThinkingExpansionKey({
                     getMessageById: params.getMessageById,
                     messageIds: [item.messageId],
                     resolveThinkingExpanded: params.resolveThinkingExpanded,
+                }),
+                buildSuggestedRepliesExpansionKey({
+                    getMessageById: params.getMessageById,
+                    messageIds: [item.messageId],
+                    resolveSuggestedRepliesAnswered: params.resolveSuggestedRepliesAnswered,
                 }),
             ].join('|'),
             rowState,
@@ -302,6 +311,11 @@ export function buildTranscriptRowShellSignature(params: Readonly<{
                     getMessageById: params.getMessageById,
                     messageIds,
                     resolveThinkingExpanded: params.resolveThinkingExpanded,
+                }),
+                buildSuggestedRepliesExpansionKey({
+                    getMessageById: params.getMessageById,
+                    messageIds,
+                    resolveSuggestedRepliesAnswered: params.resolveSuggestedRepliesAnswered,
                 }),
             ].join('|'),
             rowState: hasToolProgress
@@ -889,6 +903,18 @@ function buildThinkingExpansionKey(params: Readonly<{
     });
     if (thinkingIds.length === 0) return 'thinking:none';
     return `thinking:${thinkingIds.map((messageId) => `${messageId}:${params.resolveThinkingExpanded(messageId) ? 'expanded' : 'collapsed'}`).join(',')}`;
+}
+
+function buildSuggestedRepliesExpansionKey(params: Readonly<{
+    getMessageById: (messageId: string) => Message | null;
+    messageIds: readonly string[];
+    resolveSuggestedRepliesAnswered: (message: Message) => boolean;
+}>): string {
+    const answeredIds = params.messageIds.filter((messageId) => {
+        const message = params.getMessageById(messageId);
+        return message !== null && params.resolveSuggestedRepliesAnswered(message);
+    });
+    return answeredIds.length === 0 ? 'replies:none' : `replies:answered:${answeredIds.join(',')}`;
 }
 
 function buildStableJsonSignature(value: unknown): string {

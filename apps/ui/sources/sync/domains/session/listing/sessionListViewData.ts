@@ -55,6 +55,7 @@ export type SessionListViewItem =
         session: SessionListRenderableSession;
         section?: 'active' | 'inactive';
         groupKey?: string;
+        pathlessProjectHeader?: Extract<SessionListViewItem, { type: 'header' }>;
         groupKind?: 'active' | 'date' | 'project' | 'pinned' | 'attention' | 'working' | 'shared' | 'folder';
         /**
          * The group the unprojected source list files this row under, kept only when a placement (pinned,
@@ -323,9 +324,11 @@ function pushProjectGroupsToList(params: Readonly<{
             ...params.serverScopeMeta,
         };
 
-        // Path-less groups keep their header too: a stored workspace label is applied to it afterwards,
-        // and the renderer hides the header while it still has neither a label nor a title.
-        params.listData.push(projectHeader);
+        // A path-less group has no heading of its own: its rows carry the candidate header, and the
+        // organization join emits it once a stored workspace label gives it a name.
+        if (hasGroupHeader) {
+            params.listData.push(projectHeader);
+        }
 
         group.sessions.forEach((session) => {
             const checkout = group.workspacesBySessionId.get(session.id)!;
@@ -339,6 +342,7 @@ function pushProjectGroupsToList(params: Readonly<{
                 section: resolveSectionForSession(params.section, session),
                 groupKey,
                 groupKind: 'project',
+                ...(!hasGroupHeader ? { pathlessProjectHeader: projectHeader } : {}),
                 variant: hasGroupHeader && checkout.pathKey === group.workspaceRootPath ? 'no-path' : 'default',
                 workspace: workspace ?? undefined,
                 ...params.serverScopeMeta,

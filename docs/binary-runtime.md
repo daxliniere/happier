@@ -90,15 +90,18 @@ empty `PATH` prevents executable resolution. Only POSIX recipes prepend user
 install directories. Windows recipes declare `powershell.exe` in the shared
 provider catalog, which also supplies the copyable installation guidance.
 
-In current development source, managed Codex archives retain the shared extractor's
-path, link, entry-count, checksum, and decompression protections. The provider
-catalog allows 384 MiB per file and 512 MiB across all archive files, including
-members that are not published into the managed runtime. The digest-verified
-Windows x64 `rust-v0.163.0` archive expands to 465,689,987 bytes and therefore
-exceeds the previous 384 MiB total. Extraction failures preserve the previous
-managed runtime. The shared extractor's `archive-expanded-byte-limit` failure is
-carried through install/update responses so the Updates UI can show localized
-upgrade guidance while keeping raw diagnostics behind View log.
+In current development source, the managed OpenAI Codex installer checks the
+release archive against the publisher's required SHA-256 digest before extraction.
+The Windows x64 `rust-v0.174.0` package expands to 565,929,185 bytes, including a
+377,832,240-byte `codex.exe` (#660). The Codex catalog opts into a policy
+without absolute archive, per-file or expanded-byte ceilings so larger official
+packages can install. Path, link, entry-count and compression-ratio protections
+still apply to the entire archive. The extractor writes only the runtime files
+declared in the provider catalog. Extraction uses scratch space and promotion
+follows validation, so a failed extraction leaves the previous managed runtime
+intact. Other managed tools retain their existing extraction policies. The
+Updates UI explains `archive-expanded-byte-limit` and keeps raw diagnostics behind
+View log.
 
 In current development source, Pi's vendor-managed launcher is a system-install candidate
 in the shared provider resolver: `PI_CODING_AGENT_DIR/bin/pi`, then `~/.pi/agent/bin/pi`,
@@ -639,6 +642,10 @@ disabled. The canonical Bun compiler defaults disable bunfig autoloading for sta
 migration executables, so a working directory cannot inject a preload before startup.
 Both custom Bun build adapters consume the same defaults.
 
+The server compiler embeds `pglite.data` and `pglite.wasm` from the server workspace's
+resolved PGlite package. Both the server and its migration executable use that compiler.
+PGlite reads these files beside its bundled JavaScript inside Bun's virtual filesystem.
+
 Binary artifact finalization projects native dependencies from the requested artifact target,
 not the build host: ONNX Runtime Node retains its target OS/architecture directory with all
 support libraries, and PTY packages retain target prebuilds plus source-built Release/Debug
@@ -686,7 +693,8 @@ passes on both Bun 1.4.2 and the bundled 1.4.4, so it cannot show the issue is f
 not been re-checked on 1.4.4. Module-load success
 therefore cannot establish backend usability. Re-enable native POSIX selection
 only after the bundled runtime passes interactive input/output and cleanup checks.
-The relay requires Python 3, applies the initial window size, and reports
+The relay requires Python 3. It sets the child's `TERM` from the requested PTY
+name when provided, applies the initial window size, and reports
 `terminal_resize_unavailable` for subsequent resizes. Node-hosted and Windows
 backend selection are unchanged.
 

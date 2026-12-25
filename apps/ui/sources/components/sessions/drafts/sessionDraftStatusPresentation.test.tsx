@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { renderScreen } from '@/dev/testkit';
 import { t } from '@/text';
@@ -32,10 +32,17 @@ describe('sessionDraftStatusPresentation', () => {
         expect(resolveSessionDraftStatusKey('conflict')).toBe('sessionDrafts.status.conflict');
     });
 
-    it('makes the error badge open its details only when the repository can explain the failure', () => {
-        expect(buildSessionDraftSyncStatusBadge('error', { readErrorReason: () => 'storage' })?.renderPopover).toEqual(expect.any(Function));
+    it('reads the repository reason only when the error badge opens', () => {
+        const readErrorReason = vi.fn(() => 'storage' as const);
+        const badge = buildSessionDraftSyncStatusBadge('error', { readErrorReason });
+        const context = { anchorRef: { current: null }, onRequestClose: vi.fn() };
+
+        expect(badge?.renderPopover?.({ ...context, open: false })).toBeNull();
+        expect(readErrorReason).not.toHaveBeenCalled();
+        expect(badge?.renderPopover?.({ ...context, open: true })).toBeTruthy();
+        expect(readErrorReason).toHaveBeenCalledOnce();
         expect(buildSessionDraftSyncStatusBadge('error')?.renderPopover).toBeUndefined();
-        expect(buildSessionDraftSyncStatusBadge('offline', { readErrorReason: () => 'storage' })?.renderPopover).toBeUndefined();
+        expect(buildSessionDraftSyncStatusBadge('offline', { readErrorReason })?.renderPopover).toBeUndefined();
     });
 
     it.each(['storage', 'encryption'] as const)('explains a %s failure in selectable text', async (reason) => {

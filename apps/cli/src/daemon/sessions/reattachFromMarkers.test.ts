@@ -347,7 +347,7 @@ describe('reattachTrackedSessionsFromMarkers', () => {
     expect(removeSessionMarker).not.toHaveBeenCalledWith(marker.pid);
   });
 
-  it('does not probe or destroy a dead legacy terminal attachment during startup reconstruction', async () => {
+  it.each(['ESRCH', 'EPERM'])('fences unrecovered runners and leaves legacy attachments untouched at startup (%s)', async (code) => {
     const marker = {
       pid: 43215,
       happySessionId: 'session-dead-terminal-dead-runner',
@@ -386,7 +386,7 @@ describe('reattachTrackedSessionsFromMarkers', () => {
     } });
     mockHappyProcessesForDiscovery([]);
     vi.spyOn(process, 'kill').mockImplementation(() => {
-      throw Object.assign(new Error('ESRCH'), { code: 'ESRCH' });
+      throw Object.assign(new Error(code), { code });
     });
 
     const result = await reattachTrackedSessionsFromMarkers({
@@ -395,7 +395,7 @@ describe('reattachTrackedSessionsFromMarkers', () => {
     });
 
     expect(result.orphanedDeadDaemonSessions).toEqual([]);
-    expect(result.unresolvedTerminalHostSessionIds).toEqual(['session-dead-terminal-dead-runner']);
+    expect(result.unresolvedTerminalHostSessionIds).toEqual([marker.happySessionId]);
     expect(adapter.evaluateLiveness).not.toHaveBeenCalled();
     expect(adapter.dispose).not.toHaveBeenCalled();
     expect(removeTerminalAttachmentInfo).not.toHaveBeenCalled();
@@ -825,7 +825,7 @@ describe('reattachTrackedSessionsFromMarkers', () => {
         pid: 12345,
         daemonOwnershipEnvironmentVariables: currentOwnershipEnvironment(),
         type: 'daemon-spawned-session',
-        cwd: '/tmp/project',
+        cwd: '/tmp/project ',
         environmentVariables: {
           CLAUDE_CONFIG_DIR: '/tmp/claude-config',
         },
@@ -846,7 +846,7 @@ describe('reattachTrackedSessionsFromMarkers', () => {
             pid: 12345,
             daemonOwnershipEnvironmentVariables: currentOwnershipEnvironment(),
             type: 'daemon-spawned-session',
-            cwd: '/tmp/project',
+            cwd: '/tmp/project ',
             environmentVariables: {
               CLAUDE_CONFIG_DIR: '/tmp/claude-config',
             },
@@ -864,7 +864,7 @@ describe('reattachTrackedSessionsFromMarkers', () => {
         pid: 12345,
         vendorResumeId: 'vendor-1',
         spawnOptions: {
-          directory: '/tmp/project',
+          directory: '/tmp/project ',
           backendTarget: { kind: 'builtInAgent', agentId: 'opencode' },
           resume: 'vendor-1',
           environmentVariables: {
@@ -880,14 +880,14 @@ describe('reattachTrackedSessionsFromMarkers', () => {
       pid: 12345,
       happySessionId: 'session-123',
       startedBy: 'daemon',
-      cwd: '/tmp/project',
+      cwd: '/tmp/project ',
       processCommandHash:
         'hash:/home/guest/.happier/cli-preview/current/happier opencode --happy-starting-mode remote --started-by daemon --resume vendor-1 --existing-session session-123',
       processCommand:
         '/home/guest/.happier/cli-preview/current/happier opencode --happy-starting-mode remote --started-by daemon --resume vendor-1 --existing-session session-123',
       respawn: {
         version: 1,
-        directory: '/tmp/project',
+        directory: '/tmp/project ',
         backendTarget: { kind: 'builtInAgent', agentId: 'opencode' },
         resume: 'vendor-1',
         environmentVariables: {

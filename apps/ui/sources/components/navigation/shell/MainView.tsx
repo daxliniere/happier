@@ -302,7 +302,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
     pathname: string;
 }>) {
     const { theme } = useUnistyles();
-    const { storageKind } = useSessionListStorageKind();
+    const { storageFilter } = useSessionListStorageKind();
     const router = useRouter();
     const resolveNewSessionOrdinaryEntryRoute = useResolveNewSessionOrdinaryEntryRoute();
     const activeSessionId = React.useMemo(() => readSessionIdFromPathname(pathname), [pathname]);
@@ -319,7 +319,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
         sessionListViewData,
         visibleSessionCount,
         hasHiddenInactiveSessions,
-    } = useVisibleSessionListPaneState(storageKind, {
+    } = useVisibleSessionListPaneState(storageFilter, {
         activeSessionId,
         sessionListSurfaceDataActive: surfaceOwnership.dataActive,
     });
@@ -368,7 +368,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
             <View style={styles.sidebarContainer}>
                 <View style={styles.sidebarContentContainer}>
                     <SessionsListContent
-                        storageKind={storageKind}
+                        storageKind={storageFilter}
                         data={sessionListViewData}
                         pathname={pathname}
                         surfaceOwnership={surfaceOwnership}

@@ -162,6 +162,16 @@ function buildDirectSessionMetadata(
   };
 }
 
+type CodexSessionIdPublication = {
+  value: string | null;
+  fingerprint?: string | null;
+  inFlight?: Promise<void>;
+  /** Last identity the metadata owner acknowledged; a failed write rolls back to it. */
+  acknowledged?: Readonly<{ value: string; fingerprint: string }>;
+  nativeLogSessionId?: string | null;
+  nativeLogPath?: string | null;
+};
+
 type UpdateCodexSessionIdMetadataParams = {
   getCodexThreadId: () => string | null;
   backendMode?: CodexBackendMode | null;
@@ -169,17 +179,10 @@ type UpdateCodexSessionIdMetadataParams = {
   codexHome?: string | null;
   activeServerDir?: string | null;
   processEnv?: NodeJS.ProcessEnv;
-  codexSessionLogPath?: string | null;
-  resolveNativeSessionLogPath?: boolean;
   updateHappySessionMetadata: (updater: (metadata: Metadata) => Metadata) => Promise<void> | void;
   getMetadataSnapshot?: () => Metadata | null;
   operation?: 'create' | 'resume';
-  lastPublished: {
-    value: string | null;
-    fingerprint?: string | null;
-    nativeLogSessionId?: string | null;
-    nativeLogPath?: string | null;
-  };
+  lastPublished: CodexSessionIdPublication;
 };
 
 function buildUpdatedCodexSessionMetadata(
@@ -198,9 +201,8 @@ function buildUpdatedCodexSessionMetadata(
       delete nextMetadata.agentRuntimeDescriptorV1;
     }
   }
-  if (params.codexSessionLogPath) {
-    nextMetadata.codexSessionLogPath = params.codexSessionLogPath;
-  } else if (normalizeOptionalString(metadata.codexSessionId) !== sessionId) {
+  // The log path belongs to one native session; publishCodexSessionIdMetadata records the new one.
+  if (normalizeOptionalString(metadata.codexSessionId) !== sessionId) {
     delete nextMetadata.codexSessionLogPath;
   }
 
@@ -263,30 +265,16 @@ async function updateCodexSessionIdMetadata(params: UpdateCodexSessionIdMetadata
   const backendMode = normalizeCodexBackendMode(params.backendMode);
   if (!next) return;
 
-  const codexSessionLogPath = params.resolveNativeSessionLogPath
-    ? (params.lastPublished.nativeLogSessionId === next && params.lastPublished.nativeLogPath
-      ? params.lastPublished.nativeLogPath
-      : await resolveCodexNativeSessionLogPath({
-        vendorResumeId: next,
-        codexHome: params.codexHome,
-        env: params.processEnv,
-      }))
-    : params.codexSessionLogPath;
-  if (params.resolveNativeSessionLogPath) {
-    params.lastPublished.nativeLogSessionId = codexSessionLogPath ? next : null;
-    params.lastPublished.nativeLogPath = codexSessionLogPath ?? null;
-  }
-  const metadataParams = { ...params, codexSessionLogPath };
-
-  const directSource = resolveCodexDirectSource(metadataParams);
+  const directSource = resolveCodexDirectSource(params);
   const publishFingerprint = JSON.stringify({
     backendMode,
     transcriptStorage: params.transcriptStorage ?? null,
     source: directSource,
-    ...(params.resolveNativeSessionLogPath ? { codexSessionLogPath: codexSessionLogPath ?? null } : {}),
   });
 
-  if (params.lastPublished.value === next && (params.lastPublished.fingerprint ?? null) === publishFingerprint) return;
+  if (params.lastPublished.value === next && (params.lastPublished.fingerprint ?? null) === publishFingerprint) {
+    return params.lastPublished.inFlight;
+  }
   if (params.operation === 'resume' && params.getMetadataSnapshot) {
     let metadataSnapshot: Metadata | null = null;
     try {
@@ -294,33 +282,68 @@ async function updateCodexSessionIdMetadata(params: UpdateCodexSessionIdMetadata
     } catch {
       // A snapshot read cannot prove durability. Fall through to the acknowledged write.
     }
-    if (metadataSnapshot && isPersistedCodexPublicationEquivalent(metadataSnapshot, next, metadataParams)) {
+    if (metadataSnapshot && isPersistedCodexPublicationEquivalent(metadataSnapshot, next, params)) {
       params.lastPublished.value = next;
       params.lastPublished.fingerprint = publishFingerprint;
+      params.lastPublished.acknowledged = { value: next, fingerprint: publishFingerprint };
+      delete params.lastPublished.inFlight;
       return;
     }
   }
-  const prev = params.lastPublished.value;
-  const prevFingerprint = params.lastPublished.fingerprint ?? null;
   params.lastPublished.value = next;
   params.lastPublished.fingerprint = publishFingerprint;
 
+  const publication = (async () => {
+    await params.updateHappySessionMetadata(metadata => buildUpdatedCodexSessionMetadata(metadata, next, params));
+  })();
+  params.lastPublished.inFlight = publication;
   try {
-    await params.updateHappySessionMetadata((metadata) => {
-      return buildUpdatedCodexSessionMetadata(metadata, next, metadataParams);
-    });
+    await publication;
+    params.lastPublished.acknowledged = { value: next, fingerprint: publishFingerprint };
   } catch (error) {
-    // Revert optimistic publish so future calls can retry.
-    if (params.lastPublished.value === next) {
-      params.lastPublished.value = prev;
-      params.lastPublished.fingerprint = prevFingerprint;
+    // Revert the optimistic publish to the last acknowledged identity so future calls retry.
+    if (params.lastPublished.inFlight === publication) {
+      params.lastPublished.value = params.lastPublished.acknowledged?.value ?? null;
+      params.lastPublished.fingerprint = params.lastPublished.acknowledged?.fingerprint ?? null;
     }
     throw error;
+  } finally {
+    if (params.lastPublished.inFlight === publication) delete params.lastPublished.inFlight;
   }
 }
 
 export function maybeUpdateCodexSessionIdMetadata(params: UpdateCodexSessionIdMetadataParams): void {
   void updateCodexSessionIdMetadata(params).catch(() => undefined);
+}
+
+/** Follows the identity write: log discovery reads the disk and must never delay publishing the session id. */
+async function publishCodexNativeSessionLogPath(params: Readonly<{
+  session: Readonly<{
+    updateMetadata: (updater: (metadata: Metadata) => Metadata) => Promise<void> | void;
+    getMetadataSnapshot?: () => Metadata | null;
+  }>;
+  sessionId: string;
+  getCodexThreadId: () => string | null;
+  codexHome?: string | null;
+  processEnv?: NodeJS.ProcessEnv;
+  lastPublished: CodexSessionIdPublication;
+}>): Promise<void> {
+  const { sessionId, lastPublished } = params;
+  if (lastPublished.nativeLogSessionId === sessionId && lastPublished.nativeLogPath) return;
+  const logPath = await resolveCodexNativeSessionLogPath({
+    vendorResumeId: sessionId,
+    codexHome: params.codexHome,
+    env: params.processEnv,
+  });
+  if (!logPath || normalizeOptionalString(params.getCodexThreadId()) !== sessionId) return;
+  const snapshot = params.session.getMetadataSnapshot?.();
+  if (snapshot?.codexSessionId !== sessionId || snapshot.codexSessionLogPath !== logPath) {
+    await params.session.updateMetadata(metadata => metadata.codexSessionId === sessionId
+      ? { ...metadata, codexSessionLogPath: logPath }
+      : metadata);
+  }
+  lastPublished.nativeLogSessionId = sessionId;
+  lastPublished.nativeLogPath = logPath;
 }
 
 export async function publishCodexSessionIdMetadata(params: {
@@ -335,7 +358,7 @@ export async function publishCodexSessionIdMetadata(params: {
   codexHome?: string | null;
   activeServerDir?: string | null;
   processEnv?: NodeJS.ProcessEnv;
-  lastPublished: { value: string | null; fingerprint?: string | null };
+  lastPublished: CodexSessionIdPublication;
 }): Promise<void> {
   await updateCodexSessionIdMetadata({
     getCodexThreadId: params.getCodexThreadId,
@@ -345,7 +368,6 @@ export async function publishCodexSessionIdMetadata(params: {
     activeServerDir: params.activeServerDir,
     processEnv: params.processEnv,
     operation: params.operation,
-    resolveNativeSessionLogPath: true,
     getMetadataSnapshot: params.session.getMetadataSnapshot
       ? () => params.session.getMetadataSnapshot?.() ?? null
       : undefined,
@@ -353,6 +375,7 @@ export async function publishCodexSessionIdMetadata(params: {
     lastPublished: params.lastPublished,
   });
   const sessionId = normalizeOptionalString(params.getCodexThreadId());
+  if (sessionId) await publishCodexNativeSessionLogPath({ ...params, sessionId });
   const snapshot = params.session.getMetadataSnapshot?.();
   if (!sessionId || snapshot?.codexSessionId !== sessionId) return;
   const observations = await readCodexNativeSessionAliases({

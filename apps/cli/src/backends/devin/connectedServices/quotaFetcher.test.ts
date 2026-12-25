@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { buildConnectedServiceCredentialRecord, type ProviderAccountUsageSnapshotV1 } from '@happier-dev/protocol';
+import { buildConnectedServiceCredentialRecord } from '@happier-dev/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createDevinQuotaFetcher, mapDevinUserStatusToQuotaSnapshot } from './quotaFetcher';
@@ -64,6 +64,23 @@ describe('mapDevinUserStatusToQuotaSnapshot', () => {
     const snapshot = mapDevinUserStatusToQuotaSnapshot({ raw, now: 1, staleAfterMs: 60_000 });
     expect(snapshot?.meters.map((meter) => meter.meterId)).toEqual(['weekly']);
   });
+
+  it('reads a quota whose percent was omitted but whose reset is present as exhausted', () => {
+    // Devin's response follows proto3 JSON and leaves zero-valued fields out.
+    const raw = userStatusResponse();
+    const planStatus = raw.userStatus.planStatus as Record<string, unknown>;
+    delete planStatus.dailyQuotaRemainingPercent;
+    delete planStatus.weeklyQuotaRemainingPercent;
+
+    expect(mapDevinUserStatusToQuotaSnapshot({ raw, now: 1_000, staleAfterMs: 300_000 })?.meters).toMatchObject([
+      { meterId: 'daily', remainingPct: 0, isExhausted: true },
+      { meterId: 'weekly', remainingPct: 0, isExhausted: true },
+    ]);
+
+    delete planStatus.dailyQuotaResetAtUnix;
+    delete planStatus.weeklyQuotaResetAtUnix;
+    expect(mapDevinUserStatusToQuotaSnapshot({ raw, now: 1_000, staleAfterMs: 300_000 })?.meters).toEqual([]);
+  });
 });
 
 describe('createDevinQuotaFetcher', () => {
@@ -79,29 +96,18 @@ describe('createDevinQuotaFetcher', () => {
         'windsurf_api_key = "devin-session-token$test-token"',
         'api_server_url = "https://server.example"',
       ].join('\n'));
-      const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(userStatusResponse()), { status: 200 }));
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify(userStatusResponse()), { status: 200 }));
       vi.stubGlobal('fetch', fetchMock);
       const fetcher = createDevinQuotaFetcher({
-        env: { HAPPIER_DEVIN_CREDENTIALS_PATH: join(root, 'devin', 'credentials.toml') } as NodeJS.ProcessEnv,
+        env: { HOME: root, HAPPIER_DEVIN_CREDENTIALS_PATH: '~/devin/credentials.toml' },
         staleAfterMs: 60_000,
       });
-      const storedSnapshot = {
-        providerId: 'devin',
-        recordKey: { subjectKind: 'account', accountSubjectId: 'user-123' },
-      } as ProviderAccountUsageSnapshotV1;
-      const native = await fetcher.readNativeCredentialForUsage?.({
-        snapshot: storedSnapshot, now: 1_000, signal: new AbortController().signal,
-      });
-
-      expect(native?.record).toMatchObject({
-        serviceId: 'devin', kind: 'token',
-        token: { token: 'devin-session-token$test-token', providerAccountId: 'user-123' },
-      });
-      expect((native?.record.token as { raw?: unknown }).raw).toEqual({ apiServerUrl: 'https://server.example' });
-
-      const snapshot = await fetcher.fetch({ record: native!.record, now: 2_000, signal: new AbortController().signal });
+      const record = await fetcher.readNativeCredentialForUsage?.(1_000);
+      expect(record).not.toBeNull();
+      const snapshot = await fetcher.fetch({ record: record!, now: 2_000, signal: new AbortController().signal });
       expect(fetchMock).toHaveBeenCalledWith('https://server.example/exa.seat_management_pb.SeatManagementService/GetUserStatus', expect.objectContaining({
         method: 'POST',
+        redirect: 'error',
         headers: expect.objectContaining({ 'Connect-Protocol-Version': '1', 'Content-Type': 'application/json' }),
       }));
       const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown[] | undefined)?.[1] && ((fetchMock.mock.calls[0] as unknown[])[1] as RequestInit).body));
@@ -109,15 +115,56 @@ describe('createDevinQuotaFetcher', () => {
         apiKey: 'devin-session-token$test-token',
         ideName: 'devin-cli',
         ideType: 'chisel',
+        ideVersion: expect.stringMatching(/^\d+\.\d+\.\d+$/),
         extensionName: 'chisel',
+        extensionVersion: expect.stringMatching(/^\d+\.\d+\.\d+$/),
       });
-      expect(body.metadata.ideVersion).toMatch(/^3000\./);
-      expect(body.metadata.extensionVersion).toBe(body.metadata.ideVersion);
       expect(snapshot).toMatchObject({ activeAccountId: 'user-123', planLabel: 'Max' });
       expect(snapshot?.meters[1]).toMatchObject({ meterId: 'weekly', remainingPct: 92 });
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it('refuses HTTP and redacts transport and response failures', async () => {
+    const transport = vi.fn(async () => { throw new Error('test-token'); });
+    vi.stubGlobal('fetch', transport);
+    const fetcher = createDevinQuotaFetcher({ env: {}, staleAfterMs: 60_000 });
+    const read = (apiServerUrl: string) => {
+      const credential = buildConnectedServiceCredentialRecord({
+        now: 1, serviceId: 'devin', profileId: 'native', kind: 'token',
+        token: { token: 'test-token', providerAccountId: null, providerEmail: null },
+      });
+      if (credential.kind !== 'token') throw new Error('Expected a token credential');
+      return fetcher.fetch({
+        record: { ...credential, token: { ...credential.token, raw: { apiServerUrl } } },
+        now: 1, signal: new AbortController().signal,
+      });
+    };
+    await expect(read('http://server.example')).rejects.toMatchObject({ quotaFetchErrorCode: 'malformed' });
+    expect(transport).not.toHaveBeenCalled();
+    await expect(read('https://server.example')).rejects.toMatchObject({
+      quotaFetchErrorCode: 'network', message: expect.not.stringContaining('test-token'),
+    });
+    vi.stubGlobal('fetch', async () => new Response('test-token'));
+    await expect(read('https://server.example')).rejects.toMatchObject({
+      quotaFetchErrorCode: 'malformed', message: expect.not.stringContaining('test-token'),
+    });
+  });
+
+  it('exposes the provider retry delay without exposing the response body', async () => {
+    vi.stubGlobal('fetch', async () => new Response('private response', {
+      status: 429, headers: { 'Retry-After': '3600' },
+    }));
+    const fetcher = createDevinQuotaFetcher({ env: {}, staleAfterMs: 60_000 });
+    const record = buildConnectedServiceCredentialRecord({
+      now: 1, serviceId: 'devin', profileId: 'native', kind: 'token',
+      token: { token: 'fixture', providerAccountId: null, providerEmail: null },
+    });
+    await expect(fetcher.fetch({ record, now: 1, signal: new AbortController().signal })).rejects.toMatchObject({
+      quotaFetchErrorCode: 'provider_backoff', retryAfterMs: 3_600_000,
+      message: expect.not.stringContaining('private response'),
+    });
   });
 
   it('classifies an expired Devin session token as an auth failure', async () => {
@@ -130,38 +177,5 @@ describe('createDevinQuotaFetcher', () => {
     await expect(fetcher.fetch({ record, now: 1, signal: new AbortController().signal })).rejects.toMatchObject({
       quotaFetchErrorCode: 'auth_failure', reconnectRequired: true,
     });
-  });
-
-  it('refuses to send the Devin token to a non-HTTPS endpoint', async () => {
-    const fetchMock = vi.fn<typeof fetch>();
-    vi.stubGlobal('fetch', fetchMock);
-    const fetcher = createDevinQuotaFetcher({ env: {} as NodeJS.ProcessEnv, staleAfterMs: 60_000 });
-    const record = buildConnectedServiceCredentialRecord({
-      now: 1, serviceId: 'devin', profileId: 'acct:test', kind: 'token',
-      token: { token: 'devin-session-token$test-token', providerAccountId: 'user-123', providerEmail: null },
-    });
-    const insecureRecord = {
-      ...record,
-      token: { ...record.token!, raw: { apiServerUrl: 'http://server.example' } },
-    } as typeof record;
-
-    await expect(fetcher.fetch({ record: insecureRecord, now: 1, signal: new AbortController().signal })).rejects.toMatchObject({
-      quotaFetchErrorCode: 'missing_auth', reconnectRequired: true,
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  it('does not follow redirects while carrying the Devin token', async () => {
-    const fetchMock = vi.fn<typeof fetch>(async () => new Response(JSON.stringify(userStatusResponse()), { status: 200 }));
-    vi.stubGlobal('fetch', fetchMock);
-    const fetcher = createDevinQuotaFetcher({ env: {} as NodeJS.ProcessEnv, staleAfterMs: 60_000 });
-    const record = buildConnectedServiceCredentialRecord({
-      now: 1, serviceId: 'devin', profileId: 'acct:test', kind: 'token',
-      token: { token: 'devin-session-token$test-token', providerAccountId: 'user-123', providerEmail: null },
-    });
-
-    await fetcher.fetch({ record, now: 1, signal: new AbortController().signal });
-
-    expect((fetchMock.mock.calls[0]?.[1] as RequestInit | undefined)?.redirect).toBe('error');
   });
 });

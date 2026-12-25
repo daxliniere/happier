@@ -61,6 +61,7 @@ export function ProviderUsageRing(props: Readonly<{
             label={label}
             value={gauge.ringValueLabel}
             highlightFull
+            measures="remaining"
             size={props.size ?? RAIL_RING_SIZE}
             testID={props.testID}
             ringTestID={props.ringTestID}

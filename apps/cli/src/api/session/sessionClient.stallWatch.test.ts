@@ -48,14 +48,12 @@ describe('ApiSessionClient turn silence observation', () => {
             await client.sessionTurnLifecycle.beginTurn({ provider: 'claude' });
             vi.advanceTimersByTime(600000);
             client.recordClaudeJsonlMessageConsumed({
-                type: 'user', uuid: 'old-echo', message: { content: 'historical prompt' },
+                type: 'user', uuid: 'old-echo',
             });
-            await client.sendClaudeSessionMessageCommitted({
-                type: 'assistant', uuid: 'old-assistant', message: { content: 'historical answer' },
-            }, {
-                createdAt: 1,
-                provenance: { kind: 'non_dependent', source: 'history' },
-            });
+            await client.sendRecoveredClaudeTranscriptMessages([{
+                message: { type: 'assistant', uuid: 'old-assistant', message: { content: 'historical answer' } },
+                observedAt: 1,
+            }]);
             client.sendAgentMessage('claude', { type: 'message', message: 'host-generated explanation' });
             client.sendAgentMessageEphemeral('claude', { type: 'message', message: 'projected text' }, {
                 localId: 'projected-text', createdAt: Date.now(),
@@ -65,7 +63,7 @@ describe('ApiSessionClient turn silence observation', () => {
             expect(notices()[0]?.[1]).toMatchObject({ sessionId: client.sessionId, lastEventAgeMs: 900000 });
 
             client.recordClaudeJsonlMessageConsumed({
-                type: 'user', uuid: 'another-old-echo', message: { content: 'historical prompt' },
+                type: 'user', uuid: 'another-old-echo',
             });
             vi.advanceTimersByTime(900000);
             expect(notices()).toHaveLength(1);

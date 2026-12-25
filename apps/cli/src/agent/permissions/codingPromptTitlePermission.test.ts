@@ -95,23 +95,8 @@ describe('shouldDenyAgentSessionTitleToolCall', () => {
     expect(deny('Fix marc4 bug', 'Fix marc5 bug')).toBe(true);
   });
 
-  it('allows the same constrained version update through the shell bridge title action', () => {
-    const existingTitle = '⭐Build latest packages: v0.2.20-beta1.7';
-    const command = (title: string) =>
-      `happier tools call --source happier --tool change_title --args-json '${JSON.stringify({ title })}' --json`;
-
-    expect(shouldDenyAgentSessionTitleToolCall({
-      settings: settingsFor('disabled'),
-      sessionMetadata: { summary: { text: existingTitle } },
-      toolName: 'Bash',
-      input: { command: command('⭐Build latest packages: v0.2.20-beta1.8') },
-    })).toBe(false);
-    expect(shouldDenyAgentSessionTitleToolCall({
-      settings: settingsFor('disabled'),
-      sessionMetadata: { summary: { text: existingTitle } },
-      toolName: 'Bash',
-      input: { command: command('⭐Build beta1.8') },
-    })).toBe(true);
+  it('still denies every rename when title updates are disabled', () => {
+    expect(shouldDenyAgentSessionTitleToolCall({ settings: settingsFor('disabled'), sessionMetadata: null, ...titleCall })).toBe(true);
   });
 
   it('allows a version-only update in initial mode after the first title is already set', () => {
@@ -144,14 +129,14 @@ describe('shouldDenyAgentSessionTitleToolCall', () => {
     })).toBe(false);
   });
 
-  it('recognizes nested title actions through the shell bridge without denying unrelated actions', () => {
+  it('leaves shell authorization to the actual tool invocation', () => {
     const shellCall = (actionId: string) => ({
       toolName: 'Bash',
       input: { command: `happier tools call --source happier --tool action_execute --args-json '${JSON.stringify({ actionId, input: { title: 'Renamed' } })}' --json` },
     });
     expect(shouldDenyAgentSessionTitleToolCall({
       settings: settingsFor('initial'), sessionMetadata: titled, ...shellCall('session.title.set'),
-    })).toBe(true);
+    })).toBe(false);
     expect(shouldDenyAgentSessionTitleToolCall({
       settings: settingsFor('initial'), sessionMetadata: titled, ...shellCall('session.list'),
     })).toBe(false);

@@ -9,7 +9,7 @@ import { readClaudeCodeNativeCredential } from './nativeAuth/claudeCodeCredentia
 export function createClaudeNativeQuotaCredentialReader(
   env: NodeJS.ProcessEnv,
   readProfile: (record: Extract<ConnectedServiceCredentialRecordV1, { kind: 'oauth' }>, now: number, signal: AbortSignal) => Promise<ClaudeSubscriptionProfileContextResult>,
-): NonNullable<ConnectedServiceQuotaFetcher['readNativeCredentialForUsage']> {
+): NonNullable<ConnectedServiceQuotaFetcher['readRequestedNativeCredentialForUsage']> {
   return async ({ snapshot, now, signal }) => {
     if (snapshot.providerId !== 'claude') return null;
     const claudeConfigDir = resolveConfiguredClaudeConfigDir({ env });

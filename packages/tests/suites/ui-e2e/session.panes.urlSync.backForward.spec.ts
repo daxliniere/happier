@@ -114,7 +114,8 @@ test.describe('ui e2e: session multi-pane URL sync', () => {
     const otherSessionId = await spawnSessionFromDaemon({ daemon, directory: otherSessionDir });
     await page.getByTestId('nav-settings').click();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/settings');
-    const settingsTitle = await page.title();
+    const settingsTitle = 'Happier';
+    await expect(page).toHaveTitle(settingsTitle);
     const sessionTitles = new Map([
       [sessionId, 'Happier - t1-url-sync'],
       [otherSessionId, 'Happier - other-session'],

@@ -72,8 +72,6 @@ type DurableBackoffRecoverySchedulerDeps<TIntent> = Readonly<{
   baseBackoffMs?: number;
   maxBackoffMs?: number;
   jitterMs?: () => number;
-  /** Timer-only spread, including explicit retry dates; manual wakes stay immediate. */
-  timerJitterMs?: () => number;
   store?: DurableRecoveryStore<TIntent>;
   normalizeIntent: (value: unknown) => TIntent | null;
   getStatus: (intent: TIntent) => DurableRecoveryStatus;
@@ -502,6 +500,28 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       if (nextIntent) cancelled.push(nextIntent);
     }
     return cancelled;
+  }
+
+  /** Wake matching local intents through the same claim and settlement path as a targeted wake. */
+  async wakeMatching(input: Readonly<{
+    reason: string;
+    matches: (intent: TIntent, sessionId: string) => boolean;
+    isSameAttempt: (observed: TIntent, current: TIntent) => boolean;
+  }>): Promise<void> {
+    if (this.disposed) return;
+    const wakes = [];
+    for (const [recoveryKey, value] of this.readAllEntries()) {
+      const observed = this.deps.normalizeIntent(value);
+      if (!observed) continue;
+      const sessionId = this.resolveSessionIdForEntry(recoveryKey, observed);
+      if (!input.matches(observed, sessionId)) continue;
+      wakes.push(this.wakeByKey({
+        recoveryKey,
+        reason: input.reason,
+        expectedCurrent: (current) => input.isSameAttempt(observed, current) && input.matches(current, sessionId),
+      }));
+    }
+    await Promise.all(wakes);
   }
 
   async wake(input: Readonly<{ sessionId: string; reason: string }>): Promise<Readonly<{ status: string }>> {
@@ -1047,8 +1067,7 @@ export class DurableBackoffRecoveryScheduler<TIntent> {
       ? this.deps.nowMs()
       : this.deps.getNextRetryAtMs(intent);
     if (typeof nextRetryAtMs !== 'number' || !Number.isFinite(nextRetryAtMs)) return;
-    const jitterMs = Math.max(0, Math.trunc(this.deps.timerJitterMs?.() ?? 0));
-    const delayMs = Math.min(maxSafeTimerDelayMs, Math.max(0, nextRetryAtMs - this.deps.nowMs()) + jitterMs);
+    const delayMs = Math.min(maxSafeTimerDelayMs, Math.max(0, nextRetryAtMs - this.deps.nowMs()));
     const timer = setTimeout(() => {
       this.timersByRecoveryKey.delete(recoveryKey);
       void this.wakeByKey({ recoveryKey, reason: 'timer' }).catch(() => {});

@@ -249,6 +249,12 @@ plaintext Session access does not establish that encrypted Machine control is us
 The development-only plain Machine contract below is not a claim of availability
 in those released clients or servers.
 
+In development, the UI only advances the applied daemon-state revision after it
+opens the payload or the relay explicitly clears the field. An unreadable
+payload can be retried at the same revision. A refresh can retain the previously
+opened state and its revision while the same machine key still applies. Heartbeat
+timestamps update independently of encrypted daemon state.
+
 Development source records `rpc_params_decryption_failed` in the target's normal
 file log when RPC parameters cannot be decrypted, with the unprefixed method and
 encryption variant; it excludes payloads, ciphertext, keys, and Machine/Session
@@ -608,6 +614,18 @@ rewritten.
   }
 }
 ```
+
+Agent state is sent whole in every `update-state` packet, so `completedRequests` is not a log.
+The CLI write path (`ApiSessionClient.updateAgentState` through
+`retireCompletedRequestHistory`) drops a plain permission decision once it is already on the
+server and either settled before the latest turn ended (or before this runner started) or its
+tool call has since closed (a non-streaming `tool-result`/`tool-call-result` for the request id).
+Readers need a decision only while its tool call is live; a single continuous turn, such as an
+agy turn kept open by steers and wakes, therefore no longer accumulates history. It keeps grants
+that later allowlists read, response claims, user-action entries such as questions, and any id
+that is outstanding again. A write whose packet would exceed the relay packet budget
+(`HAPPIER_RPC_RESPONSE_MAX_BYTES`) is re-derived once with every published plain decision retired;
+if it still does not fit it fails with `agent_state_too_large` instead of being sent.
 
 ### Machine metadata (encrypted)
 ```json

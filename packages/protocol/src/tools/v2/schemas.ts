@@ -272,6 +272,11 @@ export const EnterPlanModeInputV2Schema = lazySchema(() => BaseEnvelopeSchema.ex
 
 export const ExitPlanModeInputV2Schema = lazySchema(() => BaseEnvelopeSchema.extend({
   plan: z.string().optional(),
+  choices: z.array(z.object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    approved: z.boolean(),
+  })).nonempty().optional(),
 }).passthrough());
 
 export const AskUserQuestionInputV2Schema = lazySchema(() => BaseEnvelopeSchema.extend({
@@ -454,6 +459,7 @@ export const ChangeTitleResultV2Schema = lazySchema(() => BaseEnvelopeSchema.ext
 const TOOL_INPUT_SCHEMAS: Record<KnownCanonicalToolNameV2, z.ZodTypeAny> = {
   Bash: BashInputV2Schema,
   Read: ReadInputV2Schema,
+  SendUserFile: BaseEnvelopeSchema.passthrough(),
   Write: WriteInputV2Schema,
   Edit: EditInputV2Schema,
   MultiEdit: MultiEditInputV2Schema,
@@ -489,6 +495,7 @@ const TOOL_INPUT_SCHEMAS: Record<KnownCanonicalToolNameV2, z.ZodTypeAny> = {
 const TOOL_RESULT_SCHEMAS: Record<KnownCanonicalToolNameV2, z.ZodTypeAny> = {
   Bash: BashResultV2Schema,
   Read: ReadResultV2Schema,
+  SendUserFile: z.unknown(),
   Write: WriteResultV2Schema,
   Edit: EditResultV2Schema,
   MultiEdit: EditResultV2Schema,

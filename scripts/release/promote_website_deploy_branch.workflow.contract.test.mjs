@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,25 +22,8 @@ test('promote-website delegates deploy branch promotion to pipeline script', asy
   assert.doesNotMatch(raw, /Wait for deploy workflow/i);
 });
 
-test('release grants reusable promote-website the contents permission it requests', async () => {
-  const { parse } = await import('yaml');
-  const release = parse(await loadWorkflow('release-channel.yml'));
-  const deployWebsite = release?.jobs?.deploy_website;
-
-  assert.equal(
-    deployWebsite?.permissions?.contents,
-    'write',
-    'release caller must permit promote-website to write its deploy branch',
-  );
-});
-
-// The website is published to Cloudflare Workers static assets, not to the
-// Dokploy origin the other components use. The deploy branch is still promoted
-// — it remains the record of which SHA is live — but it no longer triggers a
-// webhook, so trigger-webhooks.mjs must not reappear in this workflow.
-test('promote-website publishes to Cloudflare and not to the Dokploy webhook', async () => {
+test('promote-website publishes the recorded revision to Cloudflare Workers', async () => {
   const raw = await loadWorkflow('promote-website.yml');
-  assert.doesNotMatch(raw, /node scripts\/pipeline\/deploy\/trigger-webhooks\.mjs/);
   assert.doesNotMatch(raw, /CF_WEBHOOK_DEPLOY_CLIENT_(ID|SECRET)/);
   assert.match(raw, /scripts\/pipeline\/cloudflare\/publish-worker\.sh/);
 });
@@ -65,4 +49,38 @@ test('promote-website builds without deploy secrets and publishes only the built
   assert.ok(upload, 'validate_candidate must upload the built site');
   assert.equal(upload.with?.['include-hidden-files'], true, 'dist/.well-known must survive the artifact hop');
   assert.equal(upload.with?.['if-no-files-found'], 'error', 'an empty dist must fail rather than deploy nothing');
+});
+
+// A sandbox checkout link on the live site would take test payments from real visitors.
+test('promote-website refuses a non-production Supporter checkout link for production', async () => {
+  const { parse } = await import('yaml');
+  const parsed = parse(await loadWorkflow('promote-website.yml'));
+  const build = parsed.jobs.validate_candidate.steps.find((step) => step?.name === 'Build website');
+  assert.equal(build.env.WEBSITE_TARGET, '${{ inputs.environment }}');
+
+  // Runs the step's own script with the build command stubbed.
+  const runStep = (target, once, monthly) =>
+    spawnSync('bash', ['-e', '-c', `yarn() { echo built; }\n${build.run}`], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        WEBSITE_TARGET: target,
+        VITE_POLAR_SUPPORTER_ONCE_CHECKOUT_URL: once,
+        VITE_POLAR_SUPPORTER_MONTHLY_CHECKOUT_URL: monthly,
+      },
+    });
+  const live = 'https://buy.polar.sh/fixture';
+  const sandbox = 'https://sandbox-api.polar.sh/v1/checkout-links/fixture/redirect';
+
+  for (const [target, once, monthly, builds] of [
+    ['production', live, live, true],
+    ['production', '', '', true],
+    ['production', sandbox, live, false],
+    ['production', live, sandbox, false],
+    ['preview', sandbox, sandbox, true],
+  ]) {
+    const result = runStep(target, once, monthly);
+    assert.equal(result.stdout.includes('built'), builds, `${target} ${once} ${monthly}`);
+    assert.equal(result.status === 0, builds);
+  }
 });

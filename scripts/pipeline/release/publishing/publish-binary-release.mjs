@@ -19,10 +19,12 @@ import {
 import {
   resolveRollingPublishVersion,
   resolveRollingRecoveryVersion,
+  validateExactRollingPublishVersion,
 } from '../lib/rolling-version-allocation.mjs';
 import { withCurrentVersionLine } from '../lib/rolling-release-notes.mjs';
 import { resolveGitHubRepoSlug } from '../../github/resolve-github-repo-slug.mjs';
 import { getBinaryPublishProductSpec } from './product-specs.mjs';
+import { resolvePublishedCandidate } from '../verify-release-candidate-identity.mjs';
 import { inspectServerRuntimeCandidate } from './server-runtime-candidate.mjs';
 
 const GITHUB_RELEASE_SCRIPT_RELATIVE_PATH = 'scripts/pipeline/github/publish-release.mjs';
@@ -213,7 +215,8 @@ export async function publishBinaryReleaseMain(options = {}) {
 
   const opts = { dryRun: values['dry-run'] === true };
   const runContracts = resolveAutoBool(values['run-contracts'], '--run-contracts', false);
-  const checkInstallers = parseBool(values['check-installers'], '--check-installers');
+  const checkInstallers = parseBool(values['check-installers'], '--check-installers')
+    && process.env.HAPPIER_RELEASE_TRUST_ROOTS_RESULT !== 'success';
   const releaseMessage = String(values['release-message'] ?? '').trim();
   const explicitVersion = String(values.version ?? '').trim();
   const phase = String(values.phase ?? 'publish').trim();
@@ -229,31 +232,41 @@ export async function publishBinaryReleaseMain(options = {}) {
   if (phase === 'promote-rolling' && !explicitVersion) {
     throw new Error('--version is required for same-version rolling promotion');
   }
-  const version =
-    phase === 'promote-rolling'
-      ? (
-          await resolveRollingRecoveryVersion({
-            repoRoot,
-            productId: productSpec.id,
-            channel,
-            explicitVersion,
-            env: process.env,
-          })
-        ).version
-      : await computePublishVersion(
-          productSpec,
-          channel,
-          String(values['base-version'] ?? '').trim() || readBaseVersion(repoRoot, productSpec),
-          {
-            repoRoot,
-            explicitVersion,
-            dryRun: opts.dryRun,
-          },
-        );
+  const authorizedSource = String(values['authorized-sha'] ?? '').trim();
+  const publishedCandidate = explicitVersion && authorizedSource && phase !== 'promote-rolling' && phase !== 'build-candidate'
+    && (!opts.dryRun || process.env.GITHUB_TOKEN || process.env.GH_TOKEN)
+    ? await resolvePublishedCandidate({
+        repository: resolveGitHubRepoSlug({ repoRoot, env: process.env }),
+        channel: formatPublicReleaseChannel(channel), product: productSpec.id, version: explicitVersion, sourceSha: authorizedSource,
+      })
+    : null;
+  const baseVersion = () => String(values['base-version'] ?? '').trim() || readBaseVersion(repoRoot, productSpec);
+  let version = publishedCandidate?.version;
+  if (!version && phase === 'promote-rolling') {
+    ({ version } = await resolveRollingRecoveryVersion({
+      repoRoot, productId: productSpec.id, channel, explicitVersion, env: process.env,
+    }));
+  }
+  if (!version && phase === 'build-candidate' && explicitVersion) {
+    version = validateExactRollingPublishVersion({
+      productId: productSpec.id, channel, baseVersion: baseVersion(), version: explicitVersion,
+    });
+  }
+  version ??= await computePublishVersion(productSpec, channel, baseVersion(), {
+    repoRoot, explicitVersion, dryRun: opts.dryRun,
+  });
   if (values['resolve-version-only'] === true) {
     const githubOutput = String(values['github-output'] ?? '').trim();
     if (!githubOutput) throw new Error('--github-output is required with --resolve-version-only');
     fs.appendFileSync(githubOutput, `version=${version}\n`, 'utf8');
+    return;
+  }
+  if (publishedCandidate) {
+    console.log(`[pipeline] reusing published candidate: ${publishedCandidate.tag} source=${publishedCandidate.sourceSha}`);
+    // Reuse only confirms the version. Rolling promotion keeps its own ordering check
+    // (resolveRollingRecoveryVersion), so a re-run of an older job cannot move a channel back.
+    const githubOutput = String(values['github-output'] ?? '').trim();
+    if (githubOutput) fs.appendFileSync(githubOutput, `version=${version}\n`, 'utf8');
     return;
   }
   const rollingTag = `${productSpec.rollingTagPrefix}-${resolveRollingReleaseTagSuffix(channel)}`;
@@ -284,7 +297,7 @@ export async function publishBinaryReleaseMain(options = {}) {
   if (phase !== 'build-candidate' && phase !== 'promote-rolling') await preflightMinisignKey(productSpec, opts);
 
   // Trusted local/reusable caller projects source admission; this is not a proof token.
-  if (phase !== 'promote-rolling' && (runContracts || process.env.HAPPIER_RELEASE_SOURCE_CONTRACTS_RESULT !== 'success')) {
+  if (phase !== 'build-candidate' && phase !== 'promote-rolling' && (runContracts || process.env.HAPPIER_RELEASE_SOURCE_CONTRACTS_RESULT !== 'success')) {
     run(opts, 'yarn', ['-s', 'test:release:contracts'], {
       cwd: repoRoot,
       env: { ...process.env, HAPPIER_EMBEDDED_POLICY_ENV: embeddedPolicy },

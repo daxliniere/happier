@@ -45,6 +45,11 @@ function resolveLaunchSource(updateId: string | null): AppRuntimeLaunchSource {
     return 'unknown';
 }
 
+/** The app version this bundle was built as; the same value on native, web and desktop. */
+export function readCurrentAppVersion(): string | null {
+    return toTrimmedString(Constants.expoConfig?.version);
+}
+
 export function readCurrentAppRuntimeInfo(): CurrentAppRuntimeInfo {
     const updateId = toTrimmedString(Updates.updateId);
     const createdAt = Updates.createdAt instanceof Date ? Updates.createdAt.toISOString() : null;
@@ -53,7 +58,7 @@ export function readCurrentAppRuntimeInfo(): CurrentAppRuntimeInfo {
 
     return {
         appVersion: forkVersion ? `${forkVersion}${forkRelease && forkRelease !== forkVersion ? ` (${forkRelease})` : ''}`
-            : toTrimmedString(Constants.expoConfig?.version),
+            : readCurrentAppVersion(),
         nativeApplicationVersion: toTrimmedString(Application.nativeApplicationVersion),
         nativeBuildVersion: toTrimmedString(Application.nativeBuildVersion),
         applicationId: toTrimmedString(Application.applicationId),

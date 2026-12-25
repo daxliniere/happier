@@ -92,7 +92,7 @@ function redactOpenCodeUrlForError(rawUrl: string): string {
   }
 }
 
-function resolveOpenCodeServerHttpTimeoutMs(env: NodeJS.ProcessEnv): number | null {
+function resolveOpenCodeServerHttpTimeoutMs(env: NodeJS.ProcessEnv): number {
   const raw = env.HAPPIER_OPENCODE_SERVER_HTTP_TIMEOUT_MS;
   const defaultTimeoutMs = 60_000;
   if (typeof raw !== 'string') return defaultTimeoutMs;
@@ -131,9 +131,8 @@ async function fetchOpenCodeJson<T>(params: {
     : null;
   timer?.unref?.();
 
-  let response: Response;
   try {
-    response = await fetch(params.url, {
+    const response = await fetch(params.url, {
       method: params.method,
       headers: {
         ...params.headers,
@@ -144,6 +143,16 @@ async function fetchOpenCodeJson<T>(params: {
         ? { signal: ctrl && params.signal ? AbortSignal.any([ctrl.signal, params.signal]) : (ctrl?.signal ?? params.signal) }
         : {}),
     });
+    if (!response.ok) {
+      // Provider error bodies can echo prompt content or credentials. Keep request diagnostics to
+      // method, redacted URL, and HTTP status; do not deserialize or log the response body.
+      void response.body?.cancel().catch(() => {});
+      throw new Error(
+        `OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} failed: ${response.status} ${response.statusText}`
+      );
+    }
+    if (response.status === 204) return undefined as unknown as T;
+    return (await response.json()) as T;
   } catch (error) {
     if (timedOut && timeoutMs) {
       throw new Error(`OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} timed out after ${timeoutMs}ms`);
@@ -152,16 +161,6 @@ async function fetchOpenCodeJson<T>(params: {
   } finally {
     if (timer) clearTimeout(timer);
   }
-  if (!response.ok) {
-    // Provider error bodies can echo prompt content or credentials. Keep request diagnostics to
-    // method, redacted URL, and HTTP status; do not deserialize or log the response body.
-    void response.body?.cancel().catch(() => {});
-    throw new Error(
-      `OpenCode HTTP ${params.method} ${redactOpenCodeUrlForError(params.url)} failed: ${response.status} ${response.statusText}`
-    );
-  }
-  if (response.status === 204) return undefined as unknown as T;
-  return (await response.json()) as T;
 }
 
 type ManagedServerTransportFailureKind =
@@ -311,6 +310,7 @@ export type OpenCodeServerRuntimeClient = Readonly<{
   sessionSetModel: (opts: { sessionId: string; model?: OpenCodeModelRef; variant?: string }) => Promise<void>;
   /** V2 durably selects the native session agent; V1 keeps its prompt-owned selection. */
   sessionSetAgent: (opts: { sessionId: string; agent: string }) => Promise<void>;
+  sessionMessageGet: (opts: { sessionId: string; messageId: string; signal?: AbortSignal }) => Promise<unknown>;
   sessionMessagesList: (opts: { sessionId: string }) => Promise<unknown[]>;
   /** Raw provider envelope reserved for fail-closed authoritative inventory readers. */
   sessionMessagesListRaw?: (opts: { sessionId: string }) => Promise<unknown>;
@@ -988,24 +988,47 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     });
   }
 
-  const readAppCatalog = async (path: '/command' | '/skill'): Promise<unknown[]> => {
-    const api = await ensureApiGeneration();
+  const pendingCatalogActivations = new Map<string, Promise<void>>();
+  const prepareV2CatalogRead = async () => {
     const directory = resolveDirectory();
     // Activation and inventory must use the same server and credential despite managed refresh.
     const catalogBaseUrl = baseUrl;
     const catalogHeaders = { ...headers };
-    const query = api.kind === 'v2' ? { 'location[directory]': directory } : { directory };
-    const read = (route: string) => fetchJson<unknown>({
+    const query = { 'location[directory]': directory };
+    const read = (route: string, signal?: AbortSignal) => fetchJson<unknown>({
       url: buildUrl(catalogBaseUrl, route, query), method: 'GET', headers: catalogHeaders,
-      timeoutMs: httpTimeoutMs, signal: commandAbort.signal,
+      timeoutMs: httpTimeoutMs, signal,
     });
-    if (api.kind === 'v2') {
-      // OpenCode 2.0.15/2.0.20 integration.list awaits Plugin.awaitActivation;
-      // command.list and skill.list otherwise expose the cold, empty registry.
-      await read('/api/integration');
+    const key = JSON.stringify([catalogBaseUrl, catalogHeaders, directory]);
+    let activation = pendingCatalogActivations.get(key);
+    if (!activation) {
+      activation = (async () => {
+        // The native V2 CLI waits for a location's plugin inventory before reading its catalogs.
+        // OpenCode 2.5.1 can return a successful integration list while the location is still cold.
+        const signal = AbortSignal.any([commandAbort.signal, AbortSignal.timeout(httpTimeoutMs)]);
+        for (;;) {
+          signal.throwIfAborted();
+          const plugins = readWrappedOpenCodeV2Data(await read('/api/plugin', signal));
+          signal.throwIfAborted();
+          if (!Array.isArray(plugins)) throw new Error('Invalid OpenCode plugin inventory');
+          if (plugins.length > 0) return;
+          await sleepUntilOrAbort(25, signal);
+        }
+      })().finally(() => pendingCatalogActivations.delete(key));
+      pendingCatalogActivations.set(key, activation);
     }
-    const raw = await read(api.kind === 'v2' ? `/api${path}` : path);
-    const items = api.kind === 'v2' ? readWrappedOpenCodeV2Data(raw) : raw;
+    await activation;
+    return read;
+  };
+
+  const readAppCatalog = async (path: '/command' | '/skill'): Promise<unknown[]> => {
+    const api = await ensureApiGeneration();
+    const read = api.kind === 'v2' ? await prepareV2CatalogRead() : undefined;
+    const items = read
+      ? readWrappedOpenCodeV2Data(await read(`/api${path}`))
+      : await fetchJson<unknown>({
+        url: buildUrl(baseUrl, path, { directory: resolveDirectory() }), method: 'GET', headers, timeoutMs: httpTimeoutMs,
+      });
     return Array.isArray(items) ? items : [];
   };
 
@@ -1138,6 +1161,17 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       });
       return api.kind === 'v2' ? normalizeOpenCodeV2Session(readWrappedOpenCodeV2Data(raw)) : raw as OpenCodeSession;
     },
+    sessionMessageGet: async ({ sessionId, messageId, signal }) => {
+      if ((await ensureApiGeneration()).kind !== 'v2') return null;
+      const raw = await fetchJson<unknown>({
+        url: buildUrl(baseUrl, `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`),
+        method: 'GET',
+        headers,
+        timeoutMs: httpTimeoutMs,
+        signal,
+      });
+      return normalizeOpenCodeV2Message(readWrappedOpenCodeV2Data(raw), sessionId);
+    },
     sessionMessagesList: async ({ sessionId }) => {
       const raw = await fetchSessionMessagesListRaw(sessionId);
       return Array.isArray(raw) ? raw : [];
@@ -1192,12 +1226,8 @@ async function createOpenCodeServerRuntimeClientUnderLock(
       const api = await ensureApiGeneration();
       if (api.kind === 'v2') {
         // V2 has no `/global/config`; the default model is its own directory-scoped route.
-        const raw = await fetchJson<unknown>({
-          url: buildUrl(baseUrl, '/api/model/default', { 'location[directory]': resolveDirectory() }),
-          method: 'GET',
-          headers,
-          timeoutMs: httpTimeoutMs,
-        });
+        const read = await prepareV2CatalogRead();
+        const raw = await read('/api/model/default');
         const model = readWrappedOpenCodeV2Data(raw);
         const record = model && typeof model === 'object' && !Array.isArray(model) ? model as Record<string, unknown> : null;
         const providerID = typeof record?.providerID === 'string' ? record.providerID.trim() : '';
@@ -1213,11 +1243,9 @@ async function createOpenCodeServerRuntimeClientUnderLock(
     },
     agentsList: async () => {
       const api = await ensureApiGeneration();
-      const raw = await fetchJson<unknown>({
-        url: buildUrl(baseUrl, api.kind === 'v2' ? '/api/agent' : '/agent', api.kind === 'v2' ? { 'location[directory]': resolveDirectory() } : undefined),
-        method: 'GET',
-        headers,
-        timeoutMs: httpTimeoutMs,
+      const read = api.kind === 'v2' ? await prepareV2CatalogRead() : undefined;
+      const raw = read ? await read('/api/agent') : await fetchJson<unknown>({
+        url: buildUrl(baseUrl, '/agent'), method: 'GET', headers, timeoutMs: httpTimeoutMs,
       });
       const agents = api.kind === 'v2' ? readWrappedOpenCodeV2Data(raw) : raw;
       return Array.isArray(agents) ? agents as Array<{ id?: string; name: string; description?: string }> : [];
@@ -1233,15 +1261,8 @@ async function createOpenCodeServerRuntimeClientUnderLock(
         return readOpenCodeProviderList(raw);
       }
 
-      const locationQuery = { 'location[directory]': resolveDirectory() };
-      const [providersRaw, modelsRaw] = await Promise.all([
-        fetchJson<unknown>({
-          url: buildUrl(baseUrl, '/api/provider', locationQuery), method: 'GET', headers, timeoutMs: httpTimeoutMs,
-        }),
-        fetchJson<unknown>({
-          url: buildUrl(baseUrl, '/api/model', locationQuery), method: 'GET', headers, timeoutMs: httpTimeoutMs,
-        }),
-      ]);
+      const read = await prepareV2CatalogRead();
+      const [providersRaw, modelsRaw] = await Promise.all([read('/api/provider'), read('/api/model')]);
       const providers = readWrappedOpenCodeV2Data(providersRaw);
       const models = readWrappedOpenCodeV2Data(modelsRaw);
       if (!Array.isArray(providers) || !Array.isArray(models)) throw new Error('Invalid OpenCode provider inventory');

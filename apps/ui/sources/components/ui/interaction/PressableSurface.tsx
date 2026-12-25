@@ -76,6 +76,13 @@ export const PressableSurface = React.memo((props: PressableSurfaceProps) => {
     const [focused, setFocused] = React.useState(false);
     const [hoveredForTooltip, setHovered] = React.useState(false);
     const anchorRef = React.useRef<View | null>(null);
+    const webTooltip = Platform.OS === 'web' && props.accessibilityState?.expanded !== true
+        ? props.webTooltip
+        : undefined;
+    const hoverDisabledTooltip = disabled && Boolean(webTooltip) && (props.pointerEvents ?? 'auto') === 'auto';
+    if (!webTooltip && hoveredForTooltip) {
+        setHovered(false);
+    }
     const ringVisible = focused && keyboardModality && !disabled;
     // `FocusRing` runs a Reanimated animated style, so an always-mounted one would cost a shared
     // value per control on every surface in the app for a ring that native can never show (RN
@@ -94,6 +101,11 @@ export const PressableSurface = React.memo((props: PressableSurfaceProps) => {
         setHovered(false);
         props.onHoverOut?.(event);
     }, [props.onHoverOut]);
+    // Pointer events only drive this control's own tooltip; consumers hear about hover once, above.
+    const handleDisabledPointerEnter = React.useCallback<NonNullable<PressableProps['onPointerEnter']>>((event) => {
+        if (event.nativeEvent.pointerType !== 'touch') setHovered(true);
+    }, []);
+    const handlePointerLeave = React.useCallback(() => setHovered(false), []);
 
     const resolveStyle = React.useCallback((state: PressableStateCallbackType & { hovered?: boolean }) => {
         const { pressed, hovered } = state;
@@ -103,9 +115,10 @@ export const PressableSurface = React.memo((props: PressableSurfaceProps) => {
             consumerStyle,
             Platform.OS === 'web' ? WEB_FOCUS_OUTLINE_RESET : null,
             backgroundColor === undefined ? null : { backgroundColor },
+            hoverDisabledTooltip ? { pointerEvents: 'auto' as const } : null,
             props.styleOverride,
         ];
-    }, [feedback, feedbackInset, props.style, props.styleOverride]);
+    }, [feedback, feedbackInset, hoverDisabledTooltip, props.style, props.styleOverride]);
 
     const renderContent = ({ pressed, hovered }: { pressed?: boolean; hovered?: boolean }) => (
         <>
@@ -134,8 +147,8 @@ export const PressableSurface = React.memo((props: PressableSurfaceProps) => {
                 </View>
             ) : null}
             {props.children}
-            {Platform.OS === 'web' && props.webTooltip && (hoveredForTooltip || ringVisible) ? (
-                <DeferredAnchoredTooltip activationKey={`${hoveredForTooltip}:${focused}`} anchorRef={anchorRef} label={props.webTooltip} content={props.tooltipContent} placement={props.tooltipPlacement} testID={props.testID ? `${props.testID}-tooltip` : undefined} />
+            {webTooltip && (hoveredForTooltip || ringVisible) ? (
+                <DeferredAnchoredTooltip activationKey={`${hoveredForTooltip}:${focused}`} anchorRef={anchorRef} label={webTooltip} content={props.tooltipContent} placement={props.tooltipPlacement} testID={props.testID ? `${props.testID}-tooltip` : undefined} />
             ) : null}
             {feedbackInset === 0 && ringMounted ? (
                 <FocusRing
@@ -156,13 +169,18 @@ export const PressableSurface = React.memo((props: PressableSurfaceProps) => {
             onLongPress={disabled ? undefined : props.onLongPress}
             onPressIn={disabled ? undefined : props.onPressIn}
             focusable={props.focusable}
+            tabIndex={Platform.OS === 'web' && props.focusable === false ? -1 : undefined}
             pointerEvents={props.pointerEvents}
             accessibilityElementsHidden={props.accessibilityElementsHidden}
             importantForAccessibility={props.importantForAccessibility}
             onFocus={handleFocus}
             onBlur={handleBlur}
-            onHoverIn={props.webTooltip ? handleHoverIn : undefined}
-            onHoverOut={props.webTooltip ? handleHoverOut : undefined}
+            onHoverIn={webTooltip && !disabled ? handleHoverIn : undefined}
+            onHoverOut={webTooltip && !disabled ? handleHoverOut : undefined}
+            // React Native Web disables its hover listeners along with activation.
+            onPointerEnter={hoverDisabledTooltip ? handleDisabledPointerEnter : undefined}
+            // A button can become enabled after the pointer has already entered.
+            onPointerLeave={webTooltip ? handlePointerLeave : undefined}
             hitSlop={props.hitSlop}
             disabled={disabled}
             accessibilityRole={props.accessibilityRole ?? 'button'}

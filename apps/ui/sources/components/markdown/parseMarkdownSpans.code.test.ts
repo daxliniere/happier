@@ -17,16 +17,6 @@ it('captures a triple-backtick code span containing shorter runs in full', () =>
     ]);
 });
 
-it('leaves an unmatched multi-backtick run to the single-backtick pairing', () => {
-    // `` has no same-length close, so the fork's existing single-backtick pairing applies unchanged.
-    expect(parseMarkdownSpans('a ``x` b', false)).toEqual([
-        { text: 'a ', url: null, styles: [] },
-        { text: '', url: null, styles: ['code'] },
-        { text: 'x', url: null, styles: [] },
-        { text: ' b', url: null, styles: ['code'] },
-    ]);
-});
-
 it('keeps single-backtick code spans unchanged', () => {
     expect(parseMarkdownSpans('a `x` b', false)).toEqual([
         { text: 'a ', url: null, styles: [] },
@@ -43,14 +33,8 @@ it('parses adjacent single and multi backtick spans independently', () => {
     ]);
 });
 
-it('does not treat a longer closing run as a match', () => {
-    // Neither the double nor the triple run has a same-length close, so the single-backtick pairing applies.
-    expect(parseMarkdownSpans('``a```', false)).toEqual([
-        { text: '', url: null, styles: ['code'] },
-        { text: 'a', url: null, styles: [] },
-        { text: '', url: null, styles: ['code'] },
-        { text: '', url: null, styles: ['code'] },
-    ]);
+it.each(['a ``x` b', '``a```', '`a```b``'])('leaves backtick runs of different lengths as text in %s', (source) => {
+    expect(parseMarkdownSpans(source, false)).toEqual([{ text: source, url: null, styles: [] }]);
 });
 
 it('preserves emphasis spanning across a multi-backtick code span', () => {
@@ -59,8 +43,16 @@ it('preserves emphasis spanning across a multi-backtick code span', () => {
     ]);
 });
 
-it('keeps multi-backtick sequences inside an explicit link label as part of the link', () => {
+it('keeps code inside an explicit link clickable', () => {
     expect(parseMarkdownSpans('[``x``](https://example.com)', false)).toEqual([
-        { text: '``x``', url: 'https://example.com', styles: [] },
+        { text: 'x', url: 'https://example.com', styles: ['code'] },
     ]);
+});
+
+it.each([
+    ['`` `x` ``', '`x`'],
+    ['``  x  ``', ' x '],
+    ['``   ``', '   '],
+])('preserves the displayed spaces in %s', (source, text) => {
+    expect(parseMarkdownSpans(source, false)).toEqual([{ text, url: null, styles: ['code'] }]);
 });

@@ -73,6 +73,7 @@ export type SpawnSessionErrorCode = (typeof SPAWN_SESSION_ERROR_CODES)[keyof typ
  */
 export const SPAWN_SESSION_ERROR_DETAIL_KINDS = {
   TERMINAL_HOST_UNAVAILABLE: 'terminal_host_unavailable',
+  WORKSPACE_PATH_PLATFORM_MISMATCH: 'workspace_path_platform_mismatch',
   /**
    * A connected-service auth switch/resume fail-closed because the resumed session could not be
    * proven reachable in the materialized target before the vendor launched (K1 §2 gate). Surfaced
@@ -99,6 +100,30 @@ export type SpawnSessionErrorDetailKind =
  */
 export type ConnectedServiceResumeUnreachableContinuityCode = 'provider_session_state_unavailable_for_resume';
 
+/**
+ * Resume-reachability reasons that PROVE the agent's own conversation is not in the store the agent
+ * will read, so resuming can never succeed and only a history-seeded continuation can carry the work.
+ * Each provider's reachability probe returns these exact values. Every other reason (no probe for the
+ * provider, a transient store read failure, a reconciliation fault, missing gate inputs, a reason that
+ * could not be published safely) proves nothing about the conversation and is not classified as gone.
+ */
+export const CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS = {
+  agySessionStateNotFound: 'agy_session_state_not_found',
+  claudeSessionNotInNativeStore: 'claude_session_not_in_native_store',
+  codexSessionFileNotFound: 'codex_session_file_not_found',
+  geminiSessionFileNotFound: 'gemini_session_file_not_found',
+  piSessionFileNotFound: 'pi_session_file_not_found',
+  opencodeStateNotShared: 'opencode_state_not_shared',
+} as const;
+
+const CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASON_SET: ReadonlySet<string> = new Set(
+  Object.values(CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASONS),
+);
+
+export function isConnectedServiceResumeConversationGoneReason(reason: unknown): boolean {
+  return typeof reason === 'string' && CONNECTED_SERVICE_RESUME_CONVERSATION_GONE_REASON_SET.has(reason);
+}
+
 export type ConnectedServiceResumeUnreachableSpawnErrorDetail = Readonly<{
   kind: typeof SPAWN_SESSION_ERROR_DETAIL_KINDS.CONNECTED_SERVICE_RESUME_UNREACHABLE;
   /** Mirrors `ConnectedServiceSpawnResumeUnreachableError.errorCode`. */
@@ -120,13 +145,19 @@ export type ConnectedServiceUxDiagnosticSpawnErrorDetail = Readonly<{
 
 export const TerminalHostUnavailableSpawnErrorDetailSchema = lazySchema(() => z.object({
   kind: z.literal(SPAWN_SESSION_ERROR_DETAIL_KINDS.TERMINAL_HOST_UNAVAILABLE),
-  host: z.enum(['herdr', 'zellij']),
+  host: z.enum(['herdr', 'herdr_core', 'zellij', 'agent_manager']),
   reason: z.enum(['installation_unavailable', 'server_version_unsupported']),
 }).strict());
 export type TerminalHostUnavailableSpawnErrorDetail = z.infer<typeof TerminalHostUnavailableSpawnErrorDetailSchema>;
 
+const WorkspacePathPlatformMismatchSpawnErrorDetailSchema = lazySchema(() => z.object({
+  kind: z.literal(SPAWN_SESSION_ERROR_DETAIL_KINDS.WORKSPACE_PATH_PLATFORM_MISMATCH),
+}).strict());
+type WorkspacePathPlatformMismatchSpawnErrorDetail = z.infer<typeof WorkspacePathPlatformMismatchSpawnErrorDetailSchema>;
+
 export type SpawnSessionErrorDetail =
   | TerminalHostUnavailableSpawnErrorDetail
+  | WorkspacePathPlatformMismatchSpawnErrorDetail
   | ConnectedServiceResumeUnreachableSpawnErrorDetail
   | ConnectedServiceUxDiagnosticSpawnErrorDetail;
 
@@ -340,8 +371,13 @@ export function isConnectedServiceUxDiagnosticSpawnErrorDetail(
 
 export function isSpawnSessionErrorDetail(value: unknown): value is SpawnSessionErrorDetail {
   return TerminalHostUnavailableSpawnErrorDetailSchema.safeParse(value).success
+    || isWorkspacePathPlatformMismatchSpawnErrorDetail(value)
     || isConnectedServiceResumeUnreachableSpawnErrorDetail(value)
     || isConnectedServiceUxDiagnosticSpawnErrorDetail(value);
+}
+
+export function isWorkspacePathPlatformMismatchSpawnErrorDetail(value: unknown): value is WorkspacePathPlatformMismatchSpawnErrorDetail {
+  return WorkspacePathPlatformMismatchSpawnErrorDetailSchema.safeParse(value).success;
 }
 
 export function normalizeSpawnSessionErrorDetail(value: unknown): SpawnSessionErrorDetail | undefined {
@@ -349,6 +385,7 @@ export function normalizeSpawnSessionErrorDetail(value: unknown): SpawnSessionEr
   if (!detail) return undefined;
   const terminalHost = TerminalHostUnavailableSpawnErrorDetailSchema.safeParse(detail);
   return (terminalHost.success ? terminalHost.data : undefined)
+    ?? (isWorkspacePathPlatformMismatchSpawnErrorDetail(detail) ? detail : undefined)
     ?? normalizeConnectedServiceResumeUnreachableDetail(detail)
     ?? normalizeConnectedServiceUxDiagnosticDetail(detail);
 }

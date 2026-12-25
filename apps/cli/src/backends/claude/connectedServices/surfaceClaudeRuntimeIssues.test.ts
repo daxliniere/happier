@@ -144,12 +144,12 @@ function restoreClaudeSelectionEnv(previous: string | undefined): void {
 
 describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
   it.each([
-    { utilization: 100, planType: null, providerLimitId: 'seven_day', invalid: false as const },
-    { utilization: 101, planType: null, providerLimitId: 'seven_day', invalid: 'utilization' as const },
-    { utilization: Number.NaN, planType: null, providerLimitId: 'seven_day', invalid: 'utilization' as const },
-    { utilization: 100, planType: '', providerLimitId: 'seven_day', invalid: 'planType' as const },
-    { utilization: 100, planType: null, providerLimitId: '', invalid: 'providerLimitId' as const },
-  ])('queues a terminal failure despite invalid optional provider values ($utilization, $planType, $providerLimitId)', async ({ utilization, planType, providerLimitId, invalid }) => {
+    { utilization: 100, planType: null, providerLimitId: 'seven_day', invalidField: null },
+    { utilization: 101, planType: null, providerLimitId: 'seven_day', invalidField: 'utilization' },
+    { utilization: Number.NaN, planType: null, providerLimitId: 'seven_day', invalidField: 'utilization' },
+    { utilization: 100, planType: '', providerLimitId: 'seven_day', invalidField: 'planType' },
+    { utilization: 100, planType: null, providerLimitId: '', invalidField: 'providerLimitId' },
+  ])('queues a terminal failure despite invalid optional provider values ($utilization, $planType, $providerLimitId)', async ({ utilization, planType, providerLimitId, invalidField }) => {
     const previous = installClaudeSelectionEnv();
     const warn = vi.spyOn(logger, 'warnFile').mockImplementation(() => {});
     const admitted: ReturnType<typeof parseQueuedSessionMutation>[] = [];
@@ -176,26 +176,34 @@ describe('surfaceClaudeRuntimeIssues runtime-auth projection', () => {
       }, '[test]');
       const failed = admitted.at(-1);
       expect(failed).toMatchObject({ ok: true, mutation: { kind: 'session_turn', payload: { action: 'fail' } } });
-      if (invalid) {
+      if (invalidField) {
         expect(failed).toMatchObject({ ok: true, mutation: { payload: { issue: { code: 'usage_limit' } } } });
         expect(warn).toHaveBeenCalledWith(
           '[API] Invalid failure issue reduced to preserve terminal session turn',
           expect.objectContaining({ issues: expect.arrayContaining([expect.objectContaining({ path: expect.stringMatching(/^issue\.usageLimit/) })]) }),
         );
       } else {
-        expect(failed).toMatchObject({ ok: true, mutation: { payload: { issue: { usageLimit: { providerLimitId: 'seven_day',
-          connectedService: { serviceId: 'claude-subscription', groupId: 'team-pool' } } } } } });
+        expect(warn).not.toHaveBeenCalled();
       }
       if (!failed?.ok || failed.mutation.kind !== 'session_turn' || failed.mutation.payload.action !== 'fail') {
         throw new Error('Expected admitted terminal failure');
       }
-      expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty('providerObservedAtMs');
-      expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty('sourceProviderAccountId');
-      expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty('usageLimitNoteKind');
-      // Only the invalid field is dropped; valid sibling diagnostics are preserved.
-      if (invalid) expect(failed.mutation.payload.issue?.usageLimit ?? {}).not.toHaveProperty(invalid);
-      if (invalid && invalid !== 'providerLimitId') {
-        expect(failed.mutation.payload.issue?.usageLimit).toMatchObject({ providerLimitId: 'seven_day' });
+      const issue = failed.mutation.payload.issue;
+      if (invalidField === 'providerLimitId') {
+        // The blank ID also makes the synthesized meter window invalid.
+        expect(issue).not.toHaveProperty('usageLimit');
+      } else {
+        expect(issue?.usageLimit).toMatchObject({
+          providerLimitId: 'seven_day',
+          resetAtMs: expect.any(Number),
+          retryAfterMs: 604_800_000,
+          connectedService: { serviceId: 'claude-subscription', groupId: 'team-pool' },
+        });
+        if (invalidField) expect(issue?.usageLimit).not.toHaveProperty(invalidField);
+        expect(issue?.usageLimit).not.toHaveProperty('providerObservedAtMs');
+        expect(issue?.usageLimit).not.toHaveProperty('sourceProviderAccountId');
+        expect(issue?.usageLimit).not.toHaveProperty('sourceProviderOrganizationId');
+        expect(issue?.usageLimit).not.toHaveProperty('usageLimitNoteKind');
       }
       expect(mockNotifyDaemonConnectedServiceRuntimeAuthFailure).toHaveBeenCalled();
       expect(lifecycle.hasActiveTurn()).toBe(false);
@@ -1743,6 +1751,33 @@ describe('R3-4: Claude in-band evidence becomes source-backed → predictive sof
     if (!call) throw new Error('expected a quota snapshot delivery');
     return { ...call, snapshot: ConnectedServiceQuotaSnapshotV1Schema.parse(call.snapshot) };
   }
+
+  it.each(['failure', 'availability'] as const)('preserves when Claude observed delayed %s quota evidence', async (kind) => {
+    await writeMaterializedClaudeConfig({ accountUuid: 'issued-account', organizationUuid: 'issued-org' });
+    const observedAtMs = Date.now() - 60_000;
+    const timestamp = new Date(observedAtMs).toISOString();
+    const session = { client: { sessionId: `delayed-quota-${kind}` } };
+
+    if (kind === 'failure') {
+      const details = mapClaudeProviderFailureToUsageDetails({
+        type: 'assistant', isApiErrorMessage: true, apiErrorStatus: 429, error: 'rate_limit_error',
+        providerLimitId: 'five_hour', timestamp,
+      });
+      if (!details) throw new Error('Expected Claude to report quota failure details');
+      await surfaceClaudeRateLimitRuntimeIssue(session, details, '[test]');
+    } else {
+      const windows = mapClaudeRateLimitEventToQuotaEvidence({
+        type: 'rate_limit_event', timestamp,
+        rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.35 },
+      });
+      await recordClaudeRateLimitQuotaEvidence(session, windows, '[test]');
+    }
+
+    expect(deliveredQuotaCall().snapshot).toMatchObject({
+      fetchedAt: observedAtMs,
+      evidence: { observedAtMs },
+    });
+  });
 
   it('routes a live wrap-up without a 429 to usage recovery attributed to the issued request', async () => {
     mockNotifyDaemonConnectedServiceRuntimeAuthFailure.mockClear();

@@ -51,6 +51,7 @@ export function LocalConversationSection(props: {
   const [openMenu, setOpenMenu] = React.useState<
     | null
     | 'conversationMode'
+    | 'transcriptDelivery'
     | 'mediatorBackend'
     | 'mediatorMachineTarget'
     | 'mediatorRootSessionPolicy'
@@ -258,6 +259,29 @@ export function LocalConversationSection(props: {
             setOpenMenu(null);
           }}
         />
+        {cfg.conversationMode === 'direct_session' ? (
+          <DropdownMenu
+            open={openMenu === 'transcriptDelivery'}
+            onOpenChange={(next) => setOpenMenu(next ? 'transcriptDelivery' : null)}
+            variant="selectable"
+            search={false}
+            selectedId={cfg.transcriptDelivery}
+            showCategoryTitles={false}
+            matchTriggerWidth={true}
+            connectToTrigger={true}
+            rowKind="item"
+            popoverBoundaryRef={props.popoverBoundaryRef}
+            itemTrigger={{ title: t('settingsVoice.local.transcriptDelivery') }}
+            items={[
+              { id: 'send', title: t('common.send') },
+              { id: 'composer', title: t('settingsVoice.local.transcriptDeliveryComposer') },
+            ]}
+            onSelect={(id) => {
+              if (id === 'send' || id === 'composer') setCfg({ transcriptDelivery: id });
+              setOpenMenu(null);
+            }}
+          />
+        ) : null}
       </ItemGroup>
 
       <LocalVoiceSttGroup

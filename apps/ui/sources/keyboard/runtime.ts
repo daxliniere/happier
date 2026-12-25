@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import { defaultKeyboardCommands } from './commands';
 import {
     formatKeybindingLabel,
+    isPrimaryModifierMouseEvent,
     matchKeybindingRule,
     parseKeybindingRule,
     readKeybindingRuleModifierShape,
@@ -264,14 +265,15 @@ export function resolveKeyboardPlatform(): KeyboardPlatform {
     return 'linux';
 }
 
-export function readKeyboardContextFromEventTarget(target: EventTarget | null): KeyboardContext {
+export function readKeyboardContextFromEventTarget(target: unknown): KeyboardContext {
     const element = target as HTMLElement | null;
     const tagName = String(element?.tagName ?? '').toLowerCase();
     const isEditableTarget = tagName === 'input'
         || tagName === 'textarea'
         || tagName === 'select'
         || element?.isContentEditable === true
-        || element?.closest?.('[contenteditable="true"], [data-keyboard-shortcuts-owned="true"]') != null;
+        || element?.getAttribute?.('role') === 'textbox'
+        || element?.closest?.('[contenteditable="true"], [role="textbox"], [data-keyboard-shortcuts-owned="true"]') != null;
     return {
         isEditableTarget,
         isComposing: false,
@@ -299,4 +301,8 @@ export function buildKeyboardShortcutLabels(
             })
             .filter((entry): entry is [KeyboardCommandId, string] => entry != null),
     ) as Partial<Record<KeyboardCommandId, string>>;
+}
+
+export function isPrimaryModifierWebMouseEvent(event: unknown, phase?: 'click' | 'mousedown'): boolean {
+    return Platform.OS === 'web' && isPrimaryModifierMouseEvent(event, resolveKeyboardPlatform(), phase);
 }

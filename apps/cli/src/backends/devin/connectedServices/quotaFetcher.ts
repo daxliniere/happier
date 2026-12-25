@@ -1,14 +1,13 @@
-import { homedir, platform } from 'node:os';
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { delimiter, dirname, join } from 'node:path';
+import { posix, win32 } from 'node:path';
 
 import {
-  buildConnectedServiceCredentialRecord,
   ConnectedServiceQuotaSnapshotV1Schema,
   type ConnectedServiceQuotaSnapshotV1,
   type ConnectedServiceCredentialRecordV1,
 } from '@happier-dev/protocol';
+import { expandHomeDirPath, resolveHomeDirFromEnvironment } from '@/utils/path/expandHomeDirPath';
+import { parseRetryAfterHeader } from '@/daemon/connectedServices/quotas/normalization';
 import { buildNativeProviderAccountUsageSourceProfileId } from '@/daemon/connectedServices/accountUsage/nativeSourceIdentity';
 
 import {
@@ -20,6 +19,9 @@ import {
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_API_SERVER_URL = 'https://server.codeium.com';
 const GET_USER_STATUS_PATH = '/exa.seat_management_pb.SeatManagementService/GetUserStatus';
+// GetUserStatus returns 400 unless both version fields hold a numeric version. Any numeric version
+// is accepted, so this is the CLI release the contract was checked against, not the installed one.
+const DEVIN_CLIENT_VERSION = '3000.17.16';
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
@@ -35,12 +37,6 @@ function readPercent(value: unknown): number | null {
   return Math.max(0, Math.min(100, value));
 }
 
-/** Devin leaves zero values out of its response, so a window with a reset time but no figure is spent. */
-function readRemainingPercent(value: unknown, resetsAtMs: number | null): number | null {
-  if (value === undefined) return resetsAtMs === null ? null : 0;
-  return readPercent(value);
-}
-
 function readUnixMs(value: unknown): number | null {
   const parsed = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
   return Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 1000) : null;
@@ -51,66 +47,50 @@ function parseTomlString(contents: string, key: string): string | null {
   return match?.[1]?.trim() || null;
 }
 
-export function resolveDevinCredentialsPath(env: NodeJS.ProcessEnv): string {
-  const explicit = readString(env.HAPPIER_DEVIN_CREDENTIALS_PATH);
+export function resolveDevinCredentialsPath(env: NodeJS.ProcessEnv, platform = process.platform): string {
+  const explicit = expandHomeDirPath(env.HAPPIER_DEVIN_CREDENTIALS_PATH?.trim() ?? '', env, platform);
   if (explicit) return explicit;
-  if (platform() === 'win32') {
-    return join(readString(env.APPDATA) ?? join(homedir(), 'AppData', 'Roaming'), 'devin', 'credentials.toml');
-  }
-  return join(readString(env.XDG_DATA_HOME) ?? join(homedir(), '.local', 'share'), 'devin', 'credentials.toml');
+  const home = resolveHomeDirFromEnvironment(env, platform);
+  const { join } = platform === 'win32' ? win32 : posix;
+  const dataRoot = platform === 'win32'
+    ? expandHomeDirPath(env.APPDATA?.trim() ?? '', env, platform) || join(home, 'AppData', 'Roaming')
+    : expandHomeDirPath(env.XDG_DATA_HOME?.trim() ?? '', env, platform) || join(home, '.local', 'share');
+  return join(dataRoot, 'devin', 'credentials.toml');
 }
 
-
-function compareDevinCliVersions(left: string, right: string): number {
-  const leftParts = left.split('.').map((part) => Number(part));
-  const rightParts = right.split('.').map((part) => Number(part));
-  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
-    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
-    if (difference !== 0) return difference;
-  }
-  return 0;
-}
-
-function resolveInstalledDevinCliVersion(env: NodeJS.ProcessEnv): string {
+function resolveDevinApiEndpoint(value: string): URL {
   try {
-    const versionsDir = join(dirname(resolveDevinCredentialsPath(env)), 'cli', '_versions');
-    const versions = readdirSync(versionsDir, { withFileTypes: true })
-      .filter((entry) => entry.isDirectory() && /^\d+(?:\.\d+)*$/.test(entry.name))
-      .map((entry) => entry.name)
-      .sort(compareDevinCliVersions);
-    if (versions.length > 0) return versions[versions.length - 1]!;
-  } catch {
-    // Fall through to the executable path.
-  }
-  const executable = platform() === 'win32' ? 'devin.exe' : 'devin';
-  for (const entry of (env.PATH ?? '').split(delimiter)) {
-    if (!entry.trim()) continue;
-    try {
-      const candidate = join(entry, executable);
-      if (!existsSync(candidate)) continue;
-      const resolved = realpathSync(candidate);
-      const match = resolved.match(/[\\/]_versions[\\/]([^\\/]+)[\\/]bin[\\/]devin(?:\.exe)?$/);
-      if (match?.[1]) return match[1];
-    } catch {
-      // Try the next PATH entry.
+    const endpoint = new URL(value);
+    if (endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.search && !endpoint.hash) {
+      return new URL(GET_USER_STATUS_PATH, endpoint);
     }
+  } catch {
+    // Invalid local configuration never reaches the transport.
   }
-  return '3000.15.14';
+  throw new ConnectedServiceQuotaFetchError('Devin requires a valid HTTPS API endpoint', { quotaFetchErrorCode: 'malformed' });
 }
 
 export async function readDevinLocalCredentials(env: NodeJS.ProcessEnv): Promise<Readonly<{
   token: string;
   apiServerUrl: string;
 }> | null> {
+  let contents: string;
   try {
-    const contents = await readFile(resolveDevinCredentialsPath(env), 'utf8');
-    const token = parseTomlString(contents, 'windsurf_api_key');
-    if (!token) return null;
-    const apiServerUrl = (parseTomlString(contents, 'api_server_url') ?? DEFAULT_API_SERVER_URL).replace(/\/+$/, '');
-    return { token, apiServerUrl };
-  } catch {
-    return null;
+    contents = await readFile(resolveDevinCredentialsPath(env), 'utf8');
+  } catch (error) {
+    if (asRecord(error)?.code === 'ENOENT') return null;
+    throw new ConnectedServiceQuotaFetchError('Devin CLI credentials could not be read', { quotaFetchErrorCode: 'missing_auth' });
   }
+  const token = parseTomlString(contents, 'windsurf_api_key');
+  if (!token) {
+    throw new ConnectedServiceQuotaFetchError('Devin CLI credentials are missing a token', { quotaFetchErrorCode: 'missing_auth' });
+  }
+  return { token, apiServerUrl: parseTomlString(contents, 'api_server_url') ?? DEFAULT_API_SERVER_URL };
+}
+
+/** Devin omits zero-valued fields, so a quota that has a reset time but no percent is used up. */
+function readRemainingPercent(value: unknown, resetsAt: number | null): number | null {
+  return value === undefined && resetsAt !== null ? 0 : readPercent(value);
 }
 
 function buildPercentQuotaMeter(params: Readonly<{
@@ -197,59 +177,38 @@ export function mapDevinUserStatusToQuotaSnapshot(params: Readonly<{
   });
 }
 
-function readCredentialApiServerUrl(record: ConnectedServiceCredentialRecordV1): string | null {
+function readCredentialApiServerUrl(record: ConnectedServiceCredentialRecordV1): string {
   const raw = asRecord(record.token?.raw);
-  const value = readString(raw?.apiServerUrl)?.replace(/\/+$/, '') ?? DEFAULT_API_SERVER_URL;
-  try {
-    return new URL(value).protocol === 'https:' ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-async function readDevinCredentialForSubject(params: Readonly<{
-  env: NodeJS.ProcessEnv;
-  now: number;
-  accountSubjectId: string;
-  providerEmail?: string | null;
-}>): Promise<ConnectedServiceCredentialRecordV1 | null> {
-  const credentials = await readDevinLocalCredentials(params.env);
-  if (!credentials) return null;
-  const record = buildConnectedServiceCredentialRecord({
-    now: params.now,
-    serviceId: 'devin',
-    profileId: buildNativeProviderAccountUsageSourceProfileId({ kind: 'providerSubject', providerId: 'devin', material: params.accountSubjectId }),
-    kind: 'token',
-    token: {
-      token: credentials.token,
-      providerAccountId: params.accountSubjectId,
-      providerEmail: params.providerEmail ?? null,
-    },
-  });
-  // The token payload has a raw extension slot; keep the non-secret endpoint there so deployments
-  // using a non-default Devin server are queried at the same server their CLI uses.
-  return {
-    ...record,
-    token: { ...record.token!, raw: { apiServerUrl: credentials.apiServerUrl } },
-  } as ConnectedServiceCredentialRecordV1;
+  return readString(raw?.apiServerUrl)?.replace(/\/+$/, '') ?? DEFAULT_API_SERVER_URL;
 }
 
 export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostParams): ConnectedServiceQuotaFetcher {
-  const staleAfterMs = host.staleAfterMs ?? 5 * 60_000;
   return {
     serviceId: 'devin',
-    nativeUsageProviderId: 'devin',
-    readNativeCredentialForUsage: async ({ snapshot, now }) => {
-      if (snapshot.providerId !== 'devin') return null;
-      const subjectId = snapshot.recordKey.accountSubjectId.trim();
-      if (!subjectId) return null;
-      const record = await readDevinCredentialForSubject({
-        env: host.env,
-        now,
-        accountSubjectId: subjectId,
-        providerEmail: snapshot.accountLabel,
-      });
-      return record ? { providerId: 'devin', record } : null;
+    sessionUsesNativeCredential: (sessionEnvironment) => {
+      const env = { ...host.env, ...sessionEnvironment };
+      return !env.WINDSURF_API_KEY?.trim()
+        && resolveDevinCredentialsPath(env) === resolveDevinCredentialsPath(host.env);
+    },
+    readNativeCredentialForUsage: async (now) => {
+      const credentials = await readDevinLocalCredentials(host.env);
+      if (!credentials) return null;
+      return {
+        v: 1,
+        serviceId: 'devin',
+        profileId: 'native',
+        kind: 'token',
+        createdAt: now,
+        updatedAt: now,
+        expiresAt: null,
+        oauth: null,
+        token: {
+          token: credentials.token,
+          providerAccountId: null,
+          providerEmail: null,
+          raw: { apiServerUrl: credentials.apiServerUrl },
+        },
+      };
     },
     fetch: async ({ record, now, signal }) => {
       if (record.kind !== 'token' || !record.token?.token) {
@@ -257,16 +216,11 @@ export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostPa
           quotaFetchErrorCode: 'missing_auth', reconnectRequired: true,
         });
       }
-      const apiServerUrl = readCredentialApiServerUrl(record);
-      if (!apiServerUrl) {
-        throw new ConnectedServiceQuotaFetchError('Devin credential endpoint is not a valid HTTPS URL', {
-          quotaFetchErrorCode: 'missing_auth', reconnectRequired: true,
-        });
-      }
-      const cliVersion = resolveInstalledDevinCliVersion(host.env);
+      const endpoint = resolveDevinApiEndpoint(readCredentialApiServerUrl(record));
       let response: Response;
       try {
-        response = await fetch(`${apiServerUrl}${GET_USER_STATUS_PATH}`, {
+        response = await fetch(endpoint.href, {
+          redirect: 'error',
           method: 'POST',
           headers: {
             Accept: 'application/json',
@@ -278,17 +232,16 @@ export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostPa
               apiKey: record.token.token,
               ideName: 'devin-cli',
               ideType: 'chisel',
-              ideVersion: cliVersion,
+              ideVersion: DEVIN_CLIENT_VERSION,
               extensionName: 'chisel',
-              extensionVersion: cliVersion,
+              extensionVersion: DEVIN_CLIENT_VERSION,
               locale: 'en-US',
             },
           }),
           signal,
-          redirect: 'error',
         });
-      } catch (error) {
-        throw new ConnectedServiceQuotaFetchError(error instanceof Error ? error.message : String(error), {
+      } catch {
+        throw new ConnectedServiceQuotaFetchError('Devin user status request could not be completed', {
           quotaFetchErrorCode: 'network',
         });
       }
@@ -300,17 +253,15 @@ export function createDevinQuotaFetcher(host: ConnectedServiceQuotaFetcherHostPa
         }
         throw new ConnectedServiceQuotaFetchError(`Devin user status failed (${response.status})`, {
           status: response.status, quotaFetchErrorCode: 'provider_backoff',
+          retryAfterMs: parseRetryAfterHeader(response.headers.get('retry-after'), { nowMs: Date.now() }).retryAfterMs,
         });
       }
-      let raw: unknown;
+      let snapshot: ConnectedServiceQuotaSnapshotV1 | null;
       try {
-        raw = await response.json();
-      } catch (error) {
-        throw new ConnectedServiceQuotaFetchError(error instanceof Error ? error.message : String(error), {
-          status: response.status, quotaFetchErrorCode: 'malformed',
-        });
+        snapshot = mapDevinUserStatusToQuotaSnapshot({ raw: await response.json(), now, staleAfterMs: host.staleAfterMs });
+      } catch {
+        snapshot = null;
       }
-      const snapshot = mapDevinUserStatusToQuotaSnapshot({ raw, now, staleAfterMs });
       if (!snapshot) {
         throw new ConnectedServiceQuotaFetchError('Devin user status response is malformed', {
           status: response.status, quotaFetchErrorCode: 'malformed',

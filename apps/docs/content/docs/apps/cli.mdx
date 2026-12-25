@@ -18,10 +18,9 @@ The Happier CLI is the power-user client for:
 curl -fsSL https://happier.dev/install | bash
 ```
 
-Public installer lanes:
+Active public installer lanes:
 
 - `stable`: `curl -fsSL https://happier.dev/install | bash` -> `happier`
-- `preview`: `curl -fsSL https://happier.dev/install-preview | bash` -> `hprev`
 - `dev`: `curl -fsSL https://happier.dev/install-dev | bash` -> `hdev`
 
 Windows (PowerShell):
@@ -38,8 +37,8 @@ npm install -g @happier-dev/cli
 
 Important:
 
-- npm installs expose the npm dist-tags (`@latest`, `@next`, and `@dev`).
-- The rolling `dev` lane is also available from npm: `npm install -g @happier-dev/cli@dev`.
+- npm `@latest` follows stable. `@next` is frozen at the final preview version.
+- For current dev builds, use `install-dev` / `hdev`; the npm `@dev` tag is not the managed dev update path.
 
 ### Homebrew (coming soon)
 
@@ -60,11 +59,13 @@ still set up by the CLI itself (`happier setup`, or `happier service install`).
 
 ## Updates
 
+The preview channel no longer receives updates. [Switch to stable (recommended) or dev](/releases#switching-from-preview). Existing `hprev` commands and payload directories identify older preview installations.
+
 How you update depends on how you installed the CLI:
 
 - **Installer install**: run the lane-specific command (`happier`, `hprev`, or `hdev`) with `self check` / `self update` (or rerun the matching installer endpoint). Installer installs keep the full CLI payload under `~/.happier/cli/current` and refresh the selected lane shim for you.
 - Stable is `~/.happier/cli/current`; preview/dev use `~/.happier/cli-preview/current` and `~/.happier/cli-dev/current`.
-- **npm install**: `npm install -g @happier-dev/cli@latest` (or `@next` for preview and `@dev` for nightly dev).
+- **npm install**: `npm install -g @happier-dev/cli@latest` for stable. Use the dev installer for current dev builds.
 - **Homebrew install** (once published): `brew upgrade happier`. `happier self update` recognises a Homebrew install and prints that command instead of replacing Homebrew's copy.
 
 ### Using the desktop app with a CLI you installed yourself
@@ -155,6 +156,43 @@ machine connection, but a computer with no agent is not coding-ready. Installing
 an agent only makes its CLI available; complete that agent's own authentication
 separately before starting a session.
 
+### Start a session with a first prompt
+
+On the current development line, `--prompt` names the first prompt of an
+interactive session with the default agent:
+
+```bash
+happier --prompt "explain this repository"
+```
+
+The session stays interactive, like a plain `happier`. Scripts that need a
+session ID and first-message result should use
+[`happier session create --prompt`](#create-a-session-scriptable).
+
+- Give `--prompt "<text>"` or `--prompt="<text>"` once. The text must contain
+  a non-whitespace character and start with a character other than a dash.
+- Claude options keep their values. For example, `--system-prompt --prompt`
+  gives Claude the literal system prompt `--prompt`. An argument after `--` is
+  literal, and `happier claude --prompt x` passes the option through to Claude.
+- A launch profile must select an agent that supports a first prompt. Claude
+  supports it on this development line.
+- To send the prompt to a native Claude session, use `happier --resume --prompt x`
+  or pass a native session ID to `--resume`. To message a Happier session, open
+  it first with `happier resume <id>`.
+- To use `--prompt` with `--tmux`, enable the Claude unified terminal in account
+  settings. The parent CLI validates the prompt syntax before opening a window.
+  The child reports a remote-mode launch error if unified terminal is disabled.
+- If Happier is unreachable and the launch can only open the unmanaged offline
+  Claude terminal, reconnect and retry, or open that terminal without
+  `--prompt` and enter the first message there.
+
+In an interactive terminal, `happier "fix the bug"` starts the default agent with
+that prompt. In a noninteractive shell or a `--tmux` launch, a bare word with no
+explicit session selection is treated as a command. An unrecognized command exits
+with an error before a session or tmux window opens. To pass a prompt explicitly,
+name the agent (`happier claude "fix the bug"`), use `--prompt` for the default
+agent, or put provider arguments after `--`.
+
 ## Authenticate
 
 ```bash
@@ -179,7 +217,7 @@ Notes:
 
 Advanced:
 - To also print optional “configure server” links (rarely needed): `happier auth login --print-configure-links`
-- To stop waiting for approval after a fixed time instead of waiting indefinitely: `happier auth login --wait-timeout <seconds>`. When the timeout expires, that request ends and cannot be approved. Rerun `happier auth login` to create a new request. Guided setup uses this so it can hand the terminal back.
+- Use `happier auth login --wait-timeout <seconds>` to set this terminal's approval wait timeout. The relay expires the approval link separately. If the terminal stops waiting, rerun `happier auth login` to create a new request. Guided setup uses this option so it can hand the terminal back.
 
 User guide: [Features → Device linking & restore](/accounts/device-linking-and-restore)
 
@@ -374,6 +412,11 @@ happier server use company
 
 `--use` (and `happier server use ...`) sets the **default server** for future commands, so you can usually omit `--server ...` once it’s selected.
 
+In development builds, add `--yes` with `--name` and `--server-url` to save a
+relay profile without prompts or the pre-save reachability check. Pass `--use`
+to select it at the same time. The CLI can still discover the relay’s
+advertised addresses and adopt its canonical URL.
+
 The selected server hosts the account and synchronized session state; coding
 agents still run on the machine that owns the session. Changing the default
 server selects that server's account context. It does not migrate an account,
@@ -399,6 +442,21 @@ happier --server-url https://api.company.example --webapp-url https://app.compan
   `happier logout` is deprecated and prints a notice saying so. Use
   `happier auth logout`.
 </Callout>
+
+## Machine inventory
+
+Development builds with `happier machine list` show the machines registered to
+your account on the selected server, including offline machines. Sign in to that
+server before listing its machines.
+
+```bash
+happier machine list
+happier machine list --server company --json
+```
+
+`--server` selects a profile for this invocation. JSON mode emits a single
+`machine_list` result containing each machine's ID, online status, and server.
+An unreachable server returns an error.
 
 ## Daemon (background mode)
 
@@ -428,7 +486,7 @@ Important notes:
 
 Attach strategy depends on the provider and terminal host:
 
-- Terminal-hosted sessions reconnect to their existing `tmux`, zellij, or Herdr terminal.
+- Terminal-hosted sessions reconnect to their existing `tmux`, zellij, Herdr, or agent-manager terminal (agent-manager in development builds).
 - OpenCode uses a provider-native attach flow for server-backed sessions.
 
 For OpenCode, the supported reattach command is still `happier attach <session-id>`. Do not rely on a raw vendor `opencode attach ...` command as your normal Happier workflow.
@@ -437,6 +495,7 @@ Supported attach styles include:
 
 - **tmux-backed sessions** on machines where tmux is enabled
 - **zellij- and Herdr-hosted sessions** on supported macOS and Linux machines
+- **agent-manager-hosted sessions** in development builds, except on native Windows
 - **Windows Terminal** or **Console** hosted sessions on Windows
 - **provider-native attach** for supported provider sessions such as OpenCode
 
@@ -482,6 +541,8 @@ Important behavior:
 - active sessions use the existing attach flow; an attachment failure does not launch a second agent
 - archived sessions cannot be continued
 - for stopped sessions, the command restores the working directory before launching the agent again
+
+In development builds, add `--background` to resume through the session’s daemon and return to your shell. This is useful from scripts and from Windows hosts that terminate their child processes when they exit. See [Resume in the background](/sessions/session-resume#resume-in-the-background).
 
 For the full user guide and the meaning of “resumable”, see [Features → Resume inactive sessions](/sessions/session-resume).
 

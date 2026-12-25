@@ -69,7 +69,7 @@ import { createSessionActionTarget } from '@/components/sessions/actions/session
 import { useSessionAttentionStandingInputs } from '@/hooks/session/useSessionAttentionStandingInputs';
 import { resolveSessionAttentionStanding } from '@/sync/domains/session/organization/attentionStanding';
 import { confirmSessionStop, executeSessionAction } from '@/components/sessions/actions/sessionActionExecution';
-import { isPrimaryModifierPressEvent } from '@/keyboard/pressModifiers';
+import { isPrimaryModifierWebMouseEvent } from '@/keyboard/runtime';
 import {
     SESSION_ACTION_ARCHIVE_ID,
     SESSION_ACTION_DELETE_ID,
@@ -86,6 +86,7 @@ import {
     resolveSessionReadStateActionId,
 } from '@/components/sessions/actions/sessionActionAvailability';
 import { createSessionActionInfoItemProps } from '@/components/sessions/actions/sessionActionPresentation';
+import { promptToRenameSession } from '@/components/sessions/actions/promptToRenameSession';
 import { getTagsForSession, sessionTagKey } from '@/components/sessions/shell/sessionTagUtils';
 import { useSessionListMoveSheet } from '@/components/sessions/shell/move-sheet/useSessionListMoveSheet';
 import type { SessionListMoveSheetTarget } from '@/components/sessions/shell/move-sheet/buildSessionListMoveSheetTargets';
@@ -850,9 +851,7 @@ function SessionInfoContent({ session, sessionServerId, sourceMachineIdForHandof
 
     // Item forwards the activating event; keyboard clicks have detail=0 and must still confirm.
     const handleStopSession = useCallback(async (event?: unknown) => {
-        const click = event as { nativeEvent?: { detail?: number }; detail?: number } | null;
-        const detail = click?.nativeEvent?.detail ?? click?.detail;
-        const primaryModifier = typeof detail === 'number' && detail > 0 && isPrimaryModifierPressEvent(event);
+        const primaryModifier = isPrimaryModifierWebMouseEvent(event);
         if (!await confirmSessionStop({ primaryModifier })) return;
         await performStop();
     }, [performStop]);
@@ -962,34 +961,10 @@ function SessionInfoContent({ session, sessionServerId, sourceMachineIdForHandof
 
     const handleDeleteSession = performDelete;
 
-    const handleRenameSession = useCallback(async () => {
-        if (!canRenameSession) return;
-        const newName = await Modal.prompt(
-            t('sessionInfo.renameSession'),
-            t('sessionInfo.renameSessionSubtitle'),
-            {
-                defaultValue: sessionName,
-                placeholder: t('sessionInfo.renameSessionPlaceholder'),
-                confirmText: t('common.save'),
-                cancelText: t('common.cancel')
-            }
-        );
-
-        if (!newName?.trim()) return;
-        try {
-            await executeSessionAction({
-                actionId: SESSION_ACTION_RENAME_ID,
-                target: sessionActionTarget,
-                input: { title: newName },
-            });
-        } catch (error) {
-            if (error instanceof HappyError) {
-                Modal.alert(t('common.error'), error.message);
-            } else {
-                Modal.alert(t('common.error'), t('errors.unknownError'));
-            }
-        }
-    }, [canRenameSession, sessionActionTarget, sessionName]);
+    const handleRenameSession = useCallback(
+        () => promptToRenameSession(sessionActionTarget, sessionName),
+        [sessionActionTarget, sessionName],
+    );
 
     const formatDate = useCallback((timestamp: number) => {
         return new Date(timestamp).toLocaleString();

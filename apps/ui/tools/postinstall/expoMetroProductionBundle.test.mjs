@@ -38,7 +38,7 @@ test('production dev-server bundle does not synchronously reread sources for an 
     ...f.options, sourceUrl: 'http://localhost:8081/index.bundle?platform=web&dev=false',
   });
   assert.equal(f.reads(), 0);
-  assert.equal(typeof result === 'string' ? result : result.code, 'globalThis.fixture = true;');
+  assert.equal(result, 'globalThis.fixture = true;');
 });
 
 test('an explicit dev-server map request still includes sources', async () => {

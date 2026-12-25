@@ -3,13 +3,13 @@ import type { SessionListStorageFilter } from '@/sync/domains/session/sessionSto
 
 export function useSessionListStorageKind(): Readonly<{
     directSessionsEnabled: boolean;
-    storageKind: SessionListStorageFilter;
+    storageFilter: SessionListStorageFilter;
 }> {
     const directSessionsDecision = useFeatureDecision('sessions.direct');
     const directSessionsEnabled = directSessionsDecision?.state === 'enabled';
 
     return {
         directSessionsEnabled,
-        storageKind: directSessionsEnabled ? 'all' : 'persisted',
+        storageFilter: directSessionsEnabled ? 'all' : 'persistedWithRetained',
     };
 }

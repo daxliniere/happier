@@ -15,13 +15,18 @@ export async function clearDeviceAccountData(): Promise<void> {
     // an account but the device itself has still seen the brand hero and
     // still has prior auth experience. Clearing these would force returning
     // users back into the first-time welcome copy after every logout.
-    const { brandHeroSeenAt, hasCompletedAuthOnce } = loadLocalSettings();
+    const {
+        brandHeroSeenAt,
+        hasCompletedAuthOnce,
+        primaryModifierConfirmationBypassAcknowledged,
+    } = loadLocalSettings();
     await clearPersistence();
-    if (brandHeroSeenAt != null || hasCompletedAuthOnce) {
+    if (brandHeroSeenAt != null || hasCompletedAuthOnce || primaryModifierConfirmationBypassAcknowledged) {
         saveLocalSettings({
             ...localSettingsDefaults,
             brandHeroSeenAt,
             hasCompletedAuthOnce,
+            primaryModifierConfirmationBypassAcknowledged,
         });
     }
     await TokenStorage.removeCredentials();

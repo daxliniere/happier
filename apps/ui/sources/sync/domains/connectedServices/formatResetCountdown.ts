@@ -18,9 +18,14 @@ export type ResetCountdownFormatter = Readonly<{
     durationOutdated: () => string;
     durationDaysHours: (params: Readonly<{ days: number; hours: number }>) => string;
     durationHoursMinutes: (params: Readonly<{ hours: number; minutes: number }>) => string;
+    /** When given, a whole number of hours reads "3h" instead of "3h 0m". */
+    durationHours?: (params: Readonly<{ hours: number }>) => string;
+    /** When given, the last minute reads "42s". */
+    durationSeconds?: (params: Readonly<{ seconds: number }>) => string;
     durationMinutes: (params: Readonly<{ minutes: number }>) => string;
-    durationHoursMinutesSeconds: (params: Readonly<{ hours: number; minutes: number; seconds: number }>) => string;
-    durationMinutesSeconds: (params: Readonly<{ minutes: number; seconds: number }>) => string;
+    /** Second precision above the last minute; without both, the countdown stays minute-granular. */
+    durationHoursMinutesSeconds?: (params: Readonly<{ hours: number; minutes: number; seconds: number }>) => string;
+    durationMinutesSeconds?: (params: Readonly<{ minutes: number; seconds: number }>) => string;
 }>;
 
 /**
@@ -45,6 +50,9 @@ export function formatResetCountdown(
     if (!Number.isFinite(delta)) return formatter.durationOutdated();
     if (delta < 0) return formatter.durationOutdated();
     if (delta === 0) return formatter.durationNow();
+    if (delta < MINUTE_MS && formatter.durationSeconds) {
+        return formatter.durationSeconds({ seconds: Math.ceil(delta / 1_000) });
+    }
 
     const days = Math.floor(delta / DAY_MS);
     const hours = Math.floor((delta % DAY_MS) / HOUR_MS);
@@ -52,11 +60,15 @@ export function formatResetCountdown(
     const seconds = Math.floor((delta % MINUTE_MS) / SECOND_MS);
 
     if (days > 0) return formatter.durationDaysHours({ days, hours });
-    if (!showSeconds) return hours > 0
-        ? formatter.durationHoursMinutes({ hours, minutes })
-        : formatter.durationMinutes({ minutes });
-    if (hours > 0) return formatter.durationHoursMinutesSeconds({ hours, minutes, seconds });
-    return formatter.durationMinutesSeconds({ minutes, seconds });
+    if (showSeconds && formatter.durationHoursMinutesSeconds && formatter.durationMinutesSeconds) {
+        return hours > 0
+            ? formatter.durationHoursMinutesSeconds({ hours, minutes, seconds })
+            : formatter.durationMinutesSeconds({ minutes, seconds });
+    }
+    if (hours === 0) return formatter.durationMinutes({ minutes });
+    return minutes === 0 && formatter.durationHours
+        ? formatter.durationHours({ hours })
+        : formatter.durationHoursMinutes({ hours, minutes });
 }
 
 export type ResetCountdownDaysFormatter = Readonly<{

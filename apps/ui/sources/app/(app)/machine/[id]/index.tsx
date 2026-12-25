@@ -20,6 +20,8 @@ import {
 } from '@/sync/ops';
 import { sessionExecutionRunStop } from '@/sync/ops/sessionExecutionRuns';
 import { Modal } from '@/modal';
+import { useSignOutEverywhere } from '@/components/settings/account/useSignOutEverywhere';
+import { useFeatureEnabled } from '@/hooks/server/useFeatureEnabled';
 import { formatPathRelativeToHome, getSessionName, getSessionSubtitle } from '@/utils/sessions/sessionUtils';
 import { isMachineOnline } from '@/utils/sessions/machineUtils';
 import { sync } from '@/sync/sync';
@@ -33,7 +35,15 @@ import { MultiTextInput, type MultiTextInputHandle } from '@/components/ui/forms
 import { DetectedClisList } from '@/components/machines/DetectedClisList';
 import { useMachineCapabilitiesCache } from '@/hooks/server/useMachineCapabilitiesCache';
 import { areServerProfileIdentifiersEquivalent, getActiveServerId } from '@/sync/domains/server/serverProfiles';
-import { buildMachineTerminalSettingsPatch, resolveTerminalHost, resolveTerminalSpawnOptions } from '@/sync/domains/settings/terminalSettings';
+import {
+    buildMachineTerminalSettingsPatch,
+    readMachineTerminalHostOverride,
+    resolveTerminalHost,
+    resolveTerminalSpawnOptions,
+    TERMINAL_HOSTS,
+    TERMINAL_HOST_DISPLAY_NAMES,
+    type TerminalHost,
+} from '@/sync/domains/settings/terminalSettings';
 import { useApplySettings } from '@/sync/store/settingsWriters';
 import {
     readMachineWindowsRemoteSessionLaunchMode,
@@ -270,9 +280,12 @@ export default function MachineDetailScreen() {
     }).mode;
 
     const tmuxOverride = machineId ? terminalTmuxByMachineId?.[machineId] : undefined;
-    const tmuxOverrideEnabled = Boolean(tmuxOverride || (machineId && settings.sessionTerminalHostByMachineId?.[machineId]));
     const selectedGlobalTerminalHost = resolveTerminalHost({ settings, machineId: null });
     const selectedMachineTerminalHost = resolveTerminalHost({ settings, machineId: machineId ?? null });
+    const selectedMachineTerminalHostLabel = selectedMachineTerminalHost === 'none'
+        ? t('settingsSession.terminalHostNone')
+        : TERMINAL_HOST_DISPLAY_NAMES[selectedMachineTerminalHost];
+    const tmuxOverrideEnabled = Boolean(machineId && readMachineTerminalHostOverride(settings, machineId) !== null);
 
     const tmuxAvailable = React.useMemo(() => {
         const snapshot =
@@ -310,7 +323,7 @@ export default function MachineDetailScreen() {
         });
     }, [machineId, setTerminalTmuxByMachineId, terminalTmuxByMachineId, tmuxOverride]);
 
-    const setTerminalHostOverride = useCallback((next: 'none' | 'tmux' | 'zellij' | 'herdr') => {
+    const setTerminalHostOverride = useCallback((next: TerminalHost) => {
         if (next === 'tmux' && tmuxAvailable === false) {
             Modal.alert(t('common.error'), t('machine.tmux.notDetectedMessage'));
             return;
@@ -319,6 +332,8 @@ export default function MachineDetailScreen() {
         applySettings(buildMachineTerminalSettingsPatch({ settings, machineId, host: next }));
     }, [tmuxAvailable, machineId, applySettings, settings]);
 
+    const removalSignsOut = useFeatureEnabled('auth.signOutEverywhere');
+    const { confirmAndSignOutEverywhere } = useSignOutEverywhere();
     const handleRevokeMachine = useCallback(() => {
         if (!machineId || isRevokingMachine) return;
         if (machine?.revokedAt) return;
@@ -326,7 +341,7 @@ export default function MachineDetailScreen() {
         fireAndForget((async () => {
             const confirmed = await Modal.confirm(
                 t('machine.actions.removeMachine'),
-                t('machine.actions.removeMachineConfirmBody'),
+                t(removalSignsOut ? 'machine.actions.removeMachineConfirmBody' : 'machine.actions.removeMachineConfirmBodyStaysSignedIn'),
                 { confirmText: t('common.remove'), destructive: true },
             );
             if (!confirmed) return;
@@ -339,12 +354,23 @@ export default function MachineDetailScreen() {
                     return;
                 }
                 await sync.refreshMachinesThrottled({ staleMs: 0, force: true });
+                if (result.signIn === 'replaced') {
+                    await Modal.alertAsync(
+                        t('machine.actions.removeMachineStillSignedIn'),
+                        t('machine.actions.removeMachineReplacedBody'),
+                    );
+                } else if (result.signIn === 'unknown') {
+                    await confirmAndSignOutEverywhere({
+                        title: t('machine.actions.removeMachineMaybeSignedIn'),
+                        body: t('machine.actions.removeMachineUnknownBody'),
+                    });
+                }
                 router.back();
             } finally {
                 setIsRevokingMachine(false);
             }
         })(), { tag: 'MachineDetailScreen.revokeMachine' });
-    }, [isRevokingMachine, machine?.revokedAt, machineId, router]);
+    }, [confirmAndSignOutEverywhere, isRevokingMachine, machine?.revokedAt, machineId, removalSignsOut, router]);
 
     const replacementCandidates = useMemo<MachineReplacementPickerCandidate[]>(() => {
         if (!machineId) return [];
@@ -476,22 +502,12 @@ export default function MachineDetailScreen() {
         return recentPaths.slice(0, 5);
     }, [recentPaths, showAllPaths]);
 
-    // Determine daemon status from metadata
-    const daemonStatus = useMemo((): 'unknown' | 'stopped' | 'likelyAlive' => {
-        if (!machine) return 'unknown';
-
-        if (machine.metadata?.daemonLastKnownStatus === 'shutting-down') {
-            return 'stopped';
-        }
-
-        // Use machine online status as proxy for daemon status
-        return isMachineOnline(machine) ? 'likelyAlive' : 'stopped';
-    }, [machine]);
+    const daemonStatus = !machine ? 'unknown' : isOnline ? 'likelyAlive' : 'offline';
     const daemonStatusLabel =
         daemonStatus === 'likelyAlive'
             ? t('machine.daemonStatus.likelyAlive')
-            : daemonStatus === 'stopped'
-                ? t('machine.daemonStatus.stopped')
+            : daemonStatus === 'offline'
+                ? t('status.offline')
                 : t('machine.daemonStatus.unknown');
 
     const handleStopDaemon = async () => {
@@ -838,7 +854,6 @@ export default function MachineDetailScreen() {
         machine?.metadata?.displayName ||
         machine?.metadata?.host ||
         t('machine.unknownMachine');
-    const machineIsOnline = machine ? isMachineOnline(machine) : false;
 
     const headerTitle = React.useCallback(() => {
         if (!machine) return null;
@@ -860,19 +875,19 @@ export default function MachineDetailScreen() {
                         width: 6,
                         height: 6,
                         borderRadius: 3,
-                        backgroundColor: machineIsOnline ? '#34C759' : '#999',
+                        backgroundColor: isOnline ? '#34C759' : '#999',
                         marginRight: 4
                     }} />
                     <Text style={[Typography.default(), {
                         fontSize: 12,
-                        color: machineIsOnline ? '#34C759' : '#999'
+                        color: isOnline ? '#34C759' : '#999'
                     }]}>
-                        {machineIsOnline ? t('status.online') : t('status.offline')}
+                        {isOnline ? t('status.online') : t('status.offline')}
                     </Text>
                 </View>
             </View>
         );
-    }, [machineIsOnline, machine, machineName, theme.colors.chrome.header.foreground]);
+    }, [isOnline, machine, machineName, theme.colors.chrome.header.foreground]);
 
     const headerRight = React.useCallback(() => {
         if (!machine) return null;
@@ -1036,9 +1051,7 @@ export default function MachineDetailScreen() {
                             <Item
                                 testID="machine-terminal-effective-host"
                                 title={t('settingsSession.terminalHostTitle')}
-                                subtitle={selectedMachineTerminalHost === 'none'
-                                    ? t('settingsSession.terminalHostNone')
-                                    : selectedMachineTerminalHost === 'tmux' ? 'tmux' : selectedMachineTerminalHost === 'zellij' ? 'Zellij' : 'Herdr'}
+                                subtitle={selectedMachineTerminalHostLabel}
                                 mode="info"
                                 showChevron={false}
                             />
@@ -1049,24 +1062,21 @@ export default function MachineDetailScreen() {
                                 <DropdownMenu
                                     open={openTerminalHostOverrideMenu}
                                     onOpenChange={setOpenTerminalHostOverrideMenu}
-                                    items={[
-                                        { id: 'none', title: t('settingsSession.terminalHostNone') },
-                                        { id: 'tmux', title: 'tmux' },
-                                        { id: 'zellij', title: 'Zellij' },
-                                        { id: 'herdr', title: 'Herdr' },
-                                    ]}
+                                    items={TERMINAL_HOSTS.map((id) => ({
+                                        id,
+                                        title: id === 'none' ? t('settingsSession.terminalHostNone') : TERMINAL_HOST_DISPLAY_NAMES[id],
+                                    }))}
                                     selectedId={selectedMachineTerminalHost}
                                     onSelect={(id) => {
-                                        if (id === 'none' || id === 'tmux' || id === 'zellij' || id === 'herdr') {
-                                            setTerminalHostOverride(id);
+                                        const host = TERMINAL_HOSTS.find((candidate) => candidate === id);
+                                        if (host) {
+                                            setTerminalHostOverride(host);
                                             setOpenTerminalHostOverrideMenu(false);
                                         }
                                     }}
                                     itemTrigger={{
                                         title: t('settingsSession.terminalHostTitle'),
-                                        subtitle: selectedMachineTerminalHost === 'none'
-                                            ? t('settingsSession.terminalHostNone')
-                                            : selectedMachineTerminalHost === 'tmux' ? 'tmux' : selectedMachineTerminalHost === 'zellij' ? 'Zellij' : 'Herdr',
+                                        subtitle: selectedMachineTerminalHostLabel,
                                         icon: <Icon name="terminal" size={29} color={theme.colors.accent.indigo} />,
                                     }}
                                     rowKind="item"
@@ -1206,10 +1216,10 @@ export default function MachineDetailScreen() {
                         <Item
                             title={t('machine.stopDaemon')}
                             titleStyle={{ 
-                                color: daemonStatus === 'stopped' ? '#999' : '#FF9500' 
+                                color: daemonStatus === 'offline' ? '#999' : '#FF9500'
                             }}
-                            onPress={daemonStatus === 'stopped' ? undefined : handleStopDaemon}
-                            disabled={isStoppingDaemon || daemonStatus === 'stopped'}
+                            onPress={daemonStatus === 'offline' ? undefined : handleStopDaemon}
+                            disabled={isStoppingDaemon || daemonStatus === 'offline'}
                             rightElement={
                                 isStoppingDaemon ? (
                                     <ActivitySpinner size="small" color={theme.colors.text.secondary} />
@@ -1217,7 +1227,7 @@ export default function MachineDetailScreen() {
                                     <Icon
                                         name="stop-circle" 
                                         size={20} 
-                                        color={daemonStatus === 'stopped' ? '#999' : '#FF9500'} 
+                                        color={daemonStatus === 'offline' ? '#999' : '#FF9500'}
                                     />
                                 )
                             }
@@ -1518,7 +1528,7 @@ export default function MachineDetailScreen() {
                     ) : null}
                     <Item
                         title={t('machine.actions.removeMachine')}
-                        subtitle={machine.revokedAt ? t('machine.actions.removeMachineAlreadyRemoved') : t('machine.actions.removeMachineSubtitle')}
+                        subtitle={machine.revokedAt ? t('machine.actions.removeMachineAlreadyRemoved') : t(removalSignsOut ? 'machine.actions.removeMachineSubtitle' : 'machine.actions.removeMachineSubtitleStaysSignedIn')}
                         subtitleLines={0}
                         destructive
                         showChevron={false}

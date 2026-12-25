@@ -83,6 +83,7 @@ import {
     type DisposableCodexAppServerClient,
     type CodexAppServerRequestOptions,
 } from './client/createCodexAppServerClient';
+import { sanitizeCodexAppServerRpcDiagnosticString } from './client/codexAppServerRpcLogSanitizer';
 import {
     readCodexAppServerResumeRecoveryTimeoutMs,
     readCodexAppServerRpcTimeoutMs,
@@ -116,7 +117,9 @@ import {
     isCodexAppServerMethodNotFoundError,
     isCodexAppServerNoActiveTurnToSteerError,
     isCodexAppServerManagedGranularApprovalRejection,
+    isCodexAppServerThreadRolloutMissingError,
 } from './appServerCompatibility';
+import { markAgentNativeSessionMissing } from '@/session/agentTransition/agentNativeSessionMissing';
 import { readCodexRateLimitsSnapshot } from './readCodexRateLimitsSnapshot';
 import {
     buildCodexAppServerLegacyPermissionParams,
@@ -1082,7 +1085,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         drainPending: (opts?: DrainPendingOptions) => Promise<DrainPendingResult>;
         pumpPendingWhileActive?: (opts: ActiveTurnPendingPumpOptions) => Promise<void>;
         shouldDrainPendingMessages?: () => boolean;
-        maxPopPerWake?: number;
         drainAfterStartOrLoad?: boolean;
     }>;
     onInFlightSteerAvailabilityChange?: (available: boolean) => void;
@@ -1608,7 +1610,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         activeTurnPendingPumpController = controller;
         void params.pendingQueue.pumpPendingWhileActive({
             abortSignal: controller.signal,
-            maxPopPerWake: params.pendingQueue.maxPopPerWake,
             // Once the native turn exists, keep the consumer armed through terminal-settling
             // windows too. The server remains the sole owner of whether a row is eligible and
             // whether it resolves to steer or interrupt-and-send.
@@ -3962,15 +3963,24 @@ export function createCodexAppServerRuntime(params: Readonly<{
                             }, async () => {
                                 if (attachedClientGeneration !== clientLifecycleGeneration) return;
                                 if (!notificationMatchesPendingTurn(notificationParams)) return;
-                                // App-server `error` is diagnostic and can be followed by more
-                                // activity for the same native turn even when willRetry is false.
-                                // Only the provider's terminal turn notification can release the
-                                // active owner; otherwise a later prompt can start a split-brain
-                                // turn while Codex still considers this one active.
+                                const willRetry = readRecord(notificationParams)?.willRetry === true;
+                                if (willRetry) {
+                                    const payload = readCodexAppServerErrorPayload(notificationParams);
+                                    const diagnostic = payload ? formatCodexAppServerErrorPayloadMessage(payload) : null;
+                                    params.session.sendSessionEvent({
+                                        type: 'message',
+                                        message: diagnostic
+                                            ? sanitizeCodexAppServerRpcDiagnosticString(diagnostic)
+                                            : 'Codex is reconnecting',
+                                    });
+                                }
+
+                                // App-server can continue the same native turn after either value of
+                                // willRetry. Only its terminal notification releases the active turn.
                                 logger.debug('[codex-app-server] Awaiting terminal notification after provider error', {
                                     threadId: readThreadId(notificationParams),
                                     turnId: readProviderEventTurnId(notificationParams),
-                                    willRetry: readRecord(notificationParams)?.willRetry === true,
+                                    willRetry,
                                 });
                             })),
                         ).catch((error) => {
@@ -4307,6 +4317,9 @@ export function createCodexAppServerRuntime(params: Readonly<{
                 permissionSupport = 'supported';
             }
         } catch (error) {
+            if (isCodexAppServerThreadRolloutMissingError(error) && typeof error === 'object' && error !== null) {
+                throw markAgentNativeSessionMissing(error);
+            }
             const recoveredResponse = await recoverOversizedResumeResponse(error);
             if (recoveredResponse) {
                 if (Object.prototype.hasOwnProperty.call(requestParams, 'permissions')) {
@@ -4531,7 +4544,6 @@ export function createCodexAppServerRuntime(params: Readonly<{
         }
         if (params.pendingQueue?.drainAfterStartOrLoad === true) {
             await params.pendingQueue.drainPending({
-                maxPopPerWake: params.pendingQueue.maxPopPerWake,
                 shouldContinue: params.pendingQueue.shouldDrainPendingMessages,
                 logPrefix: '[CodexAppServer]',
                 reason: 'startOrLoad',
@@ -4561,9 +4573,10 @@ export function createCodexAppServerRuntime(params: Readonly<{
             }
             nativeReadyThreadId = attachedThreadId;
         }
-        // The attached CLI and later remote resumes read the published identity, so settle it here.
-        // A failed write is retried by the next call and must not fail the attach.
-        await publishThreadId();
+        // The attached CLI resumes by the returned id, and the runtime's published identity is set
+        // synchronously; the outward metadata write must not hold the terminal launch for its
+        // retry window. A failed write is retried by the next call.
+        void publishThreadId();
         return attachedThreadId;
     };
 

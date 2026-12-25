@@ -237,6 +237,7 @@ describe('MessageView timestamps', () => {
             sessionThinkingInlinePresentation: 'summary',
             sessionThinkingInlineChrome: 'plain',
             transcriptStreamingSmoothingEnabled: false,
+            transcriptHideSuggestedRepliesAfterReply: true,
             transcriptStreamingSettleDelayMs: 0,
             transcriptStreamingPartialOutputEnabled: true,
             transcriptStreamingMarkdownRenderingEnabled: false,

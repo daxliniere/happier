@@ -28,6 +28,7 @@ export async function activateConnectedServiceQuotaAutomationAfterProviderAccoun
     refreshSources: ConnectedServiceUsageSourceV1[];
   }>>;
   createCoordinator: (policy: TPolicy) => TCoordinator;
+  onCoordinatorReady?: (coordinator: TCoordinator) => void;
   startLoop: (coordinator: TCoordinator) => TLoopHandle;
   onActivationError: (error: unknown) => void;
 }>): Promise<
@@ -36,6 +37,8 @@ export async function activateConnectedServiceQuotaAutomationAfterProviderAccoun
   | Readonly<{ status: 'active'; coordinator: TCoordinator; loopHandle: TLoopHandle }>
 > {
   let disabled = false;
+  let coordinator: TCoordinator | undefined;
+  let policy: TPolicy | null = null;
   let activation: Readonly<{ status: 'active'; coordinator: TCoordinator; loopHandle: TLoopHandle }> | undefined;
   let activationError: unknown;
   const outcome = await input.serverWorkScheduler.enqueue({
@@ -47,17 +50,23 @@ export async function activateConnectedServiceQuotaAutomationAfterProviderAccoun
     retry: input.retry,
     run: async () => {
       try {
-        const policy = await input.resolvePolicy();
+        // Keep the resolved policy across retries: the coordinator is created once from it.
+        policy ??= await input.resolvePolicy();
         if (input.retry.signal.aborted) return;
         if (!policy) {
           disabled = true;
           return;
         }
+        // Manual recovery checks the selected credential and provider directly. Only
+        // background policy needs the full provider-account usage inventory first.
+        if (!coordinator) {
+          coordinator = input.createCoordinator(policy);
+          input.onCoordinatorReady?.(coordinator);
+        }
         await input.awaitReadiness();
         if (input.retry.signal.aborted) return;
         const hydration = await input.hydrate({ serviceIds: [...new Set(policy.serviceIds)] });
         if (input.retry.signal.aborted) return;
-        const coordinator = input.createCoordinator(policy);
         coordinator.scheduleCurrentSourceRefresh(hydration.refreshSources);
         const loopHandle = input.startLoop(coordinator);
         activation = { status: 'active', coordinator, loopHandle };

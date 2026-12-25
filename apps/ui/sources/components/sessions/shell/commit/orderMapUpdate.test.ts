@@ -8,7 +8,7 @@ describe('buildOrderMapAfterMove', () => {
             currentMap: { 'pinned-v1': ['s:a', 's:b'], project: ['s:a', 's:b'] },
             scopeKey: 'pinned-v1', movedKey: 's:b', directKeys: ['s:a', 's:b'], beforeKey: 's:a', maxKeys: 100,
         });
-        expect(result).toEqual({ 'pinned-v1': ['s:b', 's:a'], project: ['s:a', 's:b'] });
+        expect(result).toEqual({ 'pinned-v1': ['s:b', 's:a'] });
     });
 
     it('removes a moved session from its source group while preserving its pin order', () => {
@@ -16,7 +16,7 @@ describe('buildOrderMapAfterMove', () => {
             currentMap: { 'pinned-v1': ['s:b', 's:a'], from: ['s:a', 's:b'], to: ['s:c'] },
             scopeKey: 'to', sourceScopeKey: 'from', movedKey: 's:b', directKeys: ['s:c'], afterKey: 's:c', maxKeys: 100,
         });
-        expect(result).toEqual({ 'pinned-v1': ['s:b', 's:a'], from: ['s:a'], to: ['s:c', 's:b'] });
+        expect(result).toEqual({ from: ['s:a'], to: ['s:c', 's:b'] });
     });
 
     it('emits an empty source group when its last session moves away', () => {

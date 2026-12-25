@@ -1,18 +1,22 @@
+import { lockPendingWriteTargetsInTx } from "@/app/session/pending/lockPendingWriteTargetsInTx";
+import { inSessionWriteTx } from "@/app/session/inSessionWriteTx";
 import { normalizeSessionMessageContentForStorage } from "@/app/session/normalizeSessionMessageContentForStorage";
 import type { SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
 import { markPendingStateChangedParticipants } from "@/app/session/pending/markPendingStateChangedParticipants";
+import { markPendingDeliveryRowBlocked } from "@/app/session/pending/markPendingDeliveryRowBlocked";
 import { reconcileSessionPendingQueueStateInTx } from "@/app/session/pending/reconcileSessionPendingQueueState";
 import { mapPendingMessageRow } from "@/app/session/pending/mapPendingMessageRow";
 import {
     resolveSessionPendingEditAccess,
     resolveSessionPendingOwnerAccess,
     resolveSessionPendingViewAccess,
+    type SessionPendingAccess,
 } from "@/app/session/pending/resolveSessionPendingAccess";
 import type { PendingMessageRow } from "@/app/session/pending/mapPendingMessageRow";
 import { db } from "@/storage/db";
 import { inTx, isTransactionAcquisitionUnavailableError } from "@/storage/inTx";
-import { isPrismaErrorCode } from "@/storage/prisma";
+import { getActiveDbProvider, isPrismaErrorCode } from "@/storage/prisma";
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
 import {
     isStoredContentKindAllowedForSessionByStoragePolicy,
@@ -24,9 +28,12 @@ import {
     normalizePendingDeliveryBlockedReason,
     normalizePendingDeliveryStatusV1,
     pendingDeliveryStatusV1ToPersistedFields,
+    PendingProviderActionSchema,
     PendingRequestedActionV1Schema,
     readPendingLocalId,
     SessionMessageDeliveryResolutionV1Schema,
+    type AcceptedPendingSettlementRequestV2,
+    type PendingProviderAction,
     type PendingRequestedActionV1,
     type PendingDeliveryBlockedReason,
     type SessionStoredContentKind,
@@ -51,7 +58,7 @@ import { warn } from "@/utils/logging/log";
 import {
     acquireTrustedPendingPublisherAuthority,
     type TrustedPendingPublisherFence,
-} from "@/app/session/pending/pendingPublisherAuthority";
+} from "@/app/presence/publisherWriteAuthority";
 import {
     armPendingActivationAuthorizationInTx,
     markPendingActivationAuthorizationFailedInTx,
@@ -62,6 +69,21 @@ import type { PendingActivationFailureCodeV1 } from "@happier-dev/protocol";
 
 type ParticipantCursor = SessionParticipantCursor;
 type PendingServiceTx = Parameters<Parameters<typeof inTx>[0]>[0];
+
+function inPendingEditTx<T>(
+    actorUserId: string,
+    sessionId: string,
+    localIds: readonly string[],
+    write: (tx: PendingServiceTx, access: Extract<SessionPendingAccess, { ok: true }>) => Promise<T>,
+    postgresIsolationLevel?: "ReadCommitted",
+): Promise<T | Extract<SessionPendingAccess, { ok: false }>> {
+    return inSessionWriteTx(sessionId, async tx => {
+        const access = await resolveSessionPendingEditAccess(actorUserId, sessionId, tx);
+        if (!access.ok) return access;
+        await lockPendingWriteTargetsInTx(tx, sessionId, { localIds });
+        return await write(tx, access);
+    }, { postgresIsolationLevel, sharedWriterAccountId: actorUserId });
+}
 type PendingActivationTarget = Readonly<{
     accountId: string;
     requestId: string;
@@ -355,11 +377,12 @@ export async function enqueuePendingMessage(params: {
         return { ok: false, error: "invalid-params" };
     }
 
-    const access = await resolveSessionPendingEditAccess(actorUserId, sessionId);
-    if (!access.ok) return { ok: false, error: access.error };
-
     try {
-        return await inTx(async (tx) => {
+        if (getActiveDbProvider() === "postgres") {
+            const access = await resolveSessionPendingEditAccess(actorUserId, sessionId);
+            if (!access.ok) return { ok: false, error: access.error };
+        }
+        return await inPendingEditTx(actorUserId, sessionId, [], async (tx, access) => {
             const session = await tx.session.findUnique({
                 where: { id: sessionId },
                 select: {
@@ -437,6 +460,7 @@ export async function enqueuePendingMessage(params: {
                 const needsMessageRoleBackfill = existing.messageRole === null && messageRole !== null;
                 let pending = existing;
                 if (needsMessageRoleBackfill) {
+                    await lockPendingWriteTargetsInTx(tx, sessionId, { observed: existing });
                     const backfillUpdatedAt = new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1));
                     const backfilled = await tx.sessionPendingMessage.updateMany({
                         where: {
@@ -613,7 +637,7 @@ export async function enqueuePendingMessage(params: {
                 participantCursors,
                 ...(activationTarget ? { activationTarget } : {}),
             };
-        });
+        }, "ReadCommitted");
     } catch (error) {
         if (isTransactionAcquisitionUnavailableError(error)) {
             const underlyingError = error.cause;
@@ -672,7 +696,7 @@ export async function updatePendingMessage(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await inTx(async (tx) => {
+        return await inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const session = await tx.session.findUnique({
                 where: { id: sessionId },
                 select: { encryptionMode: true },
@@ -778,7 +802,7 @@ export async function updatePendingRequestedAction(params: {
         const currentActionValue = currentAction.data;
         const nextUpdatedAt = new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1));
 
-        return await inTx(async (tx) => {
+        return await inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const retriesProvenPreEffectBlock =
                 existing.deliveryState === "blocked"
                 && !isPendingDeliveryProviderEffectPossibleV1(normalizePendingDeliveryStatusV1({
@@ -939,7 +963,7 @@ export async function deletePendingMessage(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await inTx(async (tx) => {
+        return await inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: { status: true, deliveryState: true, deliveryBlockedReason: true },
@@ -1094,45 +1118,38 @@ type PendingDeliveryResolutionInput = Readonly<{
     position: number;
 }>;
 
-type PendingDeliveryBlockRowInput = Readonly<{
-    localId: string;
-    status: string;
-    deliveryState: string | null;
-    deliveryBlockedReason?: string | null;
-    discardedReason?: string | null;
-}>;
-
-async function markPendingDeliveryRowsBlocked(
+async function retirePendingDelivery(
     tx: PendingServiceTx,
     params: Readonly<{
         sessionId: string;
-        rows: readonly PendingDeliveryBlockRowInput[];
-        reason: PendingDeliveryBlockedReason;
+        localId: string;
+        existing: Pick<PendingDeliveryResolutionInput, "status" | "deliveryState">;
+        providerClaim?: PendingProviderAction;
     }>,
-): Promise<Readonly<{ updatedCount: number; pendingBlockedCountDelta: number }>> {
-    const target = { status: "blocked", reason: params.reason } as const;
-    const rows = params.rows.filter((row) =>
-        readPendingLocalId(row.localId) !== null &&
-        isPendingDeliveryStatusTransitionAllowedV1(normalizePendingDeliveryStatusV1(row), target)
-    );
-    const localIds = [...new Set(rows.map((row) => row.localId))];
-    if (localIds.length === 0) return { updatedCount: 0, pendingBlockedCountDelta: 0 };
-
-    const pendingBlockedCountDelta = rows.filter((row) => normalizePendingDeliveryStatusV1(row).status !== "blocked").length;
-    const persisted = pendingDeliveryStatusV1ToPersistedFields(target);
-    const updated = await tx.sessionPendingMessage.updateMany({
+) {
+    const { sessionId, localId, existing, providerClaim } = params;
+    await tx.sessionPendingMessage.delete({
         where: {
-            sessionId: params.sessionId,
-            localId: { in: localIds },
-            status: "queued",
+            sessionId_localId: { sessionId, localId },
+            ...(providerClaim ? {
+                status: "queued" as const,
+                deliveryState: existing.deliveryState,
+                providerAction: providerClaim,
+            } : {}),
         },
-        data: { deliveryState: persisted.deliveryState, deliveryBlockedReason: persisted.deliveryBlockedReason },
     });
-
-    return {
-        updatedCount: updated.count,
-        pendingBlockedCountDelta,
-    };
+    const activationTarget = await reconcilePendingActivationAuthorizationForRemovedRequestInTx({
+        tx,
+        sessionId,
+        requestId: localId,
+    });
+    return await applyPendingSessionStateChange({
+        tx,
+        sessionId,
+        pendingCountDelta: existing.status === "queued" ? -1 : 0,
+        pendingBlockedCountDelta: existing.status === "queued" && existing.deliveryState === "blocked" ? -1 : 0,
+        activationTarget,
+    });
 }
 
 async function commitResolvedPendingDelivery(
@@ -1201,21 +1218,21 @@ async function commitResolvedPendingDelivery(
         messageRole,
     });
     if (!committed.ok) {
-        const blocked = await markPendingDeliveryRowsBlocked(tx, {
+        const pendingBlockedCountDelta = await markPendingDeliveryRowBlocked(tx, {
             sessionId: params.sessionId,
-            rows: [{
+            row: {
                 localId: params.localId,
                 status: params.existing.status,
                 deliveryState: params.existing.deliveryState,
                 deliveryBlockedReason: params.existing.deliveryBlockedReason,
                 discardedReason: params.existing.discardedReason,
-            }],
+            },
             reason: "unknown",
         });
         const { pendingVersion, pendingCount, pendingBlockedCount, participantCursors, badgeAttentionChanged } = await applyPendingSessionStateChange({
             tx,
             sessionId: params.sessionId,
-            pendingBlockedCountDelta: blocked.pendingBlockedCountDelta,
+            pendingBlockedCountDelta: pendingBlockedCountDelta ?? 0,
         });
         return {
             ok: false,
@@ -1252,23 +1269,7 @@ async function commitResolvedPendingDelivery(
         })
         : undefined;
 
-    await tx.sessionPendingMessage.delete({
-        where: { sessionId_localId: { sessionId: params.sessionId, localId: params.localId } },
-    });
-
-    const activationTarget = await reconcilePendingActivationAuthorizationForRemovedRequestInTx({
-        tx,
-        sessionId: params.sessionId,
-        requestId: params.localId,
-    });
-
-    const { pendingVersion, pendingCount, pendingBlockedCount, participantCursors, badgeAttentionChanged } = await applyPendingSessionStateChange({
-        tx,
-        sessionId: params.sessionId,
-        pendingCountDelta: params.existing.status === "queued" ? -1 : 0,
-        pendingBlockedCountDelta: params.existing.status === "queued" && params.existing.deliveryState === "blocked" ? -1 : 0,
-        activationTarget,
-    });
+    const state = await retirePendingDelivery(tx, params);
     const participantCursorsMessage = committed.didWrite || committed.didUpdate
         ? await markSessionParticipantsChanged({
             tx,
@@ -1278,13 +1279,9 @@ async function commitResolvedPendingDelivery(
         : [];
     return {
         ok: true,
-        pendingVersion,
-        pendingCount,
-        pendingBlockedCount,
-        participantCursors,
-        participantCursorsPending: participantCursors,
+        ...state,
+        participantCursorsPending: state.participantCursors,
         participantCursorsMessage,
-        badgeAttentionChanged,
         didWrite: committed.didWrite,
         didUpdate: committed.didUpdate,
         message: committedMessage,
@@ -1297,6 +1294,7 @@ export async function resolveAcceptedPendingDelivery(params: {
     sessionId: string;
     localId: string;
     trustedPublisherFence: TrustedPendingPublisherFence;
+    outcome?: AcceptedPendingSettlementRequestV2["outcome"];
     diagnosticCorrelationId?: string;
 }): Promise<ResolveAcceptedPendingDeliveryResult> {
     const actorUserId = typeof params.actorUserId === "string" ? params.actorUserId : "";
@@ -1308,7 +1306,7 @@ export async function resolveAcceptedPendingDelivery(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await retryPendingDeliveryResolutionRace(() => inTx(async (tx) => {
+        return await retryPendingDeliveryResolutionRace(() => inSessionWriteTx(sessionId, async (tx) => {
             if (!await acquireTrustedPendingPublisherAuthority({
                 tx,
                 actorUserId,
@@ -1317,10 +1315,25 @@ export async function resolveAcceptedPendingDelivery(params: {
             })) {
                 return { ok: false, error: "forbidden" } as const;
             }
+            await lockPendingWriteTargetsInTx(tx, sessionId, { localIds: [localId] });
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
-                select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true, messageRole: true, content: true, requestedAction: true, position: true },
+                select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true, messageRole: true, content: true, requestedAction: true, position: true, providerAction: true },
             });
+
+            if (params.outcome === "handed_off") {
+                if (!existing) {
+                    return { ok: true, didResolve: false, ...(await readCurrentPendingMutationState(tx, sessionId)) } as const;
+                }
+                const providerClaim = PendingProviderActionSchema.safeParse(existing.providerAction);
+                if (!providerClaim.success || normalizePendingDeliveryStatusV1(existing).status !== "delivering") {
+                    return { ok: false, error: "not-materialized" } as const;
+                }
+                // Materialization already admitted this exact delivery claim, including an explicit
+                // action that can bypass a held predecessor. Pi publishes its own conversation.
+                const state = await retirePendingDelivery(tx, { sessionId, localId, existing, providerClaim: providerClaim.data });
+                return { ok: true, didResolve: true, ...state } as const;
+            }
 
             if (!existing) {
                 const committed = await tx.sessionMessage.findFirst({
@@ -1477,7 +1490,8 @@ export async function blockPendingDelivery(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await inTx(async (tx) => {
+        return await inSessionWriteTx(sessionId, async (tx) => {
+            await lockPendingWriteTargetsInTx(tx, sessionId, { localIds: [localId] });
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: {
@@ -1548,22 +1562,22 @@ export async function blockPendingDelivery(params: {
                 return { ok: true, ...(await readCurrentPendingMutationState(tx, sessionId)), didUpdate: false };
             }
 
-            const blocked = await markPendingDeliveryRowsBlocked(tx, {
+            const pendingBlockedCountDelta = await markPendingDeliveryRowBlocked(tx, {
                 sessionId,
-                rows: [{
+                row: {
                     localId,
                     status: existing.status,
                     deliveryState: existing.deliveryState,
                     deliveryBlockedReason: existing.deliveryBlockedReason,
                     discardedReason: existing.discardedReason,
-                }],
+                },
                 reason,
             });
 
             const { pendingVersion, pendingCount, pendingBlockedCount, participantCursors, badgeAttentionChanged } = await applyPendingSessionStateChange({
                 tx,
                 sessionId,
-                pendingBlockedCountDelta: blocked.pendingBlockedCountDelta,
+                pendingBlockedCountDelta: pendingBlockedCountDelta ?? 0,
             });
             return { ok: true, pendingVersion, pendingCount, pendingBlockedCount, participantCursors, badgeAttentionChanged, didUpdate: true };
         });
@@ -1614,7 +1628,7 @@ export async function markPendingDeliveryHandled(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await retryPendingDeliveryResolutionRace(() => inTx(async (tx) => {
+        return await retryPendingDeliveryResolutionRace(() => inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true, messageRole: true, content: true, requestedAction: true, position: true },
@@ -1668,7 +1682,7 @@ export async function dismissPendingDelivery(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await retryPendingDeliveryResolutionRace(() => inTx(async (tx) => {
+        return await retryPendingDeliveryResolutionRace(() => inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true },
@@ -1737,7 +1751,7 @@ export async function sendPendingDeliveryAsNew(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await retryPendingDeliveryResolutionRace(() => inTx(async (tx) => {
+        return await retryPendingDeliveryResolutionRace(() => inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: {
@@ -1834,7 +1848,7 @@ export async function discardPendingMessage(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await inTx(async (tx) => {
+        return await inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true },
@@ -1918,7 +1932,7 @@ export async function restorePendingMessage(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await inTx(async (tx) => {
+        return await inPendingEditTx(actorUserId, sessionId, [localId], async (tx) => {
             const existing = await tx.sessionPendingMessage.findUnique({
                 where: { sessionId_localId: { sessionId, localId } },
                 select: { status: true, deliveryState: true, deliveryBlockedReason: true, discardedReason: true },
@@ -1988,7 +2002,7 @@ export async function reorderPendingMessages(params: {
     if (!access.ok) return { ok: false, error: access.error };
 
     try {
-        return await inTx(async (tx) => {
+        return await inPendingEditTx(actorUserId, sessionId, orderedLocalIds, async (tx) => {
             const queued = await tx.sessionPendingMessage.findMany({
                 where: { sessionId, status: "queued" },
                 select: { localId: true, deliveryState: true, deliveryBlockedReason: true, position: true },

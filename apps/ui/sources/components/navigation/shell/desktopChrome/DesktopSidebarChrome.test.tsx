@@ -117,6 +117,29 @@ describe('DesktopSidebarChrome', () => {
         itemRowActionsState.lastActionIds = [];
     });
 
+    it('keeps Happier navigation and filtering available with the native Windows frame', async () => {
+        const { DesktopSidebarChrome } = await import('./DesktopSidebarChrome');
+        native.invoke.mockImplementation(async (command: string) => {
+            if (command === 'desktop_get_window_chrome_policy') return { strategy: 'native-windows-frame' };
+            if (command === 'desktop_get_window_state') return { isMaximized: false };
+            return true;
+        });
+        const back = vi.fn();
+        const screen = await renderScreen(<DesktopSidebarChrome
+            headerHeightPx={56} onPressHome={vi.fn()} onPressBack={back} onPressForward={vi.fn()}
+            onPressCollapse={vi.fn()} environmentBadge={null} headerActions={[]}
+            topUtilityActions={[{ id: 'settings', title: 'Filter sessions', inlineTestID: 'nav-settings', icon: 'sliders-horizontal', onPress: vi.fn() }]}
+            renderHeaderOverflowVisual={() => <View />} popoverBoundaryRef={{ current: null }}
+        />);
+        for (const id of ['sidebar-back-button', 'sidebar-forward-button', 'nav-settings', 'sidebar-collapse-button']) {
+            expect(screen.findHostByTestId(id), id).toBeTruthy();
+        }
+        expect(screen.findByTestId('desktop-window-controls-host')).toBeNull();
+        await React.act(async () => screen.pressByTestId('sidebar-back-button'));
+        expect(back).toHaveBeenCalledOnce();
+        await screen.unmount();
+    });
+
     it('shows each rail and overflow tooltip from its accessible name on hover, including disabled history', async () => {
         const { DesktopSidebarChrome } = await import('./DesktopSidebarChrome');
         await withPopoverWebGlobals(async () => {
@@ -139,11 +162,19 @@ describe('DesktopSidebarChrome', () => {
 
             for (const id of ['sidebar-back-button', 'sidebar-forward-button', 'sidebar-collapse-button', 'nav-settings', 'sidebar-header-actions-overflow']) {
                 const button = screen.findHostByTestId(id)!;
-                await React.act(async () => { button.props.onHoverIn?.(); });
+                // Disabled buttons get their tooltip from pointer events; React Native Web drops their hover listeners.
+                const disabled = button.props.accessibilityState?.disabled === true;
+                await React.act(async () => {
+                    if (disabled) button.props.onPointerEnter?.({ nativeEvent: { pointerType: 'mouse' } });
+                    else button.props.onHoverIn?.();
+                });
                 const tooltips = screen.findAllByType(DeferredAnchoredTooltip);
                 expect(tooltips, id).toHaveLength(1);
                 expect(tooltips[0]!.props.label).toBe(button.props.accessibilityLabel);
-                await React.act(async () => { button.props.onHoverOut?.(); });
+                await React.act(async () => {
+                    if (disabled) button.props.onPointerLeave?.();
+                    else button.props.onHoverOut?.();
+                });
                 expect(screen.findAllByType(DeferredAnchoredTooltip)).toHaveLength(0);
             }
             await screen.unmount();

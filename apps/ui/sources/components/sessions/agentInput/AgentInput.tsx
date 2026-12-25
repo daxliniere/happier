@@ -1,3 +1,4 @@
+import { AgentInputProviderQuotaLabel } from './components/AgentInputProviderQuotaLabel';
 import * as React from 'react';
 import { View, Platform, useWindowDimensions, ViewStyle, Pressable, ScrollView } from 'react-native';
 import { layout } from '@/components/ui/layout/layout';
@@ -118,7 +119,7 @@ import { useRenderedAgentInputControlRows } from './controls/useRenderedAgentInp
 import { buildAgentInputSelectionOverlayViewModel } from './selection/buildAgentInputSelectionOverlayViewModel';
 import { useAgentInputSelectionAnchors } from './selection/useAgentInputSelectionAnchors';
 import { useAgentInputSelectionOverlayController } from './selection/useAgentInputSelectionOverlayController';
-import { computeSessionModePickerControl, getSessionModePickerOptions, resolveRequestedSessionModeIdForMetadata } from '@/sync/domains/sessionControl/sessionModeControl';
+import { computeSessionModePickerControl, getSessionModePickerOptions, resolveRequestedSessionModeIdForMetadata, resolveSessionModeSelectionId } from '@/sync/domains/sessionControl/sessionModeControl';
 import {
     computeSessionConfigOptionControls,
     computeSessionConfigOptionControlsForProvider,
@@ -604,7 +605,12 @@ function AgentInputHiddenUsageOverflow(props: AgentInputHiddenUsageOverflowProps
                                     {t('agentInput.providerUsage.title')}
                                 </Text>
                                 <Text style={styles.hiddenUsageOverflowDetail}>
-                                    {providerUsageGauge.detailRightLabel}
+                                    <AgentInputProviderQuotaLabel
+                                        resetAtMs={providerUsageGauge.effectiveMeter.resetAtMs ?? providerUsageGauge.effectiveMeter.resetsAt}
+                                        remainingPct={providerUsageGauge.remainingPct}
+                                        detailLabel={providerUsageGauge.detailRightLabel}
+                                        presented={open}
+                                    />
                                 </Text>
                                 {providerUsageGauge.usedLimitLabel ? (
                                     <Text style={styles.hiddenUsageOverflowSubdetail}>
@@ -2068,7 +2074,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
 
     const preflightAcpSessionModeEffective = React.useMemo(() => {
         const selected = typeof props.acpSessionModeSelectedIdOverride === 'string'
-            ? props.acpSessionModeSelectedIdOverride.trim()
+            ? resolveSessionModeSelectionId(agentId, props.acpSessionModeSelectedIdOverride.trim())
             : '';
         const pickerOptions = preflightAcpSessionModeOptions
             ? getSessionModePickerOptions(preflightAcpSessionModeOptions, agentId)
@@ -3503,7 +3509,7 @@ export const AgentInput = React.memo(React.forwardRef<MultiTextInputHandle, Agen
                             {props.statusBadges?.map(({ key, renderPopover, onPress, ...badge }) => (
                                 <AgentInputStatusBadge
                                     key={key}
-                                    anchorRef={renderPopover ? statusBadgeAnchorRef : undefined}
+                                    anchorRef={renderPopover && key === activeStatusBadgeKey ? statusBadgeAnchorRef : undefined}
                                     onPress={renderPopover
                                         ? () => {
                                             setActiveStatusBadgeKey(activeStatusBadgeKey === key ? null : key);

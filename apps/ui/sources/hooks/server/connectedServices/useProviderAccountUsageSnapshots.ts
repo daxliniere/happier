@@ -127,8 +127,7 @@ export function useProviderAccountUsageSnapshots(
   }, []);
 
   React.useEffect(() => {
-    if (!fetchEnabled) return;
-    if (!quotasEnabled) return;
+    if (!fetchEnabled || !quotasEnabled) return;
     if (!credentials) return;
 
     const now = Date.now();
@@ -158,8 +157,7 @@ export function useProviderAccountUsageSnapshots(
   }, [fetchEnabled, accountUsageCacheVersion, cacheByRecordId, credentialScope, credentials, normalizedRecordIds, quotasEnabled, wakeSeq]);
 
   React.useEffect(() => {
-    if (!fetchEnabled) return;
-    if (!quotasEnabled) return;
+    if (!fetchEnabled || !quotasEnabled) return;
     if (!credentials) return;
 
     const now = Date.now();

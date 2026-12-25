@@ -1,7 +1,7 @@
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react-test-renderer';
-import { createDeferred, invokeTestInstanceHandler, renderScreen } from '@/dev/testkit';
+import { createDeferred, createSessionFixture, invokeTestInstanceHandler, renderScreen } from '@/dev/testkit';
 import type { PendingMessage } from '@/sync/domains/state/storageTypes';
 import { t } from '@/text';
 import {
@@ -72,7 +72,6 @@ installPendingMessagesCommonModuleMocks({
                     ...sessionValue,
                 },
             useSetting: (key: string) => settingValues[key],
-            storage: { getState: () => ({}) },
         });
     },
     modal: async () => {
@@ -264,7 +263,7 @@ vi.mock('@/components/ui/layout/layout', () => ({
 }));
 
 describe('PendingMessagesTranscriptBlock', () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.resetModules();
         sendPendingMessageNow.mockReset();
         sendPendingMessageNow.mockResolvedValue({ type: 'committed', persistence: 'provider_direct' });
@@ -285,6 +284,8 @@ describe('PendingMessagesTranscriptBlock', () => {
         setClipboardStringSafe.mockResolvedValue(true);
         sessionValue = null;
         settingValues = {};
+        const { storage } = await import('@/sync/domains/state/storage');
+        storage.getState().applyLocalSettings({ primaryModifierConfirmationBypassAcknowledged: false });
     });
 
     function flattenStyle(style: any): Record<string, any> {
@@ -1454,7 +1455,7 @@ describe('PendingMessagesTranscriptBlock', () => {
         const remove = screen.findByTestId('pendingMessages.remove:p1');
 
         await act(async () => {
-            invokeTestInstanceHandler(remove, 'onPress', { nativeEvent: { ctrlKey: true, metaKey: true } }, 'pendingMessages.remove:p1');
+            invokeTestInstanceHandler(remove, 'onPress', { nativeEvent: { ctrlKey: true, metaKey: true, detail: 1 } }, 'pendingMessages.remove:p1');
             await Promise.resolve();
             await Promise.resolve();
             await Promise.resolve();
@@ -1463,12 +1464,12 @@ describe('PendingMessagesTranscriptBlock', () => {
         expect(modalConfirm).toHaveBeenCalledWith(
             'Warning',
             'Holding CTRL while clicking this control will bypass confirmation. You only need to acknowledge this once on this device. It applies to stopping sessions, removing messages, and sending messages now.',
-            expect.objectContaining({ cancelText: 'Abort', confirmText: 'Acknowledge' }),
+            expect.objectContaining({ cancelText: 'Cancel', confirmText: 'Acknowledge' }),
         );
         expect(deletePendingMessage).toHaveBeenCalledWith('s1', 'p1');
 
         await act(async () => {
-            invokeTestInstanceHandler(remove, 'onPress', { nativeEvent: { ctrlKey: true, metaKey: true } }, 'pendingMessages.remove:p1');
+            invokeTestInstanceHandler(remove, 'onPress', { nativeEvent: { ctrlKey: true, metaKey: true, detail: 1 } }, 'pendingMessages.remove:p1');
             await Promise.resolve();
             await Promise.resolve();
             await Promise.resolve();
@@ -1491,7 +1492,7 @@ describe('PendingMessagesTranscriptBlock', () => {
         const remove = screen.findByTestId('pendingMessages.remove:p1');
 
         await act(async () => {
-            invokeTestInstanceHandler(remove, 'onPress', { nativeEvent: { ctrlKey: true, metaKey: true } }, 'pendingMessages.remove:p1');
+            invokeTestInstanceHandler(remove, 'onPress', { nativeEvent: { ctrlKey: true, metaKey: true, detail: 1 } }, 'pendingMessages.remove:p1');
             await Promise.resolve();
             await Promise.resolve();
             await Promise.resolve();
@@ -1514,7 +1515,7 @@ describe('PendingMessagesTranscriptBlock', () => {
         const remove = screen.findByTestId('pendingMessages.discarded.remove:d1');
 
         await act(async () => {
-            invokeTestInstanceHandler(remove, 'onPress', { ctrlKey: true, metaKey: true }, 'pendingMessages.discarded.remove:d1');
+            invokeTestInstanceHandler(remove, 'onPress', { ctrlKey: true, metaKey: true, detail: 1 }, 'pendingMessages.discarded.remove:d1');
             await Promise.resolve();
             await Promise.resolve();
             await Promise.resolve();
@@ -1523,7 +1524,7 @@ describe('PendingMessagesTranscriptBlock', () => {
         expect(modalConfirm).toHaveBeenCalledWith(
             'Warning',
             'Holding CTRL while clicking this control will bypass confirmation. You only need to acknowledge this once on this device. It applies to stopping sessions, removing messages, and sending messages now.',
-            expect.objectContaining({ cancelText: 'Abort', confirmText: 'Acknowledge' }),
+            expect.objectContaining({ cancelText: 'Cancel', confirmText: 'Acknowledge' }),
         );
         expect(deleteDiscardedPendingMessage).toHaveBeenCalledWith('s1', 'd1');
     });
@@ -2065,6 +2066,28 @@ describe('PendingMessagesTranscriptBlock', () => {
         expect(screen.findByTestId('pendingMessages.nonSteerableNotice')).toBeNull();
         expect(screen.findByTestId('pendingMessages.steerBlockedTerminalDraftNotice')).toBeNull();
         expect(screen.findByTestId('pendingMessages.clearTerminalComposer')).toBeNull();
+    });
+
+    it('keeps a draft-blocked message queued without offering to clear an inactive session', async () => {
+        const PendingMessagesTranscriptBlock = await loadPendingMessagesTranscriptBlock();
+        sessionValue = createSessionFixture({
+            id: 's1',
+            active: false,
+            presence: 0,
+            agentState: {
+                controlledByUser: false,
+                capabilities: { terminalComposerClearSupported: true, terminalComposerDraftPresent: true },
+            },
+        });
+        const pending = terminalDraftBlockedPendingMessage();
+        const screen = await renderScreen(<PendingMessagesTranscriptBlock
+            sessionId="s1"
+            pendingMessages={[pending]}
+            discardedMessages={[]}
+        />);
+
+        expect(screen.getTextContent()).toContain(`${t('session.pendingMessages.title')} (1)`);
+        expect(Boolean(screen.findByTestId('pendingMessages.clearTerminalComposer'))).toBe(false);
     });
 
     it('does not invoke clear-composer when confirmation is cancelled', async () => {

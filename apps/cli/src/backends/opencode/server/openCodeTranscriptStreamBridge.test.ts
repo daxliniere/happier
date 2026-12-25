@@ -50,6 +50,37 @@ describe('createOpenCodeTranscriptStreamBridge', () => {
     });
   });
 
+  it('keeps unresolved reasoning at its original boundary and honors late suppression', async () => {
+    const { session, durableCalls } = createSessionStub();
+    const bridge = createOpenCodeTranscriptStreamBridge({ provider: 'opencode', session });
+    const first = { streamKey: 'before', remoteSessionId: 'ses_root', messageId: 'before', sidechainId: null };
+    const delayed = { ...first, streamKey: 'delayed', messageId: 'delayed' };
+    const hidden = { ...first, streamKey: 'summary', messageId: 'summary' };
+    const next = { ...first, streamKey: 'after', messageId: 'after' };
+
+    bridge.enableDurableCommitsForStream(first);
+    bridge.appendThinkingDelta({ ...first, deltaText: 'Confirmed before tool' });
+    bridge.appendThinkingDelta({ ...delayed, deltaText: 'Delayed before tool' });
+    bridge.appendThinkingDelta({ ...hidden, deltaText: 'Internal summary' });
+    await bridge.flushStreamsMatching({ reason: 'tool-call-boundary', matches: (args) => args.sidechainId === null });
+
+    expect(durableCalls.at(-1)?.body).toEqual({ type: 'thinking', text: 'Confirmed before tool' });
+    bridge.discardStream(hidden);
+    bridge.enableDurableCommitsForStream(delayed);
+    bridge.enableDurableCommitsForStream(next);
+    bridge.appendThinkingDelta({ ...next, deltaText: 'After tool' });
+    bridge.appendAssistantDelta({ ...next, deltaText: 'Reply' });
+    await bridge.flushAll({ reason: 'turn-end' });
+
+    const transcript = Array.from(new Map(durableCalls.map((row) => [row.localId, row.body])).values());
+    expect(transcript).toEqual([
+      { type: 'thinking', text: 'Confirmed before tool' },
+      { type: 'thinking', text: 'Delayed before tool' },
+      { type: 'thinking', text: 'After tool' },
+      { type: 'message', message: 'Reply' },
+    ]);
+  });
+
   it('joins consecutive reasoning messages and preserves corrections, projection admission and boundaries', async () => {
     const { session, durableCalls } = createSessionStub();
     const bridge = createOpenCodeTranscriptStreamBridge({ provider: 'opencode', session });
@@ -85,6 +116,32 @@ describe('createOpenCodeTranscriptStreamBridge', () => {
       'First thought.\n\nCorrected thought.', 'Next turn.', 'After tool.', 'After reply.',
     ]);
     expect(new Set(completed.map((row) => row.localId)).size).toBe(4);
+  });
+
+  it.each(['reply', 'tool'] as const)('keeps a late correction out of the next run after a %s', async (boundary) => {
+    const { session, durableCalls } = createSessionStub();
+    const bridge = createOpenCodeTranscriptStreamBridge({ provider: 'opencode', session });
+    const first = { streamKey: 'before', remoteSessionId: 'ses_1', messageId: 'before', sidechainId: null };
+    const next = { ...first, streamKey: 'after', messageId: 'after' };
+    bridge.enableDurableCommitsForStream(first);
+    bridge.appendThinkingDelta({ ...first, deltaText: 'Original thought' });
+
+    if (boundary === 'tool') {
+      await bridge.flushStreamsMatching({ reason: 'tool-call-boundary', matches: () => true });
+    } else {
+      bridge.appendAssistantDelta({ ...first, deltaText: 'Reply' });
+    }
+    bridge.enableDurableCommitsForStream(next);
+    bridge.appendThinkingDelta({ ...next, deltaText: 'Next thought' });
+    bridge.overrideThinkingText({ ...first, text: 'Corrected thought' });
+    await bridge.flushAll({ reason: 'turn-end' });
+
+    const thoughts = durableCalls.filter((row) => (row.body as ACPMessageData).type === 'thinking');
+    const transcript = Array.from(new Map(thoughts.map((row) => [row.localId, row.body])).values());
+    expect(transcript).toEqual([
+      { type: 'thinking', text: boundary === 'tool' ? 'Original thought' : 'Corrected thought' },
+      { type: 'thinking', text: 'Next thought' },
+    ]);
   });
 
   afterEach(() => {

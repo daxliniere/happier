@@ -23,9 +23,11 @@ import {
 } from "@/app/session/runtimeActivity/writeProjection";
 import { db } from "@/storage/db";
 import { inTx } from "@/storage/inTx";
+import { inSessionWriteTx } from "@/app/session/inSessionWriteTx";
 import { blockInheritedProviderDeliveryClaims } from "@/app/session/pending/providerDeliveryClaimStaleness";
 import { applyLatestSessionTurnEndInTx, selectSessionActivityBadgeInputs } from "@/app/session/sessionWriteService";
 import { didSessionActivityBadgeContributionChange } from "@/app/activity/accountActivityBadge";
+import { readCurrentPublisherGeneration } from "./readCurrentPublisherGeneration";
 import { AsyncLock } from "@/utils/runtime/lock";
 import type { Tx } from "@/storage/inTx";
 
@@ -76,6 +78,7 @@ export type CurrentPublisherResult =
         status: "current";
         runtimeActivityProjectionRead: StoredSessionRuntimeActivityProjectionResult;
         committedFence: Date;
+        publisherGeneration: bigint;
         sessionUpdatedAt: Date;
       }
     | { status: "unregistered" }
@@ -269,7 +272,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             (
                 params.authority.kind !== "legacy-heartbeat"
                 && session.publisherGenerationLastActiveAt !== null
-                && session.publisherGenerationLastActiveAt.getTime() !== session.lastActiveAt.getTime()
+                && readCurrentPublisherGeneration(session) === null
             )
             || (
                 params.authority.kind !== "generation"
@@ -374,11 +377,11 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
         }
         if (session.archivedAt !== null) return { status: "rejected", reason: "archived" };
         if (!session.active) return { status: "already_inactive" };
-        const authority = session.publisherGeneration > 0n
-            && session.publisherGenerationLastActiveAt?.getTime() === session.lastActiveAt.getTime()
+        const publisherGeneration = readCurrentPublisherGeneration(session);
+        const authority = publisherGeneration !== null && publisherGeneration > 0n
             ? {
                 kind: "generation" as const,
-                publisherGeneration: session.publisherGeneration,
+                publisherGeneration,
             }
             : {
                 kind: "legacy-heartbeat" as const,
@@ -509,9 +512,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 }
                 if (session.archivedAt !== null) return { status: "rejected", reason: "archived" };
                 if (
-                    session.publisherGeneration !== registration.publisherGeneration
+                    readCurrentPublisherGeneration(session) !== registration.publisherGeneration
                     || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
-                    || session.publisherGenerationLastActiveAt?.getTime() !== registration.committedFence.getTime()
                 ) {
                     return { status: "superseded" };
                 }
@@ -591,9 +593,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             if (session.archivedAt !== null) return { status: "rejected", reason: "archived" };
             if (
                 !session.active
-                || session.publisherGeneration !== registration.publisherGeneration
+                || readCurrentPublisherGeneration(session) !== registration.publisherGeneration
                 || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
-                || session.publisherGenerationLastActiveAt?.getTime() !== registration.committedFence.getTime()
             ) {
                 return { status: "superseded" };
             }
@@ -601,6 +602,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                 status: "current",
                 runtimeActivityProjectionRead: readStoredSessionRuntimeActivityProjectionResult(session),
                 committedFence: new Date(registration.committedFence.getTime()),
+                publisherGeneration: registration.publisherGeneration,
                 sessionUpdatedAt: session.updatedAt,
             };
     };
@@ -641,7 +643,7 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             tx: Tx,
         ) => Promise<T>;
     }>): Promise<Exclude<CurrentPublisherResult, { status: "current" }> | { status: "current"; value: T }> => {
-        return await serialize(params.socket, async () => await inTx(async (tx) => {
+        return await serialize(params.socket, async () => await inSessionWriteTx(params.binding.sessionId, async (tx) => {
             const publisher = await resolveCurrentPublisherInTx({
                 socket: params.socket,
                 binding: params.binding,
@@ -649,7 +651,11 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
             });
             if (publisher.status !== "current") return publisher;
             return { status: "current" as const, value: await params.action(publisher, tx) };
-        }, { deadlineAtMs: params.deadlineAtMs }), { deadlineAtMs: params.deadlineAtMs });
+        }, {
+            deadlineAtMs: params.deadlineAtMs,
+            postgresIsolationLevel: "ReadCommitted",
+            publisherMachine: params.binding,
+        }), { deadlineAtMs: params.deadlineAtMs });
     };
 
     const publishSnapshotOnce = async (params: Readonly<{
@@ -737,9 +743,8 @@ export function createSessionPublisherPresence(options: Readonly<{ now?: () => D
                     }
                     if (session.archivedAt !== null) return { status: "rejected", reason: "archived" } as const;
                     if (
-                        session.publisherGeneration !== registration.publisherGeneration
+                        readCurrentPublisherGeneration(session) !== registration.publisherGeneration
                         || session.lastActiveAt.getTime() !== registration.committedFence.getTime()
-                        || session.publisherGenerationLastActiveAt?.getTime() !== registration.committedFence.getTime()
                     ) {
                         return { status: "rejected", reason: "superseded" } as const;
                     }

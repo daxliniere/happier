@@ -1,4 +1,5 @@
 import type { AgentBackend, McpServerConfig } from '@/agent/core/AgentBackend';
+import { applyAcpModelSelection, type AcpModelSelectableBackend } from '@/agent/acp/applyAcpModelSelection';
 import type { AcpPermissionHandler } from '@/agent/acp/AcpBackend';
 import type { AgentPromptPayload } from '@/agent/core/AgentPromptPayload';
 import type { AgentId } from '@happier-dev/agents';
@@ -12,6 +13,7 @@ import { createExecutionRunPermissionHandler } from '@/agent/executionRuns/polic
 import { getExecutionRunBackendDescriptor } from '@/agent/executionRuns/registry/executionRunBackendRegistry';
 import { resolveCustomHappierToolsContext } from '@/agent/tools/happierTools/customMcp/resolveCustomHappierToolsContext';
 import { resolveBackendIsolationBundle } from '@/runtime/isolation/resolveBackendIsolationBundle';
+import type { BackendIsolationBundle, BackendIsolationRequest, BackendIsolationScope } from '@/runtime/isolation/types';
 import { readCredentials, readSettings } from '@/persistence';
 import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
 import { bootstrapAccountSettingsContext } from '@/settings/accountSettings/bootstrapAccountSettingsContext';
@@ -170,11 +172,8 @@ function createLazyConfiguredAcpExecutionRunBackend(opts: Readonly<{
   };
 
   const applySelectedModelId = async (backend: AgentBackend, sessionId: string): Promise<void> => {
-    const configurableBackend = backend as AgentBackend & {
-      setSessionModel?: (sessionId: string, modelId: string) => Promise<void>;
-    };
-    if (!resolvedSessionModelId || typeof configurableBackend.setSessionModel !== 'function') return;
-    await configurableBackend.setSessionModel(sessionId, resolvedSessionModelId);
+    if (!resolvedSessionModelId) return;
+    await applyAcpModelSelection(backend as AcpModelSelectableBackend, sessionId, resolvedSessionModelId);
   };
 
   return {
@@ -261,6 +260,11 @@ export function createExecutionRunBackend(opts: Readonly<{
   accountSettings?: Readonly<Record<string, unknown>> | null;
   start?: Readonly<{ intentInput?: unknown; retentionPolicy?: string; intent?: string }> | null;
   /**
+   * `ephemeral_task`: a one-off helper run on its session's behalf (commit message), which keeps the
+   * session's own connected account. Execution runs (default) get theirs from the daemon materializer.
+   */
+  isolationScope?: BackendIsolationScope;
+  /**
    * Provider-agnostic connected-service environment for this run, already materialized by the daemon
    * run-materialization bridge (e.g. `CODEX_HOME`/`CLAUDE_CONFIG_DIR`). Merged into the isolation
    * bundle BEFORE the per-backend `resolveIsolation` so runs use CS accounts/pools exactly like
@@ -282,7 +286,7 @@ export function createExecutionRunBackend(opts: Readonly<{
     mcpMaterialDisposed = true;
     for (const cleanup of mcpMaterialCleanups.splice(0)) cleanup();
   };
-  let acquiredIsolationCleanup: (() => void | Promise<void>) | null = null;
+  let acquiredIsolationCleanup: BackendIsolationBundle['cleanup'] | null = null;
   try {
     const backendId = String(opts.backendId ?? '').trim();
     const accountSettings = resolveExecutionRunAccountSettings({
@@ -356,15 +360,15 @@ export function createExecutionRunBackend(opts: Readonly<{
     })();
 
     const isolationId = shouldIsolate ? (String(opts.runId ?? '').trim() || `run_${backendId}_${Date.now()}`) : '';
-    const resolvedBaseBundle = shouldIsolate
-      ? resolveBackendIsolationBundle({
-          backendId,
-          isolationId,
-          scope: 'execution_run',
-          ...(intent ? { intent } : {}),
-          cwd: opts.cwd,
-        })
-      : null;
+    const isolationRequest: BackendIsolationRequest = {
+      backendId,
+      isolationId,
+      scope: opts.isolationScope ?? 'execution_run',
+      ...(intent ? { intent } : {}),
+      cwd: opts.cwd,
+      ephemeral: shouldCleanupIsolation,
+    };
+    const resolvedBaseBundle = shouldIsolate ? resolveBackendIsolationBundle(isolationRequest) : null;
     if (shouldCleanupIsolation) {
       acquiredIsolationCleanup = resolvedBaseBundle?.cleanup ?? null;
     }
@@ -376,17 +380,9 @@ export function createExecutionRunBackend(opts: Readonly<{
       ? { ...resolvedBaseBundle, env: { ...resolvedBaseBundle.env, ...connectedServicesEnv } }
       : resolvedBaseBundle;
 
+    // The backend's contribution may add env and cleanup, or refuse an ephemeral run it cannot isolate.
     const bundle = baseBundle && descriptor.resolveIsolation
-      ? descriptor.resolveIsolation(
-          {
-            backendId,
-            isolationId,
-            scope: 'execution_run',
-            ...(intent ? { intent } : {}),
-            cwd: opts.cwd,
-          },
-          baseBundle,
-        )
+      ? descriptor.resolveIsolation(isolationRequest, baseBundle)
       : baseBundle;
     if (shouldCleanupIsolation) {
       acquiredIsolationCleanup = bundle?.cleanup ?? acquiredIsolationCleanup;
@@ -406,6 +402,17 @@ export function createExecutionRunBackend(opts: Readonly<{
       ...(bundle ? { isolation: { env: bundle.env, settingsPath: bundle.settingsPath } } : {}),
     });
 
+    // The native sessions an ephemeral run opened, handed to its isolation cleanup to discard.
+    const nativeSessionIds: string[] = [];
+    if (shouldCleanupBundleOnDispose) {
+      const startSession = backend.startSession.bind(backend);
+      backend.startSession = async (...args) => {
+        const started = await startSession(...args);
+        nativeSessionIds.push(started.sessionId);
+        return started;
+      };
+    }
+
     const originalDispose = backend.dispose.bind(backend);
     let disposal: Promise<void> | null = null;
     backend.dispose = () => {
@@ -420,7 +427,7 @@ export function createExecutionRunBackend(opts: Readonly<{
             } finally {
               try {
                 if (shouldCleanupBundleOnDispose) {
-                  await bundle?.cleanup?.();
+                  await bundle?.cleanup?.({ nativeSessionIds });
                 }
               } finally {
                 // Run-end ER-CS release (idempotent, best-effort inside the callback itself).
@@ -438,7 +445,8 @@ export function createExecutionRunBackend(opts: Readonly<{
     // Connected-service materialization and every synchronous backend-construction stage are one
     // acquisition boundary. Start both best-effort cleanups, but never replace the construction
     // error with a cleanup failure. The connected callback itself owns its shared once-promise.
-    startBestEffortConstructionCleanup(acquiredIsolationCleanup);
+    const isolationCleanup = acquiredIsolationCleanup;
+    startBestEffortConstructionCleanup(isolationCleanup ? () => isolationCleanup({ nativeSessionIds: [] }) : null);
     startBestEffortConstructionCleanup(connectedServicesCleanup);
     throw error;
   }

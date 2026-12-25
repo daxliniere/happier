@@ -141,6 +141,16 @@ describe('createAttachmentActionChip', () => {
         }
     });
 
+    it('disables the attachment chooser while the session is starting', async () => {
+        const { createAttachmentActionChip } = await import('./createAttachmentActionChip');
+        expect(createAttachmentActionChip({
+            disabled: true,
+            onPickFile: vi.fn(),
+            onPickImage: vi.fn(),
+            onTakePhoto: vi.fn(),
+        }).disabled).toBe(true);
+    });
+
     it('on Android the chooser offers taking a photo with the camera once the popover has dismissed', async () => {
         const { createAttachmentActionChip } = await import('./createAttachmentActionChip');
         const originalOs = Platform.OS;

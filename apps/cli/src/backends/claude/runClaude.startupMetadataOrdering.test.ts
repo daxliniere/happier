@@ -6,8 +6,10 @@ import { reloadConfiguration } from '@/configuration';
 import axios from 'axios';
 
 import type { Credentials } from '@/persistence';
+import type { Metadata } from '@/api/types';
 import type { initializeRuntimeOverridesSynchronizer as initializeRuntimeOverridesSynchronizerFn } from '@/agent/runtime/runtimeOverridesSynchronizer';
 import { reportSessionToDaemonIfRunning } from '@/agent/runtime/startupSideEffects';
+import { partitionClaudeSessionArgs } from './cli/partitionClaudeSessionArgs';
 
 const agentStateUpdateSnapshots = vi.hoisted(() => [] as Array<{
     reason: string;
@@ -53,7 +55,7 @@ const testCredentials: Credentials = {
 
 let metadataUpdateDeferred: Deferred<void>;
 let currentMetadataVersion = 1;
-const getOrCreateSessionMock = vi.fn<(opts: { tag: string }) => Promise<StartupSessionResponse>>(async () => ({
+const getOrCreateSessionMock = vi.fn<(opts: { tag: string; metadata: Metadata }) => Promise<StartupSessionResponse>>(async () => ({
     id: 'session-start',
     metadataVersion: currentMetadataVersion,
 }));
@@ -325,7 +327,7 @@ describe('runClaude startup metadata ordering', () => {
         exitSpy.mockClear();
     });
 
-    it('retries legacy offline startup against the same durable Session creation tag', async () => {
+    it('keeps the startup model and retries legacy offline startup against the same durable Session creation tag', async () => {
         const happyHomeDir = await mkdtemp(join(tmpdir(), 'happier-claude-offline-owner-'));
         vi.stubEnv('HAPPIER_HOME_DIR', happyHomeDir);
         vi.stubEnv('HAPPIER_CLAUDE_UNIFIED_TERMINAL_PIN', '0');
@@ -345,12 +347,18 @@ describe('runClaude startup metadata ordering', () => {
         });
         exitSpy.mockImplementation(() => { throw new Error('runner-exited'); });
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        const parsed = partitionClaudeSessionArgs(['--model', 'claude-haiku-4-5']);
         const runner = runClaudeForOfflineContract(testCredentials, {
+            modelId: parsed.modelId,
+            claudeArgs: parsed.providerArgs,
             startedBy: 'daemon', startingMode: 'remote',
             claudeRemoteMetaDefaults: { claudeUnifiedTerminalEnabled: false },
         }).then(() => null, (error: unknown) => error);
         try {
             await vi.waitFor(() => expect(claudeLocalMock).toHaveBeenCalled());
+            expect(claudeLocalMock).toHaveBeenCalledWith(expect.objectContaining({
+                claudeArgs: ['--model', 'claude-haiku-4-5'],
+            }));
             await vi.advanceTimersByTimeAsync(20_000);
             await vi.waitFor(() => expect(creationTags.length).toBeGreaterThanOrEqual(3), { timeout: 20_000 });
             expect(new Set(creationTags).size).toBe(1);
@@ -677,9 +685,14 @@ describe('runClaude startup metadata ordering', () => {
         expect(runtimeActivityPublisherCloseMock).toHaveBeenCalledTimes(1);
     });
 
-    it('commits daemon-carried first input after binding the consumer and before launching the direct provider path', async () => {
+    it('reports the daemon session and exposes Stop before admitting its first input', async () => {
+        const repository = { v: 1 as const, machineId: 'machine-1', rootPath: '/repo', worktreePath: '/repo' };
+        getOrCreateSessionMock.mockImplementationOnce(async ({ metadata }) => {
+            metadata.sessionRepositoryV1 = repository;
+            return { id: 'session-start', metadataVersion: currentMetadataVersion };
+        });
         vi.stubEnv('HAPPIER_DAEMON_PENDING_FIRST_INPUT', JSON.stringify({
-            text: 'Commit this first turn before launch.',
+            text: 'TITLE: Claude startup\nCommit this first turn before launch.',
             localId: 'spawn-first:claude-direct',
             meta: { model: 'opus' },
         }));
@@ -691,6 +704,27 @@ describe('runClaude startup metadata ordering', () => {
             });
         });
         const { loop } = await import('@/backends/claude/loop');
+        const { registerKillSessionHandler } = await import('@/rpc/handlers/killSession');
+        const daemonAcknowledged = vi.fn();
+        vi.mocked(reportSessionToDaemonIfRunning).mockImplementationOnce(async () => {
+            await Promise.resolve();
+            daemonAcknowledged();
+        });
+        const startProvider = vi.fn();
+        vi.mocked(loop).mockImplementationOnce(async (params) => {
+            const { Session } = await import('./session');
+            await params.onSessionReady?.(new Session({
+                client: params.session,
+                path: params.path,
+                logPath: '',
+                sessionId: null,
+                messageQueue: params.messageQueue,
+                onModeChange: params.onModeChange,
+                hookSettingsPath: params.hookSettingsPath,
+            }));
+            startProvider();
+            return 0;
+        });
         const { runClaude } = await import('./runClaude');
 
         try {
@@ -706,17 +740,33 @@ describe('runClaude startup metadata ordering', () => {
             metadataUpdateDeferred.resolve();
             await runPromise;
 
-            expect(enqueueSessionUserMessageMock).toHaveBeenCalledExactlyOnceWith({
+            expect(getOrCreateSessionMock).toHaveBeenCalledWith(expect.objectContaining({
+                metadata: expect.objectContaining({ summary: expect.objectContaining({ text: 'Claude startup' }) }),
+            }));
+            expect(applyStartupMetadataUpdateToSessionMock).toHaveBeenCalledWith(expect.objectContaining({
+                next: expect.objectContaining({ sessionRepositoryV1: repository }),
+            }));
+            expect(applyStartupMetadataUpdateToSessionMock).toHaveBeenCalledWith(expect.objectContaining({
+                next: expect.not.objectContaining({ summary: expect.anything() }),
+            }));
+            expect(enqueueSessionUserMessageMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
                 text: 'Commit this first turn before launch.',
                 localId: 'spawn-first:claude-direct',
                 meta: { model: 'opus', source: 'ui', sentFrom: 'cli' },
                 requestedAction: { v: 1, kind: 'send_now' },
-            });
+            }));
             expect(lastSessionClient!.onUserMessage.mock.invocationCallOrder[0]!).toBeLessThan(
                 enqueueSessionUserMessageMock.mock.invocationCallOrder[0]!,
             );
+            expect(vi.mocked(registerKillSessionHandler).mock.invocationCallOrder[0]!).toBeLessThan(
+                enqueueSessionUserMessageMock.mock.invocationCallOrder[0]!,
+            );
+            expect(daemonAcknowledged).toHaveBeenCalledOnce();
+            expect(daemonAcknowledged.mock.invocationCallOrder[0]!).toBeLessThan(
+                enqueueSessionUserMessageMock.mock.invocationCallOrder[0]!,
+            );
             expect(enqueueSessionUserMessageMock.mock.invocationCallOrder[0]).toBeLessThan(
-                vi.mocked(loop).mock.invocationCallOrder[0]!,
+                startProvider.mock.invocationCallOrder[0]!,
             );
             expect(process.env.HAPPIER_DAEMON_PENDING_FIRST_INPUT).toBeUndefined();
         } finally {
@@ -889,23 +939,25 @@ describe('runClaude startup metadata ordering', () => {
     it('retains discovered model effort evidence for the initial ordinary launch after readiness', async () => {
         vi.doMock('@/backends/claude/models/resolveClaudeModelCatalog', async (importOriginal) => {
             const actual = await importOriginal<typeof import('@/backends/claude/models/resolveClaudeModelCatalog')>();
+            const models = [{
+                id: 'claude-opus-9',
+                name: 'Opus 9',
+                modelOptions: [{
+                    id: 'reasoning_effort',
+                    name: 'Thinking',
+                    type: 'select',
+                    currentValue: 'high',
+                    options: [
+                        { value: 'low', name: 'Low' },
+                        { value: 'high', name: 'High' },
+                        { value: 'xhigh', name: 'XHigh' },
+                    ],
+                }],
+            }];
             return {
                 ...actual,
-                resolveClaudeModelCatalog: vi.fn(async () => [{
-                    id: 'claude-opus-9',
-                    name: 'Opus 9',
-                    modelOptions: [{
-                        id: 'reasoning_effort',
-                        name: 'Thinking',
-                        type: 'select',
-                        currentValue: 'high',
-                        options: [
-                            { value: 'low', name: 'Low' },
-                            { value: 'high', name: 'High' },
-                            { value: 'xhigh', name: 'XHigh' },
-                        ],
-                    }],
-                }]),
+                resolveClaudeModelCatalog: vi.fn(async () => models),
+                resolveClaudeModelCatalogResolution: vi.fn(async () => ({ models, source: 'dynamic' as const })),
             };
         });
         vi.doMock('@/backends/claude/sessionControls/publishClaudeSessionModelsMetadataBestEffort', () => ({
@@ -1059,6 +1111,18 @@ describe('runClaude startup metadata ordering', () => {
                 }),
             }),
         );
+    });
+
+    it('refuses an explicit first prompt when startup can only use the offline legacy launcher', async () => {
+        getOrCreateSessionMock.mockResolvedValueOnce(null);
+
+        await expect(runClaudeForOfflineContract(testCredentials, {
+            startedBy: 'daemon',
+            initialPrompt: 'review the changes',
+            claudeRemoteMetaDefaults: { claudeUnifiedTerminalEnabled: false },
+        })).rejects.toThrow(/--prompt.*Happier.*unreachable/);
+        expect(claudeLocalMock).not.toHaveBeenCalled();
+        expect(exitSpy).not.toHaveBeenCalled();
     });
 
     it('surfaces MCP resolution failures that happen after daemon session registration', async () => {

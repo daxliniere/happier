@@ -498,7 +498,7 @@ describe('generic usage-limit continuation through the session control boundary'
     } finally { fixture.runtime.dispose(); }
   });
 
-  it('schedules public enable for an untimed provider failure even when no quota probe exists', async () => {
+  it('schedules a wake without attempting an untimed continuation', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(300);
     const untimedIssue: SessionRuntimeIssueV1 = { ...issue, usageLimit: { ...issue.usageLimit!, resetAtMs: null } };
@@ -574,7 +574,7 @@ describe('generic usage-limit continuation through the session control boundary'
     const root = await createTempDir('usage-limit-untimed-native-');
     const scope = createCodexAppServerTestEnvScope();
     const { script } = await createQuotaProbeServer(root, 100, null);
-    scope.patch(createCodexAppServerProcessEnv(script));
+    scope.patch(createCodexAppServerProcessEnv(script, { CODEX_HOME: root }));
     const untimedIssue: SessionRuntimeIssueV1 = { ...issue, provider: 'codex', occurredAt: startedAtMs,
       usageLimit: { ...issue.usageLimit!, resetAtMs: null } };
     const fixture = createLiveFixture({ issue: untimedIssue, metadata: { path: root, flavor: 'codex',
@@ -588,6 +588,38 @@ describe('generic usage-limit continuation through the session control boundary'
       expect(await fixture.runtime.controls.checkUsageLimitRecoveryNow({ sessionId: fixture.sessionId }))
         .toMatchObject({ ok: true, status: 'waiting' });
       expect(fixture.readRecovery()).toMatchObject({ resetAtMs, nextCheckAtMs: resetAtMs });
+      expect(network.enqueue).not.toHaveBeenCalled();
+    } finally { fixture.runtime.dispose(); scope.restore(); await removeTempDir(root); }
+  });
+
+  it('keeps an invalidated Codex reset unknown when the scheduler settles a real probe', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const startedAtMs = 1_700_000_000_000;
+    const resetAtMs = startedAtMs + 60_000;
+    vi.setSystemTime(startedAtMs);
+    const root = await createTempDir('usage-limit-codex-unknown-reset-');
+    const scope = createCodexAppServerTestEnvScope();
+    const { script, requestLog } = await createQuotaProbeServer(root, 100, null);
+    scope.patch(createCodexAppServerProcessEnv(script, { CODEX_HOME: root }));
+    const codexIssue: SessionRuntimeIssueV1 = { ...issue, provider: 'codex', occurredAt: startedAtMs,
+      usageLimit: { ...issue.usageLimit!, resetAtMs } };
+    const fixture = createLiveFixture({ issue: codexIssue, metadata: { path: root, flavor: 'codex',
+      agentRuntimeDescriptorV1: { v: 1, providerId: 'codex', provider: { backendMode: 'appServer' } },
+    } });
+    try {
+      expect(await fixture.runtime.controls.enableUsageLimitWaitResume({ sessionId: fixture.sessionId }))
+        .toMatchObject({ ok: true });
+      expect(fixture.readRecovery().resetAtMs).toBe(resetAtMs);
+      for (const now of [startedAtMs, resetAtMs]) {
+        vi.setSystemTime(now);
+        expect(await fixture.runtime.controls.checkUsageLimitRecoveryNow({ sessionId: fixture.sessionId }))
+          .toMatchObject({ ok: true, status: 'waiting' });
+        expect(fixture.readRecovery()).toMatchObject({ status: 'waiting', resetAtMs: null });
+        expect(fixture.readRecovery().nextCheckAtMs).toBeGreaterThan(now);
+      }
+      const requests = (await readFile(requestLog, 'utf8')).trim().split('\n')
+        .map((line) => JSON.parse(line) as { method: string });
+      expect(requests.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(2);
       expect(network.enqueue).not.toHaveBeenCalled();
     } finally { fixture.runtime.dispose(); scope.restore(); await removeTempDir(root); }
   });

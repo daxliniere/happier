@@ -53,6 +53,16 @@ describe('sessionDebugInformation', () => {
         expect(result.text).toContain('Codex session logs: /home/user/.codex/sessions/rollout.jsonl');
     });
 
+    it('includes the displayed session name in copied debug details', () => {
+        const result = buildSessionDebugInformation({
+            session: { id: 'happy-session-named', metadata: { name: 'Friendly project name' } },
+            providerDisplayName: null,
+            providerSessionId: null,
+        });
+
+        expect(result.text).toContain('Session name: Friendly project name');
+    });
+
     it('omits unavailable values instead of writing placeholder lines', () => {
         const result = buildSessionDebugInformation({
             session: {
@@ -66,7 +76,7 @@ describe('sessionDebugInformation', () => {
             providerSessionId: null,
         });
 
-        expect(result.text).toBe(['Session name: unknown', 'Happier session ID: happy-session-2'].join('\n'));
+        expect(result.text).toBe('Session name: unknown\nHappier session ID: happy-session-2');
         expect(result.text).not.toContain('Not available');
         expect(result.text).not.toContain('Claude session ID');
         expect(result.text).not.toContain('Happier logs');

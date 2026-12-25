@@ -2,8 +2,9 @@
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { classifyChangedPaths, deriveVersionedComponentChanges } from './component-registry.mjs';
-import { classifyReleaseValidationRisks } from '../release-validation/release-risk.mjs';
+import { classifyReleaseValidationRisks, parseReleaseVerificationRisks } from '../release-validation/release-risk.mjs';
 
 function fail(msg) {
   process.stderr.write(`[compute-changed-components] ${msg}\n`);
@@ -26,8 +27,8 @@ function parseArgs(argv) {
   return out;
 }
 
-function runGit(args) {
-  const r = spawnSync('git', args, { encoding: 'utf8' });
+function runGit(args, cwd = undefined) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
   if (r.error) throw r.error;
   if (r.status !== 0) {
     const err = String(r.stderr || r.stdout || '').trim();
@@ -36,27 +37,14 @@ function runGit(args) {
   return String(r.stdout ?? '');
 }
 
-function main() {
-  const args = parseArgs(process.argv.slice(2));
-  const base = String(args.get('--base') ?? '').trim();
-  const bases = String(args.get('--bases') ?? '').trim();
-  const head = String(args.get('--head') ?? '').trim();
-  const outPath = String(args.get('--out') ?? '').trim();
-
-  if (base && bases) fail('use either --base or --bases, not both');
-  if (!base && !bases) fail('--base or --bases is required');
-  if (!head) fail('--head is required');
-
-  // Channel bases may resolve to the same commit (preview == main after a promotion); one base then.
-  const baseRefs = [...new Set((bases || base).split(',').map((value) => value.trim()).filter(Boolean))];
-  if (baseRefs.length === 0) fail('--base/--bases must contain at least one non-empty git revision');
-
+/** @param {{ baseRefs: string[]; head: string; repoRoot?: string }} input */
+export function computeChangedComponents({ baseRefs, head, repoRoot }) {
   // A combined release validates the union of changes since every channel base.
   const commits = new Set();
   const changedPaths = new Set();
   for (const baseRef of baseRefs) {
-    for (const commit of runGit(['rev-list', `${baseRef}..${head}`]).split('\n').map((value) => value.trim()).filter(Boolean)) commits.add(commit);
-    for (const changedPath of runGit(['diff', '--name-only', `${baseRef}..${head}`]).split('\n').map((value) => value.trim()).filter(Boolean)) changedPaths.add(changedPath);
+    for (const commit of runGit(['rev-list', `${baseRef}..${head}`], repoRoot).split('\n').map((value) => value.trim()).filter(Boolean)) commits.add(commit);
+    for (const changedPath of runGit(['diff', '--name-only', `${baseRef}..${head}`], repoRoot).split('\n').map((value) => value.trim()).filter(Boolean)) changedPaths.add(changedPath);
   }
   const commitCount = commits.size;
   const paths = [...changedPaths].sort();
@@ -81,9 +69,29 @@ function main() {
     risk_mysql_contract: String(risks.mysqlContract),
     risk_platform_services: String(risks.platformServices),
     risk_trust_roots: String(risks.trustRoots),
+    verification_risks_json: JSON.stringify(parseReleaseVerificationRisks(risks)),
     commit_count: String(commitCount),
   };
 
+  return { outputs, risks };
+}
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const base = String(args.get('--base') ?? '').trim();
+  const bases = String(args.get('--bases') ?? '').trim();
+  const head = String(args.get('--head') ?? '').trim();
+  const outPath = String(args.get('--out') ?? '').trim();
+
+  if (base && bases) fail('use either --base or --bases, not both');
+  if (!base && !bases) fail('--base or --bases is required');
+  if (!head) fail('--head is required');
+
+  // Channel bases may resolve to the same commit (preview == main after a promotion); one base then.
+  const baseRefs = [...new Set((bases || base).split(',').map((value) => value.trim()).filter(Boolean))];
+  if (baseRefs.length === 0) fail('--base/--bases must contain at least one non-empty git revision');
+
+  const { outputs } = computeChangedComponents({ baseRefs, head });
   if (outPath) {
     // GitHub Actions: append KEY=VALUE lines.
     const lines = Object.entries(outputs).map(([k, v]) => `${k}=${v}`);
@@ -94,6 +102,6 @@ function main() {
 }
 
 // Support both sync and async main() implementations.
-Promise.resolve()
-  .then(() => main())
-  .catch((err) => fail(err?.stack || String(err)));
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  Promise.resolve().then(() => main()).catch((err) => fail(err?.stack || String(err)));
+}

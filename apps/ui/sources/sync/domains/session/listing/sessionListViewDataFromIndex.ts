@@ -136,6 +136,9 @@ function rehydrateSession(
     if (
         previousItem?.type === 'session'
         && previousItem.session === sourceItem.session
+        && (previousItem.pathlessProjectHeader === sourceItem.pathlessProjectHeader
+            || (previousItem.pathlessProjectHeader && sourceItem.pathlessProjectHeader
+                && areHeaderRowsEquivalent(previousItem.pathlessProjectHeader, sourceItem.pathlessProjectHeader)))
         && canReuseSession(item, previousItem)
         && areNullableValuesEqual(previousItem.homeGroupKey, homeGroupKey)
     ) {

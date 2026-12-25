@@ -32,10 +32,6 @@ vi.mock('@/sync/runtime/orchestration/serverScopedRpc/serverScopedMachineRpc', (
     machineRpcWithServerScope: (params: unknown) => machineRpcWithServerScope(params),
 }));
 
-vi.mock('./buildSessionAgentPickerDetailContent', () => ({
-    buildSessionAgentPickerDetailContent: () => null,
-}));
-
 vi.mock('@/agents/registry/AgentIcon', () => ({
     AgentIcon: (props: Record<string, unknown>) => React.createElement('AgentIcon', props),
 }));
@@ -92,6 +88,7 @@ const UNSUPPORTED = {
 } as const;
 
 type HookProps = Readonly<{
+    accountScope?: typeof SCOPE | null;
     currentAgentId?: string | null;
     entries?: readonly ResolvedBackendCatalogEntry[];
     featureDecision?: SessionAgentContinuationFeatureDecision;
@@ -104,7 +101,7 @@ let controlsRenderCount = 0;
 async function renderControls(props: HookProps = {}) {
     const hook = await renderHook((hookProps: HookProps) => (controlsRenderCount += 1, useInSessionAgentPickerControls({
         sessionId: 'session-1',
-        accountScope: SCOPE,
+        accountScope: hookProps.accountScope === undefined ? SCOPE : hookProps.accountScope,
         currentAgentId: hookProps.currentAgentId ?? 'claude',
         currentAgentLabel: 'Claude Code',
         currentAgentSessionActive: true,
@@ -519,7 +516,7 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         if (targetMetadataLanded) expect(readTargetOptionIds(hook)).toEqual([]);
 
         await act(async () => {
-            expect(hook.getCurrent().clearArmedContinuationSubmissionIfCurrent(submission)).toBe(true);
+            hook.getCurrent().clearArmedContinuationSubmissionIfCurrent(submission);
         });
         await act(async () => { await Promise.resolve(); });
 
@@ -553,7 +550,7 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         await armTarget(hook, 'agent:gemini');
 
         await act(async () => {
-            expect(hook.getCurrent().clearArmedContinuationSubmissionIfCurrent(submission)).toBe(false);
+            hook.getCurrent().clearArmedContinuationSubmissionIfCurrent(submission);
         });
 
         expect(hook.getCurrent().armedContinuation).toEqual(armedIntentFor('gemini'));
@@ -604,7 +601,7 @@ describe('useInSessionAgentPickerControls arm draft', () => {
         const CHOSEN = {
             v: 1 as const,
             bindingsByServiceId: {
-                anthropic: { source: 'connected' as const, selection: 'profile' as const, profileId: 'claude1' },
+                openai: { source: 'connected' as const, selection: 'profile' as const, profileId: 'personal' },
             },
         };
 
@@ -623,6 +620,12 @@ describe('useInSessionAgentPickerControls arm draft', () => {
                 selection: { v: 1, agentId: 'codex', connectedServices: CHOSEN },
             });
             expect(readPersistedArm()?.intent.selection.connectedServices).toEqual(CHOSEN);
+
+            const targetDetail = hook.getCurrent()
+                .composeAgentPickerOptions([CURRENT_AGENT_ROW])
+                .find((option) => option.id === 'agent:codex')
+                ?.renderDetailContent?.();
+            expect(targetDetail).toMatchObject({ props: { connectedServices: CHOSEN } });
         });
 
         it('does not ask the machine to re-inspect the target because the account changed', async () => {
@@ -684,6 +687,54 @@ describe('useInSessionAgentPickerControls arm draft', () => {
             expect(hook.getCurrent().armedContinuationSubmission).toMatchObject({ localId: submittedLocalId });
             expect(readPersistedArm()?.submission?.input).toMatchObject({ text: 'switch and send this' });
             expect(readPersistedArm()?.intent.selection.connectedServices).toBeUndefined();
+        });
+
+        it('allows another account after releasing a refused submission', async () => {
+            const hook = await renderControls();
+            await armTarget(hook, 'agent:codex');
+            await act(async () => {
+                hook.getCurrent().setArmedContinuationConnectedServices(CHOSEN);
+            });
+            const localId = hook.getCurrent().armedContinuationLocalId;
+            if (!localId) throw new Error('Expected armed continuation identity');
+            const submitted = {
+                localId,
+                input: { localId, text: 'Keep this message', meta: {} },
+                currentness: { text: 'Keep this message', mentions: [], attachmentDraftIds: [] },
+            };
+            await act(async () => {
+                expect(hook.getCurrent().recordArmedContinuationSubmission(submitted)).toBe(true);
+            });
+            await act(async () => {
+                hook.getCurrent().clearArmedContinuationSubmissionIfCurrent(submitted, 'keep');
+            });
+
+            expect(hook.getCurrent().armedContinuation?.selection.connectedServices).toEqual(CHOSEN);
+            expect(readPersistedArm()?.submission).toBeUndefined();
+            const next = { v: 1 as const, bindingsByServiceId: { openai: { source: 'native' as const } } };
+            await act(async () => {
+                hook.getCurrent().setArmedContinuationConnectedServices(next);
+            });
+            expect(readPersistedArm()?.intent.selection.connectedServices).toEqual(next);
+        });
+
+        it('releases a refused submission from the dispatch render without an Account draft', async () => {
+            const hook = await renderControls({ accountScope: null });
+            await armTarget(hook, 'agent:codex');
+            await act(async () => hook.getCurrent().setArmedContinuationConnectedServices(CHOSEN));
+            const dispatch = hook.getCurrent();
+            const localId = dispatch.armedContinuationLocalId;
+            if (!localId) throw new Error('Expected armed continuation identity');
+            const submitted = {
+                localId,
+                input: { localId, text: 'Try this', meta: {} },
+                currentness: { text: 'Try this', mentions: [], attachmentDraftIds: [] },
+            };
+            await act(async () => { expect(dispatch.recordArmedContinuationSubmission(submitted)).toBe(true); });
+            expect(hook.getCurrent().armedContinuationSubmission?.localId).toBe(localId);
+            await act(async () => { dispatch.clearArmedContinuationSubmissionIfCurrent(submitted, 'keep'); });
+            expect(hook.getCurrent().armedContinuationSubmission).toBeNull();
+            expect(hook.getCurrent().armedContinuation?.selection.connectedServices).toEqual(CHOSEN);
         });
 
         it('restores the chosen account with the arm after a remount', async () => {

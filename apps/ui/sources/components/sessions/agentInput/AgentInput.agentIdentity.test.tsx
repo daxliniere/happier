@@ -2,7 +2,8 @@ import * as React from 'react';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { AgentInputChipPickerOption } from './components/AgentInputChipPickerTypes';
-import { renderScreen } from '@/dev/testkit';
+import { getAgentCore } from '@/agents/catalog/catalog';
+import { findTestInstanceByTypeContainingText, renderScreen } from '@/dev/testkit';
 import { installAgentInputAssetLoader, installAgentInputCommonModuleMocks } from './agentInputTestHelpers';
 
 installAgentInputCommonModuleMocks({
@@ -23,8 +24,8 @@ const codexMetadata = {
 // Load the composer before test timing; the first import traverses the full UI graph on this shared host.
 const { AgentInput } = await import('./AgentInput');
 
-async function renderComposer(overrides: Partial<React.ComponentProps<typeof AgentInput>> = {}) {
-    return renderScreen(<AgentInput
+function composer(overrides: Partial<React.ComponentProps<typeof AgentInput>> = {}) {
+    return <AgentInput
         value=""
         onSend={() => {}}
         onChangeText={() => {}}
@@ -35,7 +36,11 @@ async function renderComposer(overrides: Partial<React.ComponentProps<typeof Age
         onAgentClick={() => {}}
         metadata={codexMetadata}
         {...overrides}
-    />);
+    />;
+}
+
+async function renderComposer(overrides: Partial<React.ComponentProps<typeof AgentInput>> = {}) {
+    return renderScreen(composer(overrides));
 }
 
 function readEngineAgent(screen: Awaited<ReturnType<typeof renderComposer>>) {
@@ -68,6 +73,44 @@ describe('AgentInput agent identity', () => {
 
     it('retains the selected new-session Agent without metadata', async () => {
         expect(readEngineAgent(await renderComposer({ metadata: null }))).toBe('codex');
+    });
+
+    it('names the applied model on the closed engine chip, whatever model is selected next', async () => {
+        const props = {
+            sessionId: 'running-session',
+            sessionActive: true,
+            modelMode: 'default',
+            onModelModeChange: () => {},
+            modelOptionsOverride: [
+                { value: 'default', label: 'Use CLI settings', description: '' },
+                { value: 'model-a', label: 'Model A', description: '' },
+                { value: 'model-b', label: 'Model B', description: '' },
+            ],
+        } satisfies Partial<React.ComponentProps<typeof AgentInput>>;
+        const observed = (modelId: string, updatedAt: number) => ({
+            ...codexMetadata,
+            sessionAppliedModelV1: { v: 1, provider: 'codex', modelId, updatedAt },
+        } as const);
+
+        const screen = await renderComposer(props);
+        const expectChipLabel = (label: string) => {
+            const chip = screen.findByTestId('agent-input-agent-chip');
+            expect(chip && findTestInstanceByTypeContainingText(chip, 'Text', label)).toBeTruthy();
+        };
+        // Nothing applied yet: the badge names the running provider, not the selection.
+        expectChipLabel(getAgentCore('codex').displayNameKey);
+
+        await screen.update(composer({ ...props, metadata: observed('model-a', 1) }));
+        expectChipLabel('Model A');
+
+        await screen.update(composer({ ...props, metadata: observed('model-b', 2) }));
+        expectChipLabel('Model B');
+
+        await screen.update(composer({ ...props, metadata: observed('model-b', 2), modelMode: 'model-a' }));
+        expectChipLabel('Model B');
+
+        await screen.update(composer({ ...props, metadata: observed('model-b', 2), sessionActive: false }));
+        expectChipLabel('Model B');
     });
 
     it.each([['codex', 'claude'], ['claude', 'codex']] as const)('keeps %s distinct after arming %s', async (source, target) => {

@@ -19,7 +19,6 @@ import { useHasHardwareKeyboard } from '@/hooks/ui/useHasHardwareKeyboard';
 import { useScrollRectIntoViewRegistry } from '@/components/ui/scroll/useScrollRectIntoView';
 import { Icon } from '@/components/ui/icons/Icon';
 import { ActivitySpinner, iconMatchedSpinnerSize } from '@/components/ui/feedback/ActivitySpinner';
-import { isPrimaryModifierPressEvent } from '@/keyboard/pressModifiers';
 
 const DROPDOWN_ACTION_FRAME_FALLBACK_MS = 100;
 /**
@@ -623,13 +622,13 @@ export function DropdownMenu(props: DropdownMenuProps) {
         else scheduleSubmenuClose();
     }, [clearHoverTimer, scheduleSubmenuClose]);
 
-    const handlePressMenuItem = React.useCallback((item: SelectableMenuItem, pressEvent?: unknown) => {
+    const handlePressMenuItem = React.useCallback((item: SelectableMenuItem, primaryModifier?: boolean) => {
         if (item.id === CREATE_ITEM_ID) {
             handleCreate();
             return;
         }
         if (item.hasSubmenu) return;
-        commitSelection(item.id, isPrimaryModifierPressEvent(pressEvent) ? { primaryModifier: true } : PLAIN_DROPDOWN_SELECTION);
+        commitSelection(item.id, primaryModifier ? { primaryModifier: true } : PLAIN_DROPDOWN_SELECTION);
     }, [commitSelection, handleCreate]);
     const handleSubmenuSelect = React.useCallback((itemId: string, selection: DropdownMenuSelection) => {
         if (activeSubmenuItem?.submenu?.items.some((item) => item.id === itemId && item.keepMenuOpen)) {

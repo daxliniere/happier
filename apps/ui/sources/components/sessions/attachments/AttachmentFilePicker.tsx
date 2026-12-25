@@ -61,7 +61,7 @@ export const AttachmentFilePicker = React.forwardRef<AttachmentFilePickerHandle,
                         );
                         return;
                     }
-                    if (result.status === 'captured') onPickedRef.current(result.files as PickedAttachment[]);
+                    if (result.status === 'captured') onPickedRef.current(result.files);
                 } catch (error) {
                     reportNativePickerError(error, 'camera', false);
                 }

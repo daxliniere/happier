@@ -1,18 +1,20 @@
-#!/usr/bin/env node
-
 // @ts-check
 
-import { appendFile, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { openSync, closeSync } from 'node:fs';
-import { parseArgs } from 'node:util';
-import { pathToFileURL } from 'node:url';
 
+import { RELEASE_CONTROL_BRANCHES } from './validate-release-dispatch.mjs';
 import { validateCandidateVersions } from './verify-release-candidate-identity.mjs';
+import { parseReleaseVerificationRisks, RELEASE_VERIFICATION_RISK_IDS } from '../release-validation/release-risk.mjs';
+import { selectsMobileSubmit } from './lib/ui-release-selection.mjs';
 import { fileSha256 } from './lib/release-files.mjs';
 import { execFileSyncPortable } from '../lib/exec-file-sync-portable.mjs';
 import { downloadReleaseAssetWithRetry } from '../github/lib/release-asset-transfer.mjs';
 import { BUNDLE_CANDIDATE_PLATFORMS } from '../tauri/bundle-candidate.mjs';
 import { resolveImmutableCandidateIdentity } from './lib/immutable-release-candidate.mjs';
+import { normalizeReleaseExecution } from './summarize-release-status.mjs';
 
 const SHA_PATTERN = /^[a-f0-9]{40}$/u;
 const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/u;
@@ -40,10 +42,9 @@ const RESUMABLE_VERIFIED_SURFACES = new Map([
   ['server_rolling_release', 'serverRolling'],
   ['ui_web_rolling_release', 'uiWebRolling'],
 ]);
-const TRUSTED_RELEASE_CONTROL_BRANCHES = new Set(['dev', 'preview', 'main']);
 const RESUMABLE_WORKFLOW_EVENTS = new Map([
   ['.github/workflows/nightly-dev.yml', new Set(['schedule', 'workflow_dispatch'])],
-  ['.github/workflows/release.yml', new Set(['workflow_dispatch'])],
+  ['.github/workflows/release.yml', new Set(['schedule', 'workflow_dispatch'])],
   ['.github/workflows/release-preview-and-production.yml', new Set(['workflow_dispatch'])],
 ]);
 
@@ -123,8 +124,12 @@ function resolveUiFlowCompletion(value, identity) {
       ? [`Release ${identity.channel} channel / deploy_ui / `]
       : [`Release ${identity.channel} channel / deploy_ui / `, 'deploy_ui / ', 'Release single channel / deploy_ui / '];
   /** @param {string} name @param {string[]} stepNames */
-  const accepted = (name, stepNames) => {
-    const matches = jobs.filter((job) => prefixes.some(prefix => job.name === `${prefix}${name}`));
+  const accepted = (name, stepNames, parallelJob = '') => {
+    const names = prefixes.map((prefix) => `${prefix}${name}`);
+    if (parallelJob) {
+      for (const prefix of prefixes) names.push(`${prefix.replace(/deploy_ui \/ $/u, '')}${parallelJob}`);
+    }
+    const matches = jobs.filter((job) => names.includes(job.name));
     if (matches.length !== 1) return false;
     const job = matches[0];
     if (!Number.isSafeInteger(job.id) || Number(job.id) < 1 || job.run_id !== identity.runId || job.head_sha !== identity.workflowSha
@@ -138,9 +143,10 @@ function resolveUiFlowCompletion(value, identity) {
     completed.ota = accepted('promote', ['Publish Android OTA from validated bytes', 'Publish iOS OTA from validated bytes']);
   }
   if (['native', 'native_submit', 'full'].includes(identity.expoAction)) {
-    completed.nativeIos = accepted('Mobile native (local runner) / Build (ios)', ['EAS build (pipeline)']);
-    completed.nativeAndroid = accepted('Mobile native (local runner) / Build (android)', ['EAS build (pipeline)']);
-    completed.apk = accepted('Mobile APK release (local runner) / Sign and publish Android APK', ['Sign and publish APK with trusted control']);
+    completed.nativeIos = accepted('Mobile native (local runner) / Build (ios)', ['EAS build (pipeline)'], 'Publish native store builds / Build (ios)');
+    completed.nativeAndroid = accepted('Mobile native (local runner) / Build (android)', ['EAS build (pipeline)'], 'Publish native store builds / Build (android)');
+    completed.apk = accepted('Mobile APK release (local runner) / Sign and publish Android APK', ['Sign and publish APK with trusted control'], 'Publish native APK / Sign and publish Android APK')
+      || accepted('Mobile native (local runner) / Sign and publish Android APK', ['Sign and publish APK with trusted control'], 'Publish native store builds / Sign and publish Android APK');
   }
   return completed;
 }
@@ -188,11 +194,14 @@ function resolveDesktopArtifacts(artifacts, run, workflowSha, channel, allowLega
     if (typeof artifact.expired !== 'boolean') throw new Error('[release] desktop artifact expiry must be boolean');
     if (!artifact.expired) (prefix === 'tauri-updates-' ? finalized : selected)[platform] = admitted;
   }
-  return { runNumber: Number(run.run_number), artifacts: selected,
+  // The desktop build version embeds the run number its bytes were built with. Only reused bytes carry the origin's
+  // number; when nothing is reusable the resumed run rebuilds with its own number, so a later resume binds correctly.
+  const reusable = Object.keys(selected).length > 0 || Object.keys(finalized).length > 0;
+  return { ...(reusable ? { runNumber: Number(run.run_number) } : {}), artifacts: selected,
     ...(!allowLegacy || Object.keys(finalized).length > 0 ? { finalizedArtifacts: finalized } : {}) };
 }
 
-/** @param {{ repository: string; artifactId: number; digest: string; archivePath: string }} input */
+/** @param {{ repository: string; artifactId: number; digest: string; archivePath: string; capture?: typeof execFileSyncPortable }} input */
 export async function downloadReleaseResumeArtifact(input) {
   const repository = requiredString(input.repository, 'artifact repository');
   if (!/^[\w.-]+\/[\w.-]+$/u.test(repository)) throw new Error('[release] invalid artifact repository');
@@ -204,7 +213,7 @@ export async function downloadReleaseResumeArtifact(input) {
     download(timeoutMs) {
       const descriptor = openSync(archivePath, 'w');
       try {
-        execFileSyncPortable('gh', ['api', `repos/${repository}/actions/artifacts/${input.artifactId}/zip`], {
+        (input.capture ?? execFileSyncPortable)('gh', ['api', `repos/${repository}/actions/artifacts/${input.artifactId}/zip`], {
           stdio: ['ignore', descriptor, 'pipe'], timeout: timeoutMs,
         });
       } finally {
@@ -221,6 +230,7 @@ export async function downloadReleaseResumeArtifact(input) {
  * @param {{
  *   originRun: unknown;
  *   artifacts: unknown;
+ *   rerun?: { id: number; attempt: number };
  *   expected: { repository: string; workflowPath: string; channel: string; sourceSha?: string; operationId?: string; statusArtifactName?: string };
  * }} input
  */
@@ -234,19 +244,29 @@ export function inspectReleaseResumeOrigin(input) {
   if (repository.full_name !== expectedRepository || headRepository.full_name !== expectedRepository) {
     throw new Error('[release] resume origin must belong to the expected repository and head repository');
   }
-  // Canonical release recovery also reads completed origins from the retired wrapper.
-  if (workflowPath !== expectedWorkflowPath && !(expectedWorkflowPath === '.github/workflows/release.yml'
-    && workflowPath === '.github/workflows/release-preview-and-production.yml')) {
+  // Historical origins translate here; callers never broaden the expected workflow.
+  const historicalOrigin = expectedWorkflowPath === '.github/workflows/release.yml'
+    && ((workflowPath === '.github/workflows/release-preview-and-production.yml' && ['preview', 'production'].includes(input.expected.channel))
+      || (workflowPath === '.github/workflows/nightly-dev.yml' && input.expected.channel === 'dev'));
+  if (workflowPath !== expectedWorkflowPath && !historicalOrigin) {
     throw new Error(`[release] resume origin workflow path does not match ${expectedWorkflowPath}`);
   }
   const allowedEvents = RESUMABLE_WORKFLOW_EVENTS.get(workflowPath);
   if (!allowedEvents || !allowedEvents.has(requiredString(run.event, 'resume origin event'))) {
     throw new Error('[release] resume origin event is not supported for the expected workflow');
   }
-  if (!TRUSTED_RELEASE_CONTROL_BRANCHES.has(requiredString(run.head_branch, 'resume origin control branch'))) {
+  if ((workflowPath === '.github/workflows/release.yml' && run.event === 'schedule' && input.expected.channel !== 'dev')
+    || (workflowPath === '.github/workflows/nightly-dev.yml' && input.expected.channel !== 'dev')) {
+    throw new Error('[release] resume origin event and channel do not match the scheduled dev release contract');
+  }
+  if (!RELEASE_CONTROL_BRANCHES.includes(requiredString(run.head_branch, 'resume origin control branch'))) {
     throw new Error('[release] resume origin control branch is not trusted');
   }
-  if (run.status !== 'completed') {
+  const rerun = input.rerun;
+  const isCurrentRetry = rerun && Number.isSafeInteger(rerun.attempt) && rerun.attempt > 1
+    && run.status === 'in_progress' && workflowPath === '.github/workflows/release.yml'
+    && run.id === rerun.id && run.run_attempt === rerun.attempt;
+  if (run.status !== 'completed' && !isCurrentRetry) {
     throw new Error('[release] resume origin run must be completed');
   }
   if (!Number.isSafeInteger(run.id) || Number(run.id) < 1) {
@@ -268,16 +288,20 @@ export function inspectReleaseResumeOrigin(input) {
         ? 'happier-release-status-preview' : 'happier-release-status';
     } else {
       const scoped = workflowPath === '.github/workflows/release.yml'
-        && artifacts.some(artifact => ['happier-release-status-preview', 'happier-release-status-production'].includes(String(artifact.name)));
+        && (input.expected.channel === 'dev' || artifacts.some(artifact => ['happier-release-status-dev', 'happier-release-status-preview', 'happier-release-status-production'].includes(String(artifact.name))));
       if (scoped && artifacts.some(artifact => artifact.name === 'happier-release-status')) {
         throw new Error('[release] resume status artifact topology is ambiguous');
       }
       statusArtifactName = scoped ? `happier-release-status-${input.expected.channel}` : 'happier-release-status';
     }
   }
-  if (statusArtifactName !== 'happier-release-status'
-    && (!['preview', 'production'].includes(input.expected.channel)
-      || statusArtifactName !== `happier-release-status-${input.expected.channel}`)) {
+  const graphArtifact = workflowPath === '.github/workflows/release.yml'
+    && statusArtifactName === `cli-release-operation-${input.expected.channel}`
+    && ['dev', 'production'].includes(input.expected.channel);
+  if (!graphArtifact && ((workflowPath === '.github/workflows/release.yml' && input.expected.channel === 'dev' && statusArtifactName !== 'happier-release-status-dev')
+    || (statusArtifactName !== 'happier-release-status'
+    && (!['dev', 'preview', 'production'].includes(input.expected.channel)
+      || statusArtifactName !== `happier-release-status-${input.expected.channel}`)))) {
     throw new Error('[release] resume status artifact name must match the requested channel');
   }
   const matches = artifacts.filter(artifact => artifact.name === statusArtifactName);
@@ -302,42 +326,95 @@ export function inspectReleaseResumeOrigin(input) {
  *   expected: { repository: string; workflowPath: string; channel: string; sourceSha?: string; operationId?: string; statusArtifactName?: string };
  * }} input
  */
-export function resolveReleaseResume(input) {
-  const inspected = inspectReleaseResumeOrigin(input);
-  const downloadedDigest = requiredString(input.downloadedDigest, 'downloaded status digest').toLowerCase();
-  if (downloadedDigest !== inspected.artifactDigest) {
-    throw new Error('[release] downloaded resume status artifact digest does not match GitHub metadata');
-  }
-  const status = asRecord(input.status, 'resume status');
+function resolveOperationResume({ status: value, expected }) {
+  const status = asRecord(value, 'resume status');
   if (status.schemaVersion !== 1 || status.kind !== 'happier.release-status.v1') {
     throw new Error('[release] resume status uses an unsupported schema');
   }
-  if (status.channel !== input.expected.channel) {
+  const run = asRecord(status.run, 'local resume origin');
+  const operationId = requiredString(status.operationId, 'resume status operation');
+  const sourceSha = requiredSha(status.sourceSha, 'resume status source SHA');
+  const { controlSha, ciRunId } = normalizeReleaseExecution(run);
+  if ((run.origin === 'local' ? run.name !== operationId : typeof run.id !== 'number') || operationId !== expected.operationId
+      || status.channel !== expected.channel || (expected.sourceSha && sourceSha !== expected.sourceSha)
+      || (expected.controlSha && controlSha !== expected.controlSha)
+      || (expected.ciRunId && ciRunId !== expected.ciRunId)) {
+    throw new Error('[release] local resume origin does not match the admitted release operation');
+  }
+  if (!Array.isArray(status.surfaces)) throw new Error('[release] resume status surfaces must be an array');
+  const observed = Object.create(null);
+  const completed = Object.create(null);
+  const hostedRuns = Object.create(null);
+  for (const surface of status.surfaces) {
+    const id = requiredString(surface.id, 'resume node ID');
+    if (Object.hasOwn(observed, id)) throw new Error(`[release] duplicate node in local status: ${id}`);
+    const identity = asRecord(surface.identity ?? {}, 'resume node identity');
+    observed[id] = { result: surface.result, identity };
+    if (surface.result === 'success' || surface.result === 'accepted') {
+      completed[id] = identity;
+    } else if (surface.result === 'pending' && identity.hostedRun !== undefined) {
+      const hostedRun = asRecord(identity.hostedRun, 'resume hosted run');
+      if (!Number.isSafeInteger(hostedRun.id) || Number(hostedRun.id) < 1
+        || hostedRun.url !== `https://github.com/${expected.repository}/actions/runs/${hostedRun.id}`) {
+        throw new Error('[release] resume node has an invalid hosted run URL');
+      }
+      hostedRuns[id] = hostedRun;
+    }
+  }
+  const verificationRisks = status.verificationRisks === undefined ? undefined : parseReleaseVerificationRisks(status.verificationRisks);
+  return { sourceSha, controlSha, ciRunId, verificationRisks, nodeIds: Object.keys(observed), completed, hostedRuns, observed };
+}
+
+function validateHostedResumeStatus(value, run, expected) {
+  const status = asRecord(value, 'resume status');
+  if (status.schemaVersion !== 1 || status.kind !== 'happier.release-status.v1') {
+    throw new Error('[release] resume status uses an unsupported schema');
+  }
+  if (status.channel !== expected.channel) {
     throw new Error('[release] resume status channel does not match the requested channel');
   }
   const statusSourceSha = requiredSha(status.sourceSha, 'resume status source SHA');
-  if (input.expected.sourceSha && statusSourceSha !== requiredSha(input.expected.sourceSha, 'expected source SHA')) {
+  if (expected.sourceSha && statusSourceSha !== requiredSha(expected.sourceSha, 'expected source SHA')) {
     throw new Error('[release] resume status source SHA does not match the authorized source SHA');
   }
   const statusRun = asRecord(status.run, 'resume status run');
-  const originRun = asRecord(input.originRun, 'origin run');
+  const originRun = asRecord(run, 'origin run');
   if (statusRun.id !== originRun.id || statusRun.url !== originRun.html_url) {
     throw new Error('[release] resume status run identity does not match the origin run');
   }
   const statusOperationId = status.operationId === undefined ? '' : requiredString(status.operationId, 'resume status operation');
-  const expectedOperationId = input.expected.operationId ?? '';
+  const expectedOperationId = expected.operationId ?? '';
   if (statusOperationId !== expectedOperationId) {
     throw new Error('[release] resume status operation does not match the requested operation');
   }
   if (!Array.isArray(status.surfaces)) {
     throw new Error('[release] resume status surfaces must be an array');
   }
+  return { status, statusSourceSha, originRun, expectedOperationId };
+}
+
+export function resolveReleaseResume(input) {
+  if (input.operationOrigin === true) return resolveOperationResume(input);
+  const inspected = inspectReleaseResumeOrigin(input);
+  const legacyNightly = inspected.workflowPath === '.github/workflows/nightly-dev.yml';
+  const devDelivery = input.expected.channel === 'dev';
+  const requestedSurfaces = devDelivery
+    ? new Map([...RESUMABLE_REQUESTED_SURFACES, ['ui_mobile', 'uiMobile'], ['ui_desktop', 'uiDesktop']])
+    : RESUMABLE_REQUESTED_SURFACES;
+  const downloadedDigest = requiredString(input.downloadedDigest, 'downloaded status digest').toLowerCase();
+  if (downloadedDigest !== inspected.artifactDigest) {
+    throw new Error('[release] downloaded resume status artifact digest does not match GitHub metadata');
+  }
+  const { status, statusSourceSha, originRun, expectedOperationId } = validateHostedResumeStatus(input.status, input.originRun, input.expected);
+  /** @type {number | undefined} */
+  let desktopOriginRunId;
 
   /** @type {Record<'cli' | 'stack' | 'server' | 'ui-web', string>} */
   const versions = { cli: '', stack: '', server: '', 'ui-web': '' };
-  /** @type {Record<'deployDocs' | 'deployServer' | 'deployUi' | 'deployWebsite' | 'docker' | 'npm', boolean>} */
-  const requested = { deployDocs: false, deployServer: false, deployUi: false, deployWebsite: false, docker: false, npm: false };
-  /** @type {Record<'cliRolling' | 'deployDocs' | 'deployServer' | 'deployUi' | 'deployWebsite' | 'docker' | 'npm' | 'serverRolling' | 'stackRolling' | 'uiWebRolling', boolean>} */
+  /** @type {Record<'deployDocs' | 'deployServer' | 'deployUi' | 'deployWebsite' | 'docker' | 'npm', boolean> & { uiMobile?: boolean; uiDesktop?: boolean }} */
+  const requested = { deployDocs: false, deployServer: false, deployUi: false, deployWebsite: false, docker: false, npm: false,
+    ...(devDelivery ? { uiMobile: false, uiDesktop: false } : {}) };
+  /** @type {Record<'cliRolling' | 'deployDocs' | 'deployServer' | 'deployUi' | 'deployWebsite' | 'docker' | 'npm' | 'serverRolling' | 'stackRolling' | 'uiWebRolling', boolean> & { uiMobile?: boolean; uiDesktop?: boolean }} */
   const completed = {
     cliRolling: false,
     deployDocs: false,
@@ -349,6 +426,7 @@ export function resolveReleaseResume(input) {
     serverRolling: false,
     stackRolling: false,
     uiWebRolling: false,
+    ...(devDelivery ? { uiMobile: false, uiDesktop: false } : {}),
   };
   const resumeInputs = {
     deployUi: { deployWeb: false, expoAction: 'none', desktopMode: 'none' },
@@ -358,16 +436,17 @@ export function resolveReleaseResume(input) {
   for (const [index, rawSurface] of status.surfaces.entries()) {
     const surface = asRecord(rawSurface, `resume status surface ${index}`);
     const surfaceId = requiredString(surface.id, `resume status surface ${index} id`);
-    if (surfaceId === 'ui_desktop' && input.expected.workflowPath === '.github/workflows/nightly-dev.yml') {
+    if (surfaceId === 'ui_desktop' && devDelivery && surface.requested === true) {
       const identity = asRecord(surface.identity, 'desktop candidate identity');
       if (identity.candidateOriginRunId !== undefined) {
         if (!Number.isSafeInteger(identity.candidateOriginRunId) || Number(identity.candidateOriginRunId) < 1) {
           throw new Error('[release] desktop candidate origin run ID must be a positive safe integer');
         }
-        if (identity.candidateOriginRunId !== originRun.id) {
+        if (identity.candidateOriginRunId !== originRun.id && !(surface.state === 'published' && surface.result === 'accepted')) {
           throw new Error(`[release] resume the original desktop candidate run ${identity.candidateOriginRunId}; chained desktop recovery is not supported`);
         }
       }
+      desktopOriginRunId = Number(identity.candidateOriginRunId ?? originRun.id);
     }
     const verifiedCompletionKey = RESUMABLE_VERIFIED_SURFACES.get(surfaceId);
     if (verifiedCompletionKey && surface.requested === true && surface.state === 'complete' && surface.result === 'success') {
@@ -380,9 +459,9 @@ export function resolveReleaseResume(input) {
       }
       completed[/** @type {'cliRolling' | 'serverRolling' | 'stackRolling' | 'uiWebRolling'} */ (verifiedCompletionKey)] = true;
     }
-    const requestKey = RESUMABLE_REQUESTED_SURFACES.get(surfaceId);
+    const requestKey = requestedSurfaces.get(surfaceId);
     if (requestKey) {
-      const typedRequestKey = /** @type {'deployDocs' | 'deployServer' | 'deployUi' | 'deployWebsite' | 'docker' | 'npm'} */ (requestKey);
+      const typedRequestKey = /** @type {'deployDocs' | 'deployServer' | 'deployUi' | 'deployWebsite' | 'docker' | 'npm' | 'uiMobile' | 'uiDesktop'} */ (requestKey);
       if (seenRequestedSurfaces.has(surfaceId)) {
         throw new Error(`[release] duplicate resumable requested surface: ${surfaceId}`);
       }
@@ -408,7 +487,9 @@ export function resolveReleaseResume(input) {
       }
       if (surface.requested && surfaceId === 'npm') {
         try {
-          const identity = asRecord(surface.identity, 'requested npm identity');
+          const serializedIdentity = asRecord(surface.identity, 'requested npm identity');
+          // The retired nightly workflow selected only CLI npm and did not serialize these inputs.
+          const identity = legacyNightly ? { publishCli: true, publishStack: false, publishServer: false, ...serializedIdentity } : serializedIdentity;
           if (requiredSha(identity.sourceSha, 'requested npm source SHA') !== statusSourceSha) {
             throw new Error('requested npm source SHA does not match the release');
           }
@@ -481,10 +562,11 @@ export function resolveReleaseResume(input) {
   }
   const validated = validateCandidateVersions({ channel: input.expected.channel, versions });
   if (!Object.values(validated.versions).some(Boolean)) {
-    throw new Error('[release] resume origin contains no verified immutable candidates to reuse');
+    if (!expectedOperationId) throw new Error('[release] resume origin contains no verified immutable candidates to reuse');
+    console.warn('[release] Resume origin has no built immutable candidates; starting a fresh run for the same prepared operation.');
   }
-  if (input.expected.workflowPath !== '.github/workflows/nightly-dev.yml') {
-    for (const surfaceId of RESUMABLE_REQUESTED_SURFACES.keys()) {
+  if (!legacyNightly) {
+    for (const surfaceId of requestedSurfaces.keys()) {
       if (!seenRequestedSurfaces.has(surfaceId)) {
         throw new Error(`[release] release resume status is missing requested surface: ${surfaceId}`);
       }
@@ -492,155 +574,205 @@ export function resolveReleaseResume(input) {
   }
   return {
     sourceSha: statusSourceSha,
+    // Older release status artifacts omitted the admitted risks. Preserve their conservative
+    // recovery behavior; snapshots from new runs retain both true and false decisions.
+    verificationRisks: (() => {
+      const admission = status.surfaces.find(surface => surface?.id === 'immutable_candidate_verification');
+      const snapshot = admission?.identity?.verificationRisks;
+      return snapshot === undefined
+        ? Object.fromEntries(RELEASE_VERIFICATION_RISK_IDS.map(id => [id, true]))
+        : parseReleaseVerificationRisks(snapshot);
+    })(),
     uiCompleted: resolveUiFlowCompletion(input.jobs, {
       runId: Number(originRun.id), workflowSha: inspected.workflowSha, sourceSha: statusSourceSha,
       expectedSourceSha: input.expected.sourceSha, operationId: expectedOperationId, workflowPath: inspected.workflowPath,
       channel: input.expected.channel, statusArtifactName: inspected.statusArtifactName, requested: requested.deployUi, expoAction: resumeInputs.deployUi.expoAction,
     }),
-    ...(input.expected.workflowPath === '.github/workflows/nightly-dev.yml' || (requested.deployUi && resumeInputs.deployUi.desktopMode !== 'none')
+    ...(desktopOriginRunId === undefined ? {} : { desktopOriginRunId }),
+    ...((legacyNightly || requested.uiDesktop || (requested.deployUi && resumeInputs.deployUi.desktopMode !== 'none')) && !completed.uiDesktop
       ? { desktop: resolveDesktopArtifacts(input.artifacts, originRun, inspected.workflowSha, input.expected.channel,
-        input.expected.workflowPath === '.github/workflows/nightly-dev.yml') } : {}),
+        legacyNightly) } : {}),
     versions: validated.versions,
     requested,
     completed,
-    ...(input.expected.workflowPath !== '.github/workflows/nightly-dev.yml' ? { resumeInputs } : {}),
+    ...(!legacyNightly || input.expected.workflowPath === '.github/workflows/release.yml' ? { resumeInputs } : {}),
   };
+}
+
+/**
+ * Read the runner checkpoint only from the admitted GitHub release origin.
+ * A missing graph artifact on a historical run leaves legacy resume in charge.
+ */
+export async function readHostedReleaseOperationStatus({ repository, channel, runId, rerun, capture = execFileSyncPortable, originRun, artifacts }) {
+  if (!/^[\w.-]+\/[\w.-]+$/u.test(repository) || !/^[1-9][0-9]*$/u.test(String(runId))) {
+    throw new Error('[release] invalid hosted operation origin');
+  }
+  const base = `repos/${repository}/actions/runs/${runId}`;
+  const api = (path, args = []) => JSON.parse(String(capture('gh', ['api', path, ...args], { encoding: 'utf8' })));
+  artifacts ??= api(`${base}/artifacts?per_page=100`, ['--paginate', '--slurp']);
+  const statusArtifactName = `cli-release-operation-${channel}`;
+  if (!flattenArtifacts(artifacts).some((artifact) => artifact.name === statusArtifactName)) return null;
+
+  originRun ??= api(base);
+  const { artifactId, artifactDigest, workflowSha } = inspectReleaseResumeOrigin({ originRun, artifacts, rerun, expected: {
+    repository, channel, statusArtifactName, workflowPath: '.github/workflows/release.yml',
+  } });
+  const dir = await mkdtemp(join(tmpdir(), 'happier-release-resume-'));
+  try {
+    const archivePath = join(dir, 'status.zip');
+    await downloadReleaseResumeArtifact({ repository, artifactId, digest: artifactDigest, archivePath, capture });
+    const status = JSON.parse(String(capture('unzip', ['-p', archivePath, 'release-status.json'], { encoding: 'utf8' })));
+    if (status.run?.id !== originRun.id || status.run?.url !== originRun.html_url || status.run?.controlSha !== workflowSha) {
+      throw new Error('[release] operation checkpoint does not match the hosted origin');
+    }
+    return status;
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch((error) => console.warn(`[release] resume cleanup: ${error.message}`));
+  }
+}
+
+/** Select the graph checkpoint first, including on an origin cancelled before aggregate status. */
+export async function readHostedReleaseResume({ repository, channel, runId, sourceSha, operationId,
+  capture = execFileSyncPortable }) {
+  if (!/^[\w.-]+\/[\w.-]+$/u.test(repository) || !/^[1-9][0-9]*$/u.test(String(runId))) {
+    throw new Error('[release] invalid hosted operation origin');
+  }
+  const route = `repos/${repository}/actions/runs/${runId}`;
+  const api = (path, paginate = false) => JSON.parse(String(capture('gh', ['api', path,
+    ...(paginate ? ['--paginate', '--slurp'] : [])], { encoding: 'utf8' })));
+  const originRun = api(route);
+  const artifacts = api(`${route}/artifacts?per_page=100`, true);
+  const graph = await readHostedReleaseOperationStatus({ repository, channel, runId, originRun, artifacts, capture });
+  if (graph) {
+    // During the migration the aggregate retained evidence for products not yet
+    // in the graph. Use that historical record when it is available, unless
+    // the checkpoint is from the final graph.
+    const hasAggregate = flattenArtifacts(artifacts).some((artifact) =>
+      ['happier-release-status', `happier-release-status-${channel}`].includes(artifact.name));
+    const ids = new Set(graph.surfaces.map(({ id }) => id));
+    const hasTail = channel === 'production' ? ids.has('terminal:main') && ids.has('terminal:latest') : ids.has('terminal:verify');
+    // Empty graphs and non-production operations without rolling references
+    // have no tail to verify. Final-graph checkpoints carry risks directly.
+    const hasNoTailWork = graph.verificationRisks !== undefined
+      && (ids.size === 0 || channel !== 'production' && ![...ids].some((id) => id.endsWith(':promote') || id === 'mobile:publish-apk'));
+    if (hasTail || hasNoTailWork) return { graph };
+    if (!hasAggregate) throw new Error(`[release] origin run ${runId} has a pre-cutover checkpoint without the release tail or historical aggregate`);
+  }
+
+  const expected = { repository, channel, sourceSha, operationId, workflowPath: '.github/workflows/release.yml' };
+  const inspected = inspectReleaseResumeOrigin({ originRun, artifacts, expected });
+  const dir = await mkdtemp(join(tmpdir(), 'happier-legacy-release-resume-'));
+  try {
+    const archivePath = join(dir, 'status.zip');
+    await downloadReleaseResumeArtifact({ repository, artifactId: inspected.artifactId,
+      digest: inspected.artifactDigest, archivePath, capture });
+    const status = JSON.parse(String(capture('unzip', ['-p', archivePath, 'release-status.json'], { encoding: 'utf8' })));
+    if (!graph && operationId && status?.terminal === 'failed' && status.surfaces?.length === 1
+        && status.surfaces[0]?.id === 'source_ci_admission') {
+      validateHostedResumeStatus(status, originRun, expected);
+      return {};
+    }
+    const jobs = api(`${route}/jobs?filter=latest&per_page=50`, true);
+    return { legacy: resolveReleaseResume({ originRun, artifacts, status, jobs,
+      downloadedDigest: inspected.artifactDigest, expected,
+      ...readLegacyReleaseCandidateEvidence(status, expected, capture),
+    }) };
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch((error) => console.warn(`[release] resume cleanup: ${error.message}`));
+  }
+}
+
+function readLegacyReleaseCandidateEvidence(status, expected, capture = execFileSyncPortable) {
+  if (!Array.isArray(status?.surfaces) || !status.surfaces.some(legacyPublishedCandidate)) return {};
+  const api = (path, query) => String(capture('gh', ['api', '--paginate',
+    `repos/${expected.repository}/${path}`, '--jq', `${query} | @json`], { encoding: 'utf8' }))
+    .trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
+  const sourceSha = requiredSha(status.sourceSha, 'resume status source SHA');
+  return {
+    publishedReleases: api('releases?per_page=100', '.[] | {tag_name, draft}'),
+    tagRefs: api('git/matching-refs/tags/', `.[] | select(.object.type == "commit" and .object.sha == "${sourceSha}") | {ref, object: {type: .object.type, sha: .object.sha}}`),
+  };
+}
+
+/**
+ * Discover the most recent proven production store-build source for each platform.
+ * The graph checkpoint records native completion independently of short-lived native archives.
+ * @param {{ repository: string; capture?: typeof execFileSyncPortable }} input
+ * @returns {Promise<{ android: { sourceSha: string; runId: number }; ios: { sourceSha: string; runId: number } }>}
+ */
+export async function resolveLatestProductionNativeBuildSources({ repository, capture = execFileSyncPortable }) {
+  /** @type {Partial<Record<'android' | 'ios', { sourceSha: string; runId: number }>>} */
+  const sources = {};
+  const platforms = /** @type {const} */ (['android', 'ios']);
+  try {
+    if (!/^[\w.-]+\/[\w.-]+$/u.test(repository)) throw new Error('invalid native baseline repository');
+    const api = (endpoint, paginate = false) => JSON.parse(String(capture('gh',
+      ['api', endpoint, ...(paginate ? ['--paginate', '--slurp'] : [])], { encoding: 'utf8', maxBuffer: Infinity })));
+    for (let page = 1; ; page += 1) {
+      const response = asRecord(api(`repos/${repository}/actions/workflows/release.yml/runs?status=completed&per_page=100&page=${page}`), 'native baseline history');
+      if (!Array.isArray(response.workflow_runs)) throw new Error('native baseline history must contain workflow_runs');
+      if (response.workflow_runs.length === 0) break;
+      for (const rawRun of response.workflow_runs) {
+        const run = asRecord(rawRun, 'native baseline run');
+        if (!Number.isSafeInteger(run.id) || Number(run.id) < 1) throw new Error('invalid native baseline run ID');
+        const runId = Number(run.id);
+        if (String(run.display_title ?? '').startsWith('RELEASE node (')) continue;
+        const artifacts = api(`repos/${repository}/actions/runs/${runId}/artifacts?per_page=100`, true);
+        const graph = await readHostedReleaseOperationStatus({ repository, channel: 'production', runId, capture, originRun: run, artifacts });
+        if (graph) {
+          const sourceSha = requiredSha(graph.sourceSha, 'native baseline source SHA');
+          if (graph.channel !== 'production') throw new Error('native baseline checkpoint channel mismatch');
+          for (const platform of platforms) {
+            const delivered = ['build', 'submit'].every((phase) => {
+              const surface = graph.surfaces.find(({ id }) => id === `mobile:${phase}-${platform}`);
+              return surface?.requested && surface.state === 'complete'
+                && surface.identity?.sourceSha === sourceSha && surface.identity.skipped !== true;
+            });
+            if (!sources[platform] && delivered) {
+              sources[platform] = { sourceSha, runId };
+            }
+          }
+          if (sources.android && sources.ios) return { android: sources.android, ios: sources.ios };
+          // U1 and U2 emitted graph checkpoints alongside legacy native jobs.
+          if (graph.surfaces.some(({ id }) => id.startsWith('mobile:'))) continue;
+        }
+        const jobs = api(`repos/${repository}/actions/runs/${runId}/jobs?per_page=100`, true);
+        const names = jobs.flatMap(page => page.jobs).filter(job => job.conclusion === 'success').map(job => String(job.name));
+        const pending = platforms.filter(platform => !sources[platform]
+          && names.some(name => name.startsWith('Release production channel / ') && name.endsWith(` / Build (${platform})`)));
+        if (pending.length === 0) continue;
+        const expected = { repository, workflowPath: '.github/workflows/release.yml', channel: 'production' };
+        const inspected = inspectReleaseResumeOrigin({ originRun: run, artifacts, expected });
+        const root = await mkdtemp(join(tmpdir(), 'happier-native-baseline-'));
+        try {
+          const archivePath = join(root, 'status.zip');
+          await downloadReleaseResumeArtifact({ repository, artifactId: inspected.artifactId,
+            digest: inspected.artifactDigest, archivePath, capture });
+          const status = asRecord(JSON.parse(String(capture('unzip', ['-p', archivePath, 'release-status.json'],
+            { encoding: 'utf8' }))), 'native baseline status');
+          const resolved = resolveReleaseResume({ originRun: run, artifacts, status, jobs,
+            downloadedDigest: inspected.artifactDigest,
+            expected: { ...expected, sourceSha: requiredSha(status.sourceSha, 'native baseline source SHA'),
+              operationId: requiredString(status.operationId, 'native baseline operation ID') } });
+          if (!selectsMobileSubmit(resolved.resumeInputs?.deployUi.expoAction)) continue;
+          for (const platform of pending) {
+            if (resolved.uiCompleted[platform === 'android' ? 'nativeAndroid' : 'nativeIos']) {
+              sources[platform] = { sourceSha: resolved.sourceSha, runId };
+            }
+          }
+        } finally {
+          await rm(root, { recursive: true, force: true }).catch(error => {
+            console.warn(`[release] Native baseline temporary cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+          });
+        }
+        if (sources.android && sources.ios) return { android: sources.android, ios: sources.ios };
+      }
+    }
+    throw new Error(`No completed production native build source proof for ${platforms.filter(platform => !sources[platform]).join(', ')}`);
+  } catch (cause) {
+    throw Object.assign(new Error(`[release] Native baseline unavailable: ${cause instanceof Error ? cause.message : String(cause)}`, { cause }),
+      { code: 'HOTFIX_NATIVE_BASELINE_UNAVAILABLE' });
+  }
 }
 
 /** @param {string} path */
-async function readJson(path) {
-  return JSON.parse(await readFile(path, 'utf8'));
-}
-
-/** @param {string} path @param {Record<string, string | number | boolean>} outputs */
-async function writeOutputs(path, outputs) {
-  const lines = Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join('');
-  await appendFile(path, lines, 'utf8');
-}
-
-/** @param {string[]} [argv] */
-export async function main(argv = process.argv.slice(2)) {
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      mode: { type: 'string' },
-      'artifact-id': { type: 'string' },
-      'artifact-digest': { type: 'string' },
-      'archive-path': { type: 'string' },
-      'origin-run-json': { type: 'string' },
-      'artifacts-json': { type: 'string' },
-      'status-json': { type: 'string' },
-      'jobs-json': { type: 'string' },
-      'downloaded-digest': { type: 'string', default: '' },
-      'expected-repository': { type: 'string' },
-      'expected-workflow': { type: 'string' },
-      'expected-channel': { type: 'string' },
-      'expected-source-sha': { type: 'string', default: '' },
-      'expected-operation-id': { type: 'string', default: '' },
-      'status-artifact-name': { type: 'string', default: '' },
-      'github-output': { type: 'string' },
-    },
-    allowPositionals: false,
-  });
-  const mode = String(values.mode ?? '');
-  if (mode === 'download') {
-    await downloadReleaseResumeArtifact({
-      repository: String(values['expected-repository'] ?? ''),
-      artifactId: Number(values['artifact-id']),
-      digest: String(values['artifact-digest'] ?? ''),
-      archivePath: String(values['archive-path'] ?? ''),
-    });
-    return;
-  }
-  const originRun = await readJson(String(values['origin-run-json'] ?? ''));
-  const artifacts = await readJson(String(values['artifacts-json'] ?? ''));
-  const expected = {
-    repository: String(values['expected-repository'] ?? ''),
-    workflowPath: String(values['expected-workflow'] ?? ''),
-    channel: String(values['expected-channel'] ?? ''),
-    sourceSha: String(values['expected-source-sha'] ?? ''),
-    operationId: String(values['expected-operation-id'] ?? ''),
-    statusArtifactName: String(values['status-artifact-name'] ?? ''),
-  };
-  const outputPath = String(values['github-output'] ?? '');
-  if (!outputPath) throw new Error('[release] --github-output is required');
-
-  if (mode === 'inspect') {
-    const inspected = inspectReleaseResumeOrigin({ originRun, artifacts, expected });
-    await writeOutputs(outputPath, {
-      artifact_digest: inspected.artifactDigest,
-      artifact_id: inspected.artifactId,
-      workflow_sha: inspected.workflowSha,
-    });
-    return inspected;
-  }
-  if (mode === 'resolve') {
-    const status = await readJson(String(values['status-json'] ?? ''));
-    let legacyEvidence = {};
-    if (Array.isArray(status?.surfaces) && status.surfaces.some(legacyPublishedCandidate)) {
-      const api = (path, query) => execFileSyncPortable('gh', ['api', '--paginate',
-        `repos/${expected.repository}/${path}`, '--jq', `${query} | @json`], { encoding: 'utf8' })
-        .trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
-      const sourceSha = requiredSha(status.sourceSha, 'resume status source SHA');
-      legacyEvidence = {
-        publishedReleases: api('releases?per_page=100', '.[] | {tag_name, draft}'),
-        tagRefs: api('git/matching-refs/tags/', `.[] | select(.object.type == "commit" and .object.sha == "${sourceSha}") | {ref, object: {type: .object.type, sha: .object.sha}}`),
-      };
-    }
-    const resolved = resolveReleaseResume({
-      originRun,
-      artifacts,
-      downloadedDigest: String(values['downloaded-digest'] ?? ''),
-      status,
-      ...legacyEvidence,
-      jobs: values['jobs-json'] ? await readJson(values['jobs-json']) : undefined,
-      expected,
-    });
-    await writeOutputs(outputPath, {
-      source_sha: resolved.sourceSha,
-      desktop_run_number: resolved.desktop?.runNumber ?? '',
-      desktop_artifacts: JSON.stringify(resolved.desktop?.artifacts ?? {}),
-      desktop_finalized_artifacts: JSON.stringify(resolved.desktop?.finalizedArtifacts ?? {}),
-      cli_version: resolved.versions.cli,
-      stack_version: resolved.versions.stack,
-      server_version: resolved.versions.server,
-      ui_web_version: resolved.versions['ui-web'],
-      deploy_docs_requested: resolved.requested.deployDocs,
-      deploy_server_requested: resolved.requested.deployServer,
-      deploy_ui_requested: resolved.requested.deployUi,
-      deploy_website_requested: resolved.requested.deployWebsite,
-      docker_requested: resolved.requested.docker,
-      npm_requested: resolved.requested.npm,
-      deploy_docs_complete: resolved.completed.deployDocs,
-      deploy_server_complete: resolved.completed.deployServer,
-      deploy_ui_complete: resolved.completed.deployUi,
-      ui_ota_complete: resolved.uiCompleted.ota,
-      ui_native_ios_complete: resolved.uiCompleted.nativeIos,
-      ui_native_android_complete: resolved.uiCompleted.nativeAndroid,
-      ui_apk_complete: resolved.uiCompleted.apk,
-      deploy_website_complete: resolved.completed.deployWebsite,
-      docker_complete: resolved.completed.docker,
-      npm_complete: resolved.completed.npm,
-      cli_rolling_complete: resolved.completed.cliRolling,
-      stack_rolling_complete: resolved.completed.stackRolling,
-      server_rolling_complete: resolved.completed.serverRolling,
-      ui_web_rolling_complete: resolved.completed.uiWebRolling,
-      deploy_ui_web_requested: resolved.resumeInputs?.deployUi.deployWeb ?? false,
-      deploy_ui_expo_action: resolved.resumeInputs?.deployUi.expoAction ?? 'none',
-      deploy_ui_desktop_mode: resolved.resumeInputs?.deployUi.desktopMode ?? 'none',
-      npm_publish_cli_requested: resolved.resumeInputs?.npm.publishCli ?? false,
-      npm_publish_stack_requested: resolved.resumeInputs?.npm.publishStack ?? false,
-      npm_publish_server_requested: resolved.resumeInputs?.npm.publishServer ?? false,
-    });
-    return resolved;
-  }
-  throw new Error('[release] --mode must be inspect, resolve, or download');
-}
-
-const isMain = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url;
-if (isMain) {
-  main().catch((error) => {
-    console.error(error instanceof Error ? error.message : String(error));
-    process.exit(1);
-  });
-}

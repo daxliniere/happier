@@ -13,7 +13,6 @@ import {
   type ConnectedServiceCredentialRevisionV1,
   type ConnectedServiceId,
   type ConnectedServiceUsageSourceV1,
-  type ProviderAccountUsageRecordKeyV1,
   type ProviderAccountUsageSnapshotV1,
   type ConnectedServiceQuotaRecoveryCreditConsumeReceiptV1,
   type ConnectedServiceQuotaSnapshotV1,
@@ -27,6 +26,7 @@ import {
   resolveConnectedServiceAccountMode,
   type ConnectedServiceAccountMode,
 } from '@/cloud/connectedServices/resolveConnectedServiceAccountMode';
+import type { ProviderAccountUsageApi } from '../../accountUsage/persistence';
 import {
   createKeyedBackoffTracker,
 } from '@/api/connection/scheduling';
@@ -170,7 +170,7 @@ export type QuotaApi = Partial<Pick<ApiClient, 'listConnectedServiceAuthGroups' 
         content: Readonly<{ t: 'plain'; v: ConnectedServiceCredentialRecordV1 }>;
       }>
   >;
-  listConnectedServiceProfiles?: (args: Readonly<{ serviceId: ConnectedServiceId }>) => Promise<
+  listConnectedServiceProfiles?: (args: Readonly<Parameters<ApiClient['listConnectedServiceProfiles']>[0]>) => Promise<
     Readonly<{
       serviceId: ConnectedServiceId;
       profiles: ReadonlyArray<
@@ -181,19 +181,8 @@ export type QuotaApi = Partial<Pick<ApiClient, 'listConnectedServiceAuthGroups' 
       >;
     }>
   >;
-  registerProviderAccountUsageSnapshotSealed?: (args: Readonly<{
-    recordId: string;
-    recordKey: ProviderAccountUsageRecordKeyV1;
-    source?: ConnectedServiceUsageSourceV1;
-    sealed: Readonly<{ format: 'account_scoped_v1'; ciphertext: string }>;
-    metadata: Readonly<{ fetchedAt: number; staleAfterMs: number; status: 'ok' | 'unavailable' | 'estimated' | 'error'; materialFingerprint?: string; refreshErrorAt?: number }>;
-  }>) => Promise<void>;
-  registerProviderAccountUsageSnapshotPlain?: (args: Readonly<{
-    recordId: string;
-    source?: ConnectedServiceUsageSourceV1;
-    content: Readonly<{ t: 'plain'; v: ProviderAccountUsageSnapshotV1 }>;
-    metadata: Readonly<{ fetchedAt: number; staleAfterMs: number; status: 'ok' | 'unavailable' | 'estimated' | 'error'; materialFingerprint?: string }>;
-  }>) => Promise<void>;
+  registerProviderAccountUsageSnapshotSealed?: ProviderAccountUsageApi['registerProviderAccountUsageSnapshotSealed'];
+  registerProviderAccountUsageSnapshotPlain?: ProviderAccountUsageApi['registerProviderAccountUsageSnapshotPlain'];
   acquireConnectedServiceRefreshLease?: (args: Readonly<{
     serviceId: ConnectedServiceId;
     profileId: string;
@@ -207,12 +196,14 @@ export type QuotaApi = Partial<Pick<ApiClient, 'listConnectedServiceAuthGroups' 
     profileId: string;
     health: ConnectedServiceCredentialHealthV1;
     expectedCredentialRevision?: string;
+    signal?: AbortSignal;
   }>) => Promise<unknown>;
   getConnectedServiceAuthGroup?: (args: Readonly<{
     serviceId: ConnectedServiceId;
     groupId: string;
     signal?: AbortSignal;
   }>) => Promise<ConnectedServiceAuthGroupV1 | null>;
+  listConnectedServiceAuthGroups?: (args: Readonly<{ serviceId: ConnectedServiceId }>) => Promise<readonly ConnectedServiceAuthGroupV1[]>;
   updateConnectedServiceAuthGroupRuntimeState?: (args: Readonly<{
     serviceId: ConnectedServiceId;
     groupId: string;
@@ -231,11 +222,15 @@ export type ResolvedQuotaCredential = Readonly<{
   storageMode: ResolvedQuotaStorageMode;
   record: ConnectedServiceCredentialRecordV1 | null;
   credentialRevision: ConnectedServiceCredentialRevisionV1 | null;
+  reauthRequired?: boolean;
+  reauthCredentialRevision?: ConnectedServiceCredentialRevisionV1 | null;
+  reauthFallbackRecord?: ConnectedServiceCredentialRecordV1 | null;
 }>;
 export type ResolvedExistingQuotaSnapshot = Readonly<{
   storageMode: ResolvedQuotaStorageMode;
   existing: ExistingQuotaSnapshotResponse;
   credential?: ResolvedQuotaCredential;
+  manualRefreshRequestedAt?: number;
   preopenedSnapshot?: ConnectedServiceQuotaSnapshotV1;
   verifiedCredentialFingerprint?: string | null;
 }>;
@@ -588,6 +583,8 @@ export function deriveQuotaSnapshotStatus(snapshot: ConnectedServiceQuotaSnapsho
 export type FailureState = Readonly<{
   consecutiveFailures: number;
   nextAllowedAt: number;
+  /** Background polling stopped at the backoff cap; resumes on the account's next use or a forced refresh. */
+  suspended?: true;
   inconclusiveRefreshProbeCount?: number;
 }>;
 
@@ -597,6 +594,8 @@ export type RefreshConnectedServiceCredentialForQuota = (input: Readonly<{
   profileId: string;
   force: boolean;
   reason: CredentialRefreshReason;
+  bypassRetryBackoff?: boolean;
+  expectedCredentialRevision?: ConnectedServiceCredentialRevisionV1;
 }>) => Promise<ConnectedServiceQuotaCredentialRefreshOutcome | null>;
 
 export type AccountUsageStoreForQuotaPolicy = Pick<
@@ -657,13 +656,14 @@ export function isTerminalQuotaAuthFailure(error: unknown): boolean {
 
 export function shouldProbeCredentialRefreshForQuotaFailure(
   error: unknown,
-  options: Readonly<{ consecutiveFailures: number }>,
+  options: Readonly<{ consecutiveFailures: number; credentialExpired?: boolean }>,
 ): boolean {
   const record = isRecord(error) ? error : null;
   if (!record) return false;
   if (record.reconnectRequired === true) return true;
   if (record.status === 403) return true;
   if (record.status === 401 || record.quotaFetchErrorCode === 'auth_failure') {
+    if (options.credentialExpired === true) return true;
     return options.consecutiveFailures >= QUOTA_AUTH_FAILURE_REAUTH_CONSECUTIVE_FAILURES;
   }
   return false;

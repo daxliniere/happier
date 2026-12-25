@@ -14,7 +14,7 @@ import { ToolTimelineRow } from '@/components/tools/shell/views/ToolTimelineRow'
 import { buildMessageRouteId, resolveMessageRouteIdForDisplay } from '@/sync/domains/messages/messageRouteIds';
 import { sync } from '@/sync/sync';
 import { Option, type OptionLongPressHandler } from '@/components/markdown/MarkdownView';
-import { MarkdownOptionsHiddenContext } from '@/components/markdown/MarkdownBlockView';
+import { MarkdownInteractiveOptionsFrameContext, MarkdownOptionsHiddenContext, type MarkdownInteractiveOptionsFrame } from '@/components/markdown/MarkdownBlockView';
 import { useTranscriptReplyOptions } from './TranscriptReplyOptionsContext';
 import { isCommittedMessageDiscarded } from "@/utils/sessions/discardedCommittedMessages";
 import { shouldShowTranscriptRowActions, shouldShowTranscriptRowPinAction } from '@/components/sessions/transcript/messageCopyVisibility';
@@ -103,7 +103,9 @@ import {
   deriveTranscriptInteractionFromSession,
   type TranscriptInteraction,
 } from '@/utils/sessions/deriveTranscriptInteraction';
-import { useSessionInteractionSource, useSessionReferenceTarget } from '@/sync/domains/state/storage';
+import { useIsFollowedByUserTextMessage, useSessionInteractionSource, useSessionReferenceTarget } from '@/sync/domains/state/storage';
+import { TranscriptCollapsible } from '@/components/sessions/transcript/motion/TranscriptCollapsible';
+import { mayHaveSuggestedReplies } from '@/components/sessions/transcript/suggestedReplies';
 import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
 import { PressableSurface } from '@/components/ui/interaction/PressableSurface';
 import { getSessionDisplayTitle } from '@/utils/sessions/sessionUtils';
@@ -342,7 +344,7 @@ type MessageViewProps = {
   thinkingExpanded?: boolean;
   onThinkingExpandedChange?: (next: boolean) => void;
   /** Presentation-only count of adjacent thinking messages merged into this row; does not change content. */
-  thinkingGroupCount?: number;
+  thinkingGroupMessageIds?: readonly string[];
   getMessageById?: (id: string) => Message | null;
   rollbackAction?: TranscriptRollbackAction | null;
   messagePins?: readonly PersistedSessionMessagePinV1[];
@@ -424,7 +426,7 @@ export const MessageViewWithSessionCommon = React.memo(function MessageViewWithS
           activeThinkingMessageId={props.activeThinkingMessageId ?? null}
           thinkingExpanded={props.thinkingExpanded}
           onThinkingExpandedChange={props.onThinkingExpandedChange}
-          thinkingGroupCount={props.thinkingGroupCount}
+          thinkingGroupMessageIds={props.thinkingGroupMessageIds}
           getMessageById={props.getMessageById}
           rollbackAction={props.rollbackAction}
           messagePins={props.messagePins}
@@ -458,7 +460,7 @@ function RenderBlock(props: {
   activeThinkingMessageId: string | null;
   thinkingExpanded?: boolean;
   onThinkingExpandedChange?: (next: boolean) => void;
-  thinkingGroupCount?: number;
+  thinkingGroupMessageIds?: readonly string[];
   getMessageById?: (id: string) => Message | null;
   interaction: TranscriptInteraction;
   canFork: boolean;
@@ -514,7 +516,7 @@ function RenderBlock(props: {
           activeThinkingMessageId={props.activeThinkingMessageId}
           thinkingExpanded={props.thinkingExpanded}
           onThinkingExpandedChange={props.onThinkingExpandedChange}
-          thinkingGroupCount={props.thinkingGroupCount}
+          thinkingGroupMessageIds={props.thinkingGroupMessageIds}
           rollbackAction={props.rollbackAction}
           messagePins={props.messagePins}
           onToggleMessagePin={props.onToggleMessagePin}
@@ -560,6 +562,8 @@ function RenderBlock(props: {
             localId={props.message.localId}
             sessionId={props.sessionId}
             emphasis={props.eventEmphasis}
+            forkCommon={props.forkCommon}
+            isForkAllowed={props.isForkAllowed}
           />
         </TranscriptJumpAttention>
       );
@@ -1047,7 +1051,7 @@ function AgentTextBlock(props: {
   activeThinkingMessageId: string | null;
   thinkingExpanded?: boolean;
   onThinkingExpandedChange?: (next: boolean) => void;
-  thinkingGroupCount?: number;
+  thinkingGroupMessageIds?: readonly string[];
   rollbackAction?: TranscriptRollbackAction | null;
   messagePins?: readonly PersistedSessionMessagePinV1[];
   onToggleMessagePin?: SessionMessagePinToggleHandler;
@@ -1165,7 +1169,27 @@ function AgentTextBlock(props: {
       }
     })(), { tag: 'MessageView.handleOptionPress.agentMessage' });
   }, [props.canSendMessages, props.sessionId]);
-  const selectionRow = useOptionalTranscriptSelectionRow(props.message.id);
+  const hideSuggestedRepliesAfterReplyRaw = props.messageDisplayCommon.transcriptHideSuggestedRepliesAfterReply;
+  const hideSuggestedRepliesAfterReply = props.historical !== true && (
+    typeof hideSuggestedRepliesAfterReplyRaw === 'boolean'
+      ? hideSuggestedRepliesAfterReplyRaw
+      : settingsDefaults.transcriptHideSuggestedRepliesAfterReply
+  );
+  // The options stay in the message text; answering only hides their buttons, so turning the
+  // setting off brings every set back.
+  const suggestedRepliesAnswered = useIsFollowedByUserTextMessage(
+    props.sessionId,
+    props.message,
+    hideSuggestedRepliesAfterReply && mayHaveSuggestedReplies(props.message),
+  );
+  const messageId = props.message.id;
+  const messageCreatedAt = props.message.createdAt;
+  const frameSuggestedReplies = React.useCallback<MarkdownInteractiveOptionsFrame>((options) => (
+    <TranscriptCollapsible id={`suggested-replies:${messageId}`} createdAt={messageCreatedAt} expanded={!suggestedRepliesAnswered}>
+      {options}
+    </TranscriptCollapsible>
+  ), [messageCreatedAt, messageId, suggestedRepliesAnswered]);
+  const selectionRow = useOptionalTranscriptSelectionRow(props.thinkingGroupMessageIds ?? props.message.id);
   const selectionModeActionsVisible = selectionEnabled && selectionRow.isSelectionMode;
 
   const sessionReplayEnabled = props.forkCommon.sessionReplayEnabled;
@@ -1351,6 +1375,7 @@ function AgentTextBlock(props: {
           <View style={styles.messageSelectionCheckboxSlot}>
             <MessageSelectionCheckbox
               messageId={props.message.id}
+              memberMessageIds={props.thinkingGroupMessageIds}
               role={selectableMessage.role}
               previewText={selectableMessage.text}
               testID={`transcript-message-select-checkbox:${props.message.id}`}
@@ -1359,6 +1384,7 @@ function AgentTextBlock(props: {
         ) : null}
         {structuredNode}
         <MarkdownOptionsHiddenContext.Provider value={replyOptionsHideAll ? true : replyOptionsHiddenOptionTitles}>
+        <MarkdownInteractiveOptionsFrameContext.Provider value={frameSuggestedReplies}>
         <TranscriptFindText message={props.message} markdown={isStructuredOnly || props.message.isThinking ? null : markdown} style={styles.transcriptMarkdownText}>
         {isStructuredOnly ? null : (
           renderThinkingAsToolCard ? (
@@ -1382,8 +1408,8 @@ function AgentTextBlock(props: {
                 <ThinkingTimelineRow
                   id={props.message.id}
                   createdAt={props.message.createdAt}
-                  label={props.thinkingGroupCount != null && props.thinkingGroupCount > 1
-                    ? t('sessionInfo.thinkingGroupCount', { count: props.thinkingGroupCount })
+                  label={props.thinkingGroupMessageIds && props.thinkingGroupMessageIds.length > 1
+                    ? t('sessionInfo.thinkingGroupCount', { count: props.thinkingGroupMessageIds.length })
                     : t('sessionInfo.thinking')}
                   summary={deriveThinkingSummary(thinkingRenderMarkdown)}
                   expandedByDefault={normalizedThinkingInlinePresentation === 'full'}
@@ -1475,6 +1501,7 @@ function AgentTextBlock(props: {
           )
         )}
         </TranscriptFindText>
+        </MarkdownInteractiveOptionsFrameContext.Provider>
         </MarkdownOptionsHiddenContext.Provider>
         {replyOptionsDismissal === 'recorded' ? (
           <Text style={styles.replyOptionsDismissedText}>{t('tools.askUserQuestion.replyOptionsDismissed')}</Text>
@@ -1545,6 +1572,7 @@ function AgentTextBlock(props: {
           {selectableMessage ? (
             <SelectMessageButton
               messageId={props.message.id}
+              memberMessageIds={props.thinkingGroupMessageIds}
               enabled={selectionEnabled}
               visible={showSelectButton}
               role={selectableMessage.role}

@@ -58,6 +58,18 @@ remain risk-selected; deep certification owns cross-OS, provider, mobile, and
 comprehensive review.
 Product seams still own the actual compatibility implementation.
 
+In 0.2 development, the CLI keeps recovered transcript history in its durable
+session outbox while connected to `server-v0.2.1`. That relay's message event has
+no fields for the original timestamps or history provenance. Live messages still
+use the released event. After the CLI reconnects to a relay with transcript
+observations, it delivers the queued history with its original metadata. The
+runtime outbox stores these rows under `session-mutations/recovered-history/`
+regardless of the current relay version. CLI v0.2.27 reads the original session
+journal filename during rollback, so ordinary pending mutations remain available
+and recovered transcript rows are held for the next upgrade. If the newer CLI
+finds history in the original file, it moves that history before trying to send
+it. The outbox restores the recorded queue order when it loads both files.
+
 - New readers accept supported old shapes; new writes use the canonical current shape.
 - Old readers need to accept new writes only when coexistence, independent component rollout, or rollback makes that direction reachable.
 - New clients talking to old servers must capability-negotiate or degrade safely instead of assuming the new contract.
@@ -90,6 +102,18 @@ optional service/quota references from runtime issues while retaining generic
 failure, retry/reset and status facts. Stored identity is unchanged. Encrypted
 transcript records and recovery metadata retain their existing per-record
 degradation on older clients; the server cannot rewrite encrypted content.
+
+A session notice can carry an action as the `actionV1` sidecar on the passthrough
+`type:'message'` agent-event arm (`SessionEventActionV1Schema`). The `open_url`
+kind has the same shape as a runtime issue's `usageLimit.action`
+(`SessionOpenUrlActionV1Schema`); writers also end the prose with the URL, so
+older clients still show the link as text. The `continue_with_history` kind (a
+failed resume whose native conversation is gone) carries no payload; the prose
+states the failure, and the client starts the existing Replay fork from the
+latest message. Clients read the sidecar only through `readSessionEventActionV1`,
+which accepts http(s) links and returns `null` for an unknown kind, so a released
+client that predates a kind renders the notice as plain prose. The sidecar field
+stays `unknown` in the transcript schema, so no kind can invalidate a row.
 
 New-service authoring requires the server's typed `supportedServiceIds` operation
 declaration. Session launch separately requires the selected daemon's real
@@ -230,7 +254,7 @@ cohorts, or a global cutover.
 
 For desktop setup and managed-CLI/service state, the `desktop-setup` suite
 (`scripts/release/release-assets-e2e/README.md`; it gates the production desktop
-publish in `build-tauri.yml`, using the candidate CLI release) runs the
+publish at the `desktop:validate` release node, using the candidate CLI release) runs the
 hsetup shipped in a Linux desktop artifact against a fresh systemd machine, and
 upgrades a machine set up by the previous published stable desktop + CLI (pinned
 immutable tags) to the candidate. It proves the Linux systemd user-service path
@@ -352,6 +376,29 @@ new readers. The projection may be removed only when UIs with these strict enums
 are no longer supported; readers of persisted additive projections remain needed
 while such Session metadata can still be encountered.
 
+The agent-manager terminal host (`agent_manager`) uses the same projection, which
+every released UI needs because none of them knows the value: `plain` with
+`hostKind: 'agent_manager'` and, independently, `requestedHostKind:
+'agent_manager'`, plus an additive `agentManager` identity block (`sessionName`,
+`socketPath`, `terminalId`, `paneId`). Older UIs read these sessions as plain.
+
+### herdr-core terminal metadata (development)
+
+`herdr_core` is a later terminal host than every released UI enum, including released UIs
+that already accept `herdr`. It uses the same wire projection owner and rule as Herdr
+(`WIRE_PROJECTED_TERMINAL_HOSTS` in `terminalMetadata.ts`): `mode: 'plain'` with
+`hostKind: 'herdr_core'`, and `requested: 'plain'` with `requestedHostKind: 'herdr_core'`.
+Its identity is the additive `terminal.herdrCore` object, which strict released readers
+preserve as passthrough. Released UIs therefore keep the Session's core metadata and gain no
+herdr-core controls; the released-reader fixture covers the round trip.
+
+Its account and machine selections use the agent-manager extensions described under
+terminal-host account settings below. `herdr_core` is also a new value of the Claude setting
+`claudeUnifiedTerminalHost` (`CLAUDE_UNIFIED_TERMINAL_HOSTS`), which the CLI reads; settings
+are parsed per field, so a released UI falls back to that field's default. A daemon without
+the host receives `terminal.mode: 'herdr_core'` only from a UI that offers it; pair the
+updated app with an updated CLI on the target machine, as for Herdr.
+
 ### Terminal-host account settings (development)
 
 The same released UI at `a357c65536ba89669422977d6f7daf9aa0d17e73`
@@ -371,11 +418,39 @@ do not gain Herdr controls. Current readers normalize the development-only neste
 cannot revive it. Remove this development reader once retained nested development
 settings are no longer encountered.
 
+Released stable `ui-web-v0.2.27` at `59cc5917bcf338f9df7dacf8341f1859eb0fca6e`
+parses `sessionTerminalHost` and `sessionTerminalHostByMachineId` with closed
+enums: one unknown value resets the whole field to its default, and its machine
+editor writes the reset map back, erasing other machines' Herdr and Zellij
+choices. The per-machine agent-manager (`agent_manager`) and herdr-core (`herdr_core`)
+hosts are kept in the additive top-level `sessionExtendedTerminalHostByMachineId`,
+whose values are open strings that readers act on only when they know them.
+Choosing one writes `useTmux: false` and removes the machine's
+`sessionTerminalHostByMachineId` entry in the same patch; any other choice removes
+the machine's extended entry. For a machine, released `useTmux: true` wins,
+then `sessionTerminalHostByMachineId`, then the extended entry, then the existing
+fallback. A released UI can replace an extended host by choosing tmux, Herdr or
+Zellij for that machine, but its "none" and account-default choices leave the
+entry in effect for current UIs.
+
+The account default uses `sessionExtendedTerminalHost` with
+`sessionTerminalHost: 'legacy'` and `sessionUseTmux: false`. Released readers
+see a valid plain-session default and retain the additive field when updating
+unrelated settings. An explicit host in `sessionTerminalHost` or a legacy
+`sessionUseTmux: true` wins. Current writers clear the extension when choosing
+another account default. Machine overrides still take precedence over the
+account choice. Synchronized session drafts never carry
+`agent_manager` or `herdr_core`, which released draft readers reject; new-session spawns read the
+host from these settings. The extensions can fold back into their respective
+original fields when UIs with the closed enums are no longer supported.
+
 ### Same-machine session handoff (development)
 
 Same-machine session handoff extends the existing tracked handoff operation and target-path field; it adds no session identity, storage format or transport strategy. The v2 daemon capability response adds `sameMachineHandoff`. Admission requires that field to be exactly `true` for a local move and continues to accept older capability responses for cross-machine handoff. Local preparation reuses the source export through the existing direct-peer strategy without requiring a network transfer carrier.
 
 Source start validates a distinct local destination before stopping the session. Once the target is committed, source cleanup preserves its v2 job and does not stop the resumed session on the same daemon. Cancellation addresses that shared job once through the existing abort owner. The v1 cleanup adapter remains available for source cleanup; it cannot mutate an uncommitted v2 target job.
+
+For a Claude transcript transfer, the target importer carries the installed project through the existing resume environment. The runner verifies the requested native conversation in that project before reporting readiness. Final handoff binding drops source transcript and checkpoint references through the shared Agent metadata projector. Later resumes use the target binding until the target runtime publishes its proven transcript path.
 
 ### Existing-state session handoff (development)
 
@@ -407,6 +482,7 @@ runner used by handoff, fork, and session creation. `takeoverPersist.start`
 acknowledges admission with the shared operation snapshot. Direct takeover and
 import admission share writer/auth/source checks and exclude competing requests
 for the same linked session; repeat delivery joins the existing completion.
+
 The runner owns both the early admission receipt and final completion for tracked
 spawn, fork, handoff, and takeover requests. Reusing a request identity with changed
 canonical input is rejected. Spawn admission uses the existing native nonce identity
@@ -450,16 +526,44 @@ session-local and is cleared when that work is observed again. These local
 preferences are not synchronized across devices. Older UIs ignore the new key;
 upgrading cannot recover acknowledgements lost by a previous app restart.
 
+Persisted takeover checks the target runner's workspace before committing history.
+A retry can choose the saved workspace again if another client has already updated
+it. A running session in a different workspace blocks the takeover before import.
+If an existing runner stops during import, the session stays linked so the user can
+retry takeover. If only its launcher exits, takeover can continue with the same
+runner after the daemon transfers its tracking to the runner's PID.
+
 Cancellation is cooperative during transcript reading and uploading. The current
-page/media/upload effect may finish before cancellation settles; no next message
-or runner startup follows. Accepted messages remain stored with the existing
+page, media or upload effect may finish before cancellation settles. No further
+message or runner startup follows. Accepted messages remain stored with the existing
 stable import IDs, so retry deduplicates them. Cancellation becomes unavailable
-when runner startup begins. Completion still requires the existing metadata
-conversion. Operations follow the shared daemon-local retention and recovery
+when the daemon proceeds with runner acceptance. Completion still requires the
+existing metadata conversion. Operations follow the shared daemon-local retention and recovery
 rules: reopening the session recovers status, while daemon restart loses the
 operation record. An authoritative missing record marks status unavailable and
 settles pending UI work without claiming completion. Retry uses a new request
 identity and the existing importer IDs to preserve accepted history.
+
+### Workspace selection for Windows paths (development)
+
+A Windows drive or UNC path that the daemon's host would interpret as relative
+fails before directory access or creation. Ordinary Resume returns
+`DIRECTORY_CREATE_FAILED` and a readable message with an optional, path-free
+`workspace_path_platform_mismatch` detail. Synchronous Direct takeover keeps its
+existing `internal_error` response and adds the detail. Persisted Direct takeover
+reports the same reason in the existing Action Operation failure before importing
+history. Explicit recovery retries on the same machine and uses the existing
+`replace_with_runtime_identity` attach policy to publish the chosen workspace.
+The daemon checks the chosen folder before stopping another writer or importing
+history. If launch later fails, the Direct link stays in place. A retry reuses
+the import's message IDs.
+
+Released `cli-v0.2.27` and `ui-web-v0.2.28` at
+`8b2df2ce7f9ba571dea6c2797a99d7530f258490` use passthrough Direct response schemas
+and normalize ordinary spawn errors without unknown details. Older clients can
+show the failure messages. Updated clients send the optional Direct
+`workspaceDirectory` input only after receiving the typed failure from that
+daemon. An older daemon reports no such detail and keeps its existing behavior.
 
 ### ACP session-list browse source
 
@@ -901,6 +1005,18 @@ needs neither predecessor patch nor its source-build overrides.
 
 ### Inline question replies and notification presentation (development)
 
+Android remote action notifications in development use Expo data-only delivery
+when the existing push-token registration advertises the native
+`androidActionPresentationV1` capability. The CLI bounds the actual wire
+payload and preserves the selected category, channel, and request routing data.
+The native Expo presenter attaches the registered actions and applies the
+existing foreground policy. Firebase's automatic display bypasses that
+presenter for standard notification messages delivered in the background.
+This path requires the updated Android binary, relay, and CLI. Registrations
+without the capability continue to receive standard messages. Re-registering
+the same token without the capability clears it, including after an Android
+binary downgrade. iOS and non-action notifications use standard delivery.
+
 The existing structured-question descriptor normalizer projects supported single
 questions into optional `questionAnswerV1` notification data. Static native
 categories offer up to three numbered choices, whose complete mapping remains in
@@ -985,6 +1101,20 @@ The migration edit and its retained-development reconciliation are one work unit
 That reconciliation is an operator/development action, not a shipped compatibility path. Do not add runtime checksum exceptions, migration-name aliases, duplicate no-op migrations, or automatic ledger repair merely to preserve unpublished development history.
 
 Keep PostgreSQL, SQLite, and MySQL migrations aligned by intent. Before publication, validate both a clean migration from the published baseline and the approved reconciliation path for any retained development database. After publication, preserve the exact migration history and test upgrades append-only.
+
+### Contributor grants (0.2 development)
+
+The migration creates a separate, database-assigned Contributor sequence and backfills attached legacy grants in grant-date order. For a legacy row that also carried a financial grant, the date comes from the original grant timestamp shared by that row. The migration keeps the historical Supporter rows and their numbers. The plan and public wall count active financial kinds only.
+
+GitHub grants a Contributor pass to an authenticated account after verifying a merged PR in `happier-dev/happier`. Detached codes continue to carry financial sponsorships. A self-hosted server that receives legacy contributor facts from a detached-code lookup assigns the local account its own Contributor number. Billing reconciliation changes financial facts independently and keeps an enabled avatar ring while the account has a Contributor pass.
+
+`GET /v1/account/plan` adds an optional `contributor` object with its number and ISO 8601 grant date. Updated readers accept the retired `supporterKind` value from older servers and normalize that value to null.
+
+### Wallet export (0.2 development)
+
+`GET /v1/account/plan` includes an optional `walletAvailable` object with boolean `apple` and `google` fields based on that server's credential configuration. Clients can hide both export controls on older servers that omit the field.
+
+With the Supporter feature enabled, authenticated `GET /v1/supporter/wallet/apple.pkpass` and `POST /v1/supporter/wallet/google` issue a signed export for the account's explicit `card` selection. The GET accepts the selection as a query parameter and the POST accepts it in a JSON body. An omitted selection prefers an active financial Supporter grant and falls back to a Contributor grant. Missing provider configuration returns `503 wallet_unavailable`. A missing grant returns `404 pass_not_found`. The exports carry the account's profile name and public QR destination. Google Wallet object IDs are scoped to the holder, so a grant transfer produces a new object. Saved passes are snapshots of the issued card.
 
 ### Unistyles native bindings (development)
 

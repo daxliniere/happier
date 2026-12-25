@@ -9,6 +9,8 @@ import { AgentProviderIdV1Schema } from '../providers/agentProviderIdsV1.js';
 import { SessionMessageRoleSchema } from '../sessionMessages/sessionMessageRole.js';
 import { lazySchema } from '../lazySchema.js';
 
+export const DIRECT_SESSION_LINK_TAG_PREFIX = 'direct:v1:';
+
 export const DirectSessionsProviderIdSchema = AgentProviderIdV1Schema;
 export type DirectSessionsProviderId = z.infer<typeof DirectSessionsProviderIdSchema>;
 
@@ -84,6 +86,32 @@ export const DirectSessionsSourceSchema = lazySchema(() => z.discriminatedUnion(
   DirectSessionsAcpSessionListSourceSchema,
 ]));
 export type DirectSessionsSource = z.infer<typeof DirectSessionsSourceSchema>;
+
+export const DirectSessionRetentionDaysSchema = lazySchema(() => z.union([z.number().int().positive(), z.literal('never')]));
+
+export const DirectSessionRetentionRequestSchema = lazySchema(() => {
+  const source = { providerId: DirectSessionsProviderIdSchema, source: DirectSessionsSourceSchema };
+  return z.discriminatedUnion('operation', [
+    z.object({ ...source, operation: z.literal('read') }).strict(),
+    z.object({ ...source, operation: z.literal('write'), days: DirectSessionRetentionDaysSchema }).strict(),
+  ]);
+});
+export type DirectSessionRetentionRequest = z.infer<typeof DirectSessionRetentionRequestSchema>;
+
+export const DirectSessionRetentionStateSchema = lazySchema(() => z.object({
+  currentDays: z.number().int().positive().nullable(),
+  defaultDays: z.number().int().positive(),
+  never: z.boolean(),
+  writable: z.boolean(),
+  blockedReason: z.enum(['managed', 'unreadable', 'accountPolicy', 'accountSettingsUnavailable']).optional(),
+}));
+export type DirectSessionRetentionState = z.infer<typeof DirectSessionRetentionStateSchema>;
+
+export const DirectSessionRetentionResponseSchema = lazySchema(() => z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), retention: DirectSessionRetentionStateSchema }),
+  z.object({ ok: z.literal(false), errorCode: z.enum(['invalid_request', 'provider_unavailable', 'internal_error']) }),
+]));
+export type DirectSessionRetentionResponse = z.infer<typeof DirectSessionRetentionResponseSchema>;
 
 /**
  * Negotiates only the generic ACP `session/list` browse source. This capability is intentionally
@@ -456,6 +484,7 @@ export const DirectSessionTakeoverRequestSchema = lazySchema(() => z
     forceStop: z.boolean().optional(),
     requestId: z.string().trim().min(1).optional(),
     terminal: SpawnSessionTerminalSchema.optional(),
+    workspaceDirectory: z.string().refine((path) => path.trim().length > 0).optional(),
   })
   .passthrough());
 export type DirectSessionTakeoverRequest = z.infer<typeof DirectSessionTakeoverRequestSchema>;
@@ -472,15 +501,7 @@ export const DirectSessionTakeoverResponseSchema = lazySchema(() => z.union([
 ]));
 export type DirectSessionTakeoverResponse = z.infer<typeof DirectSessionTakeoverResponseSchema>;
 
-export const DirectSessionTakeoverPersistRequestSchema = lazySchema(() => z
-  .object({
-    machineId: z.string().min(1),
-    sessionId: z.string().min(1),
-    forceStop: z.boolean().optional(),
-    requestId: z.string().trim().min(1).optional(),
-    terminal: SpawnSessionTerminalSchema.optional(),
-  })
-  .passthrough());
+export const DirectSessionTakeoverPersistRequestSchema = DirectSessionTakeoverRequestSchema;
 export type DirectSessionTakeoverPersistRequest = z.infer<typeof DirectSessionTakeoverPersistRequestSchema>;
 
 export const DirectSessionTakeoverPersistResponseSchema = lazySchema(() => z.union([

@@ -1,14 +1,11 @@
-import { INSTALLABLE_KEYS } from '@happier-dev/protocol/installables';
-
-import type { AgentUiBehavior, NewSessionRelevantInstallableDepsContext } from '@/agents/registry/registryUiBehavior';
-
-export function getAgyNewSessionRelevantInstallableDepKeys(ctx: NewSessionRelevantInstallableDepsContext): readonly string[] {
-    if (ctx.agentId !== 'agy') return [];
-    return [INSTALLABLE_KEYS.AGY_ACP_SERVER];
-}
+import type { AgentUiBehavior } from '@/agents/registry/registryUiBehavior';
 
 export const AGY_UI_BEHAVIOR_OVERRIDE: AgentUiBehavior = {
-    newSession: {
-        getRelevantInstallableDepKeys: getAgyNewSessionRelevantInstallableDepKeys,
+    sessionUsage: {
+        // Antigravity (`agy` ACP) emits active context occupancy via `usage_update` notifications
+        // (`used` / `size`), while turn-end `PromptResponse.usage` (`acp-prompt-usage`) carries
+        // cumulative multi-call turn sums rather than active context occupancy. Only explicitly
+        // reported occupancy may be shown in the composer gauge.
+        contextUsageBadge: 'reportedOnly',
     },
 };

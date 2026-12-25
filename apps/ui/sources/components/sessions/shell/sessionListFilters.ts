@@ -77,6 +77,11 @@ function sessionMatchesSearch(
     return matcher.matched;
 }
 
+/** The session list's one query match: every term and quoted phrase appears and no exclusion does, ignoring case. */
+export function matchesSessionListSearchQuery(searchText: string, query: string): boolean {
+    return createSessionSearchMatcher(parseSearchQuery(query), searchText).matched;
+}
+
 export function hasActiveSessionListHeaderFilters(input: Pick<SessionListHeaderFilterInput, 'searchQuery' | 'selectedTags'> | null | undefined): boolean {
     if (!input) return false;
     return input.searchQuery.trim().length > 0 || input.selectedTags.length > 0;
@@ -94,6 +99,8 @@ function resolveSubHeaderLevel(item: Extract<SessionListViewItem, { type: 'heade
 
 // Level of the sub-heading a session belongs to. Folder sessions carry folderDepth = folder depth + 1.
 function resolveSessionParentLevel(item: Extract<SessionListViewItem, { type: 'session' }>): number {
+    // Pinned rows keep their folder depth but are listed flat under the Pinned heading.
+    if (item.groupKind === 'pinned') return 0;
     return typeof item.folderDepth === 'number' && item.folderDepth > 0 ? item.folderDepth : 0;
 }
 

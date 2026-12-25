@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Locator } from '@playwright/test';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -20,6 +20,42 @@ import { setUiFeatureToggle } from '../../src/testkit/uiE2e/setUiFeatureToggle';
 import { appendBrowserDiagnostics, collectBrowserDiagnostics } from '../../src/testkit/uiE2e/browserDiagnostics';
 
 const run = createRunDirs({ runLabel: 'ui-e2e' });
+
+const longTableUrl = 'https://wiki.sipeed.com/hardware/en/kvm/NanoKVM_Pro/introduction.html';
+
+async function expectTableUrlWithinColumn(table: Locator): Promise<void> {
+  const url = table.getByText(longTableUrl, { exact: true });
+  await expect(url).toBeVisible();
+  const bounds = await url.evaluate((span) => {
+    const cell = span.parentElement!.parentElement!;
+    const range = document.createRange();
+    range.selectNodeContents(span);
+    return { urlRight: range.getBoundingClientRect().right, cellRight: cell.getBoundingClientRect().right };
+  });
+  expect(bounds.urlRight).toBeLessThanOrEqual(bounds.cellRight);
+}
+
+async function expectFormattedTableCellSelectable(table: Locator): Promise<void> {
+  const cellText = table.getByText('Website', { exact: true });
+  await cellText.scrollIntoViewIfNeeded();
+  const { left, right, y } = await cellText.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const bounds = range.getBoundingClientRect();
+    return { left: bounds.left, right: bounds.right, y: bounds.top + bounds.height / 2 };
+  });
+  const page = table.page();
+  await page.mouse.move(left + 1, y);
+  await page.mouse.down();
+  await page.mouse.move(right - 1, y, { steps: 10 });
+  await page.mouse.up();
+  expect(await page.evaluate(() => {
+    const selection = document.getSelection();
+    const text = selection?.toString();
+    selection?.removeAllRanges();
+    return text;
+  })).toBe('Website');
+}
 
 function jsonlLine(value: unknown): string {
   return `${JSON.stringify(value)}\n`;
@@ -64,7 +100,15 @@ test.describe('ui e2e: direct Codex sessions browse/open/tail', () => {
         }),
         responseItemLine({
           timestamp: '2026-03-06T00:00:02.000Z',
-          payload: { type: 'message', role: 'assistant', content: [{ type: 'text', text: 'latest direct codex ui reply' }] },
+          payload: {
+            type: 'message',
+            role: 'assistant',
+            content: [{
+              type: 'text',
+              text: ['latest direct codex ui reply\n\n| Item | Link |\n| --- | --- |\n| **Website** | **[Happier](https://happier.dev) + guide** |',
+              `| **${longTableUrl}** | Unbroken URL |`].join('\n'),
+            }],
+          },
         }),
       ].join(''),
       'utf8',
@@ -76,6 +120,8 @@ test.describe('ui e2e: direct Codex sessions browse/open/tail', () => {
       extraEnv: {
         HAPPIER_BUILD_FEATURES_DENY: 'sharing.contentKeys',
         HAPPIER_FEATURE_AUTH_LOGIN__KEY_CHALLENGE_ENABLED: '1',
+        // The earlier usage-evidence fixture is a plain session; allow both storage modes.
+        HAPPIER_FEATURE_ENCRYPTION__STORAGE_POLICY: 'optional',
         HAPPIER_E2E_PROVIDER_SKIP_SERVER_SHARED_DEPS_BUILD: '1',
         HAPPIER_FEATURE_CONNECTED_SERVICES__ENABLED: '1',
         HAPPIER_FEATURE_CONNECTED_SERVICES__QUOTAS__ENABLED: '1',
@@ -162,7 +208,10 @@ test.describe('ui e2e: direct Codex sessions browse/open/tail', () => {
       await setUiFeatureToggle({ page, baseUrl: uiBaseUrl, featureId, enabled: true });
     }
     const auth = await readCliAccessKey(cliHomeDir);
-    if (!auth || !('secret' in auth)) throw new Error('Fixture requires legacy test credentials');
+    if (!auth) throw new Error('Fixture requires CLI credentials');
+    const material = 'secret' in auth
+      ? { type: 'legacy' as const, secret: Buffer.from(auth.secret, 'base64') }
+      : { type: 'dataKey' as const, machineKey: Buffer.from(auth.encryption.machineKey, 'base64') };
     const machineId = await waitForDaemonMachineIdFromCliSettings({ cliHomeDir });
     const recordKey = { providerId: 'codex', accountSubjectId: 'direct-usage-fixture', subjectKind: 'account', quotaScope: 'account' } as const;
     const snapshot = ProviderAccountUsageSnapshotV1Schema.parse({
@@ -176,17 +225,26 @@ test.describe('ui e2e: direct Codex sessions browse/open/tail', () => {
     const write = await fetchJson(`${server.baseUrl}/v2/connect/provider-account-usage/${snapshot.recordId}`, {
       method: 'POST', headers: { Authorization: `Bearer ${auth.token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({ recordKey,
-        sealed: sealProviderAccountUsageSnapshot({ material: { type: 'legacy', secret: Buffer.from(auth.secret, 'base64') }, snapshot, randomBytes }),
+        sealed: sealProviderAccountUsageSnapshot({ material, snapshot, randomBytes }),
         metadata: { fetchedAt: snapshot.fetchedAtMs, staleAfterMs: snapshot.staleAfterMs, status: 'ok' },
       }), timeoutMs: 20_000,
     });
     expect(write.status).toBe(200);
-    await createPlainSession({ baseUrl: server.baseUrl, token: auth.token, machineId,
+    const earlierSessionId = await createPlainSession({ baseUrl: server.baseUrl, token: auth.token, machineId,
       title: 'Earlier Codex usage evidence', rootPath: '/tmp/direct-codex-ui-project', tagPrefix: 'native-usage',
       metadata: { flavor: 'codex', providerAccountUsageRefsV1: { v: 1, recordIds: [snapshot.recordId], updatedAtMs: Date.now() } },
     });
 
     await gotoDomContentLoadedWithRetries(page, `${uiBaseUrl}/`);
+    const earlierSession = page.getByTestId(`session-list-item-${earlierSessionId}`);
+    await expect(earlierSession).toBeVisible({ timeout: 120_000 });
+    await earlierSession.click();
+    await expect.poll(() => new URL(page.url()).pathname).toBe(`/session/${earlierSessionId}`);
+    const usageBadge = page.getByTestId('agent-input-provider-usage-badge');
+    await expect(usageBadge).toBeVisible();
+    // Navigate within the app so the loaded quota remains in its in-memory cache.
+    await page.goBack();
+
     await expect(page.getByTestId('sessions-list-storage-tab:direct')).toHaveCount(1, { timeout: 120_000 });
     await page.getByTestId('sessions-list-storage-tab:direct').click();
 
@@ -208,11 +266,28 @@ test.describe('ui e2e: direct Codex sessions browse/open/tail', () => {
     await expect(transcript.getByText('older direct codex ui message')).toHaveCount(1, { timeout: 60_000 });
     await expect(transcript.getByText('latest direct codex ui reply')).toHaveCount(1, { timeout: 60_000 });
     await expect(page.getByTestId('session-chatFooter-directControl')).toBeVisible();
-    await expect(page.getByTestId('agent-input-provider-usage-value')).toHaveText('0');
-    await page.getByTestId('agent-input-provider-usage-badge').click();
-    await expect(page.getByTestId('agent-input-provider-usage-meter:weekly')).toBeVisible();
-    await page.getByTestId('agent-input-provider-usage-badge').click();
-    await page.screenshot({ path: join(testDir, 'direct-codex-usage-before-takeover.png') });
+
+    const table = transcript.getByTestId('markdown-table-scroll');
+    await expect(table.getByText('Website', { exact: true })).toBeVisible();
+    await expect(table.getByText('**Website**', { exact: true })).toHaveCount(0);
+    await expectTableUrlWithinColumn(table);
+    await expectFormattedTableCellSelectable(table);
+
+    await page.context().route('https://happier.dev/', (route) => route.fulfill({ body: 'Happier link destination' }));
+    const [destination] = await Promise.all([
+      page.context().waitForEvent('page'),
+      table.getByRole('link', { name: 'Happier', exact: true }).click(),
+    ]);
+    await expect(destination).toHaveURL('https://happier.dev/');
+    await destination.close();
+
+    await transcript.getByTestId('markdown-table-open').click();
+    const viewer = page.getByTestId('markdown-table-viewer');
+    await expect(viewer.getByText('Website', { exact: true })).toBeVisible();
+    await expect(viewer.getByRole('link', { name: 'Happier', exact: true })).toBeVisible();
+    await expectTableUrlWithinColumn(viewer);
+    await expectFormattedTableCellSelectable(viewer);
+    await viewer.getByTestId('modal-card-close').click();
 
     await appendFile(
       rolloutFile,
@@ -224,6 +299,7 @@ test.describe('ui e2e: direct Codex sessions browse/open/tail', () => {
     );
 
     await expect(transcript.getByText('tail appended direct codex ui message')).toHaveCount(1, { timeout: 60_000 });
+    await expect(usageBadge).toHaveCount(0);
     } catch (error) {
       throw appendBrowserDiagnostics(error, diagnostics());
     }

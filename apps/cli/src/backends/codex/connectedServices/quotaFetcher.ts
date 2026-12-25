@@ -109,7 +109,7 @@ export function createOpenAiCodexQuotaFetcher(params?: Readonly<{
   return {
     serviceId: 'openai-codex',
     nativeUsageProviderId: 'codex',
-    readNativeCredentialForUsage: disablePrivateEndpoint ? undefined : createCodexNativeQuotaCredentialReader(params?.env ?? process.env),
+    readRequestedNativeCredentialForUsage: disablePrivateEndpoint ? undefined : createCodexNativeQuotaCredentialReader(params?.env ?? process.env),
     pollPolicy: {
       minPollIntervalMs: 5 * 60_000,
     },

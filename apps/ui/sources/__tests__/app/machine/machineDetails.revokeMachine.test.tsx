@@ -2,7 +2,7 @@ import React from 'react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { act } from 'react-test-renderer';
 import { renderScreen } from '@/dev/testkit';
-import { installMachineDetailsCommonModuleMocks } from './machineDetailsTestHelpers';
+import { installMachineDetailsCommonModuleMocks, machineDetailsAccount } from './machineDetailsTestHelpers';
 
 const testGlobal = globalThis as typeof globalThis & {
     IS_REACT_ACT_ENVIRONMENT?: boolean;
@@ -20,6 +20,7 @@ const {
     replaceMachineSpy,
     refreshMachinesThrottledSpy,
     revokeSpy,
+    signOutEverywhereSpy,
     alertAsyncSpy,
     alertSpy,
     promptSpy,
@@ -28,7 +29,6 @@ const {
     routerBackSpy,
     routerMock,
     machineState,
-    onlineMachineIds,
 } = vi.hoisted(() => ({
     confirmSpy: vi.fn<(..._args: any[]) => Promise<boolean>>(async () => true),
     showSpy: vi.fn<(..._args: any[]) => string>(() => 'replacement-picker-modal'),
@@ -36,7 +36,8 @@ const {
     clearReplacementSpy: vi.fn(async (_machineId: string): Promise<{ ok: boolean }> => ({ ok: true })),
     replaceMachineSpy: vi.fn(async (_params: any): Promise<{ ok: boolean }> => ({ ok: true })),
     refreshMachinesThrottledSpy: vi.fn(async () => {}),
-    revokeSpy: vi.fn(async (_machineId: string) => ({ ok: true as const })),
+    revokeSpy: vi.fn(async (_machineId: string) => ({ ok: true as const, signIn: null as string | null })),
+    signOutEverywhereSpy: vi.fn(async () => ({ confirmed: true, token: 'new' as string | null })),
     alertAsyncSpy: vi.fn(async () => {}),
     alertSpy: vi.fn(),
     promptSpy: vi.fn<(..._args: any[]) => Promise<string | null>>(async () => null),
@@ -45,7 +46,6 @@ const {
     routerBackSpy: vi.fn(),
     routerMock: { back: vi.fn(), push: vi.fn(), replace: vi.fn() },
     machineState: { current: null as any, all: [] as any[] },
-    onlineMachineIds: new Set<string>(),
 }));
 
 installMachineDetailsCommonModuleMocks({
@@ -137,6 +137,9 @@ vi.mock('@/sync/ops', () => ({
     machineRevokeFromAccount: revokeSpy,
 }));
 
+// The requests behind it are covered by its own test.
+vi.mock('@/sync/ops/account/signOutEverywhere', () => ({ signOutEverywhere: signOutEverywhereSpy }));
+
 vi.mock('@/sync/ops/sessionExecutionRuns', () => ({
     sessionExecutionRunStop: vi.fn(async () => ({ ok: true })),
 }));
@@ -159,9 +162,6 @@ vi.mock('@/utils/system/fireAndForget', () => ({
 vi.mock('@/utils/errors/daemonUnavailableAlert', () => ({
     tryShowDaemonUnavailableAlertForRpcError: () => false,
     tryShowDaemonUnavailableAlertForRpcFailure: () => false,
-}));
-vi.mock('@/utils/sessions/machineUtils', () => ({
-    isMachineOnline: (machine: { id?: string } | null | undefined) => Boolean(machine?.id && onlineMachineIds.has(machine.id)),
 }));
 vi.mock('@/utils/sessions/sessionUtils', () => ({ formatPathRelativeToHome: () => '', getSessionName: () => '', getSessionSubtitle: () => '' }));
 vi.mock('@/utils/path/pathUtils', () => ({ resolveAbsolutePath: () => '' }));
@@ -220,9 +220,6 @@ describe('MachineDetailScreen (revoke/forget machine)', () => {
                 revokedAt: null,
             },
         ];
-        onlineMachineIds.clear();
-        onlineMachineIds.add('machine-1');
-        onlineMachineIds.add('machine-2');
         itemSpy.mockReset();
         showSpy.mockReset();
         clearReplacementSpy.mockReset();
@@ -230,6 +227,9 @@ describe('MachineDetailScreen (revoke/forget machine)', () => {
         replaceMachineSpy.mockReset();
         refreshMachinesThrottledSpy.mockReset();
         revokeSpy.mockReset();
+        signOutEverywhereSpy.mockReset();
+        machineDetailsAccount.enabledFeatures.clear();
+        machineDetailsAccount.loginWithCredentials.mockClear();
         alertAsyncSpy.mockReset();
         alertSpy.mockReset();
         promptSpy.mockReset();
@@ -238,6 +238,29 @@ describe('MachineDetailScreen (revoke/forget machine)', () => {
         machineUpdateMetadataSpy.mockResolvedValue({});
         stackOptionsState.current = null;
         routerBackSpy.mockReset();
+    });
+
+    it('keeps daemon controls available when live presence conflicts with legacy shutdown metadata', async () => {
+        machineState.current.metadata.daemonLastKnownStatus = 'shutting-down';
+        const { default: MachineDetailScreen } = await import('@/app/(app)/machine/[id]');
+
+        await renderScreen(<MachineDetailScreen />);
+
+        const items = itemSpy.mock.calls.map(([props]) => props);
+        expect(items.find((item) => item.title === 'machine.status')?.detail).toBe('machine.daemonStatus.likelyAlive');
+        expect(items.find((item) => item.title === 'machine.stopDaemon')?.disabled).toBe(false);
+    });
+
+    it('reports an offline remote daemon even when its last published PID remains visible', async () => {
+        machineState.current.activeAt = Date.now() - 120_000;
+        machineState.current.daemonState = { pid: 123 };
+        const { default: MachineDetailScreen } = await import('@/app/(app)/machine/[id]');
+
+        await renderScreen(<MachineDetailScreen />);
+
+        const items = itemSpy.mock.calls.map(([props]) => props);
+        expect(items.find((item) => item.title === 'machine.status')?.detail).toBe('status.offline');
+        expect(items.find((item) => item.title === 'machine.stopDaemon')?.disabled).toBe(true);
     });
 
     it('updates the visible machine name without interrupting success with an alert', async () => {
@@ -283,6 +306,73 @@ describe('MachineDetailScreen (revoke/forget machine)', () => {
         expect(revokeSpy).toHaveBeenCalledWith('machine-1');
         expect(refreshMachinesThrottledSpy).toHaveBeenCalled();
         expect(routerBackSpy).toHaveBeenCalled();
+    });
+
+    async function removeMachine(signIn: string | null) {
+        revokeSpy.mockResolvedValueOnce({ ok: true, signIn });
+        const { default: MachineDetailScreen } = await import('@/app/(app)/machine/[id]');
+        await renderScreen(React.createElement(MachineDetailScreen));
+        const removeItem = itemSpy.mock.calls
+            .map(([props]) => props)
+            .find((props) => props?.title === 'machine.actions.removeMachine');
+        await act(async () => {
+            await removeItem.onPress();
+        });
+        await vi.waitFor(() => expect(routerBackSpy).toHaveBeenCalled());
+        return removeItem;
+    }
+
+    it('says the computer stays signed in when the server is too old to sign it out', async () => {
+        confirmSpy.mockResolvedValueOnce(true);
+        const removeItem = await removeMachine(null);
+
+        expect(removeItem.subtitle).toBe('machine.actions.removeMachineSubtitleStaysSignedIn');
+        expect(confirmSpy).toHaveBeenCalledTimes(1);
+        expect(confirmSpy.mock.calls[0]?.[1]).toBe('machine.actions.removeMachineConfirmBodyStaysSignedIn');
+    });
+
+    it('removes the computer without further questions when its sign-in ended', async () => {
+        machineDetailsAccount.enabledFeatures.add('auth.signOutEverywhere');
+        confirmSpy.mockResolvedValueOnce(true);
+        const removeItem = await removeMachine('ended');
+
+        expect(removeItem.subtitle).toBe('machine.actions.removeMachineSubtitle');
+        expect(confirmSpy).toHaveBeenCalledTimes(1);
+        expect(confirmSpy.mock.calls[0]?.[1]).toBe('machine.actions.removeMachineConfirmBody');
+        expect(alertAsyncSpy).not.toHaveBeenCalled();
+    });
+
+    it('says the computer stays signed in through the Machine that replaced it', async () => {
+        machineDetailsAccount.enabledFeatures.add('auth.signOutEverywhere');
+        confirmSpy.mockResolvedValueOnce(true);
+        await removeMachine('replaced');
+
+        expect(alertAsyncSpy).toHaveBeenCalledWith(
+            'machine.actions.removeMachineStillSignedIn',
+            'machine.actions.removeMachineReplacedBody',
+        );
+        expect(signOutEverywhereSpy).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['accepted', true, 1],
+        ['declined', false, 0],
+    ])('offers to sign out everywhere when the sign-in is unknown (%s)', async (_case, accepts, signOuts) => {
+        machineDetailsAccount.enabledFeatures.add('auth.signOutEverywhere');
+        confirmSpy.mockResolvedValueOnce(true).mockResolvedValueOnce(accepts);
+        signOutEverywhereSpy.mockResolvedValue({ confirmed: true, token: 'new' });
+        await removeMachine('unknown');
+
+        expect(confirmSpy).toHaveBeenNthCalledWith(
+            2,
+            'machine.actions.removeMachineMaybeSignedIn',
+            'machine.actions.removeMachineUnknownBody',
+            expect.objectContaining({ destructive: true }),
+        );
+        expect(signOutEverywhereSpy).toHaveBeenCalledTimes(signOuts);
+        expect(machineDetailsAccount.loginWithCredentials.mock.calls).toEqual(
+            accepts ? [[{ ...machineDetailsAccount.credentials, token: 'new' }]] : [],
+        );
     });
 
     it('renders one replacement repair action that opens a candidate picker', async () => {
@@ -334,7 +424,6 @@ describe('MachineDetailScreen (revoke/forget machine)', () => {
     });
 
     it('opens the replacement picker with candidates regardless of spawn readiness', async () => {
-        onlineMachineIds.delete('machine-2');
         machineState.all = machineState.all.map((machine) =>
             machine.id === 'machine-2'
                 ? { ...machine, active: false, activeAt: 0 }
@@ -398,7 +487,6 @@ describe('MachineDetailScreen (revoke/forget machine)', () => {
             active: false,
             activeAt: Date.now(),
         };
-        onlineMachineIds.add('machine-1');
         confirmSpy.mockResolvedValueOnce(true);
         const { default: MachineDetailScreen } = await import('@/app/(app)/machine/[id]');
 

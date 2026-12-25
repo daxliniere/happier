@@ -1,9 +1,16 @@
+import type { Prisma } from "@prisma/client";
+
+import { inSessionWriteTx } from "@/app/session/inSessionWriteTx";
 import { type SessionParticipantCursor } from "@/app/session/changeTracking/markSessionParticipantsChanged";
 import { markPendingStateChangedParticipants } from "@/app/session/pending/markPendingStateChangedParticipants";
+import { applyPendingSessionStateChange } from "@/app/session/pending/applyPendingSessionStateChange";
+import { markPendingDeliveryRowBlocked } from "@/app/session/pending/markPendingDeliveryRowBlocked";
+import { lockPendingWriteTargetsInTx } from "@/app/session/pending/lockPendingWriteTargetsInTx";
 import {
-    inTx,
+    afterTx,
     isTransactionAcquisitionUnavailableError,
     isTransactionDeadlineExceededError,
+    PostgresWriteReplayRequiredError,
     type Tx,
 } from "@/storage/inTx";
 import { readEncryptionFeatureEnv } from "@/app/features/catalog/readFeatureEnv";
@@ -25,9 +32,10 @@ import { resolvePendingTranscriptCompatibility } from "@/app/session/pending/pen
 import { logger } from "@/utils/logging/log";
 import { readStoredSessionRuntimeActivityProjectionResult } from "@/app/session/runtimeActivity/projection";
 import {
-    isTrustedPendingPublisherFenceCurrent,
+    acquireTrustedPendingPublisherAuthority,
+    readTrustedPublisherSession,
     type TrustedPendingPublisherFence,
-} from "@/app/session/pending/pendingPublisherAuthority";
+} from "@/app/presence/publisherWriteAuthority";
 import { reconcilePendingActivationAuthorizationForRemovedRequestInTx } from "@/app/session/pending/pendingActivationAuthorization";
 
 type ParticipantCursor = SessionParticipantCursor;
@@ -50,7 +58,7 @@ type RuntimeActivityPendingDeferredReason =
     | "runtime_activity_unknown";
 
 export type PendingForegroundState = "ready" | "active_steerable" | "active_unsteerable";
-export type { TrustedPendingPublisherFence } from "@/app/session/pending/pendingPublisherAuthority";
+export type { TrustedPendingPublisherFence } from "@/app/presence/publisherWriteAuthority";
 
 export type MaterializeNextPendingMessageResult =
     | {
@@ -79,7 +87,7 @@ export type MaterializeNextPendingMessageResult =
         deliveryState?: PendingMaterializationDeliveryState;
       }
     | { ok: false; error: "transaction-unavailable"; retryAfterMs: number }
-    | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "requested-action-conflict" | "transcript-conflict" | "internal" };
+    | { ok: false; error: "session-not-found" | "forbidden" | "invalid-params" | "requested-action-conflict" | "internal" };
 
 function toSessionMessageContentFromPending(content: PrismaJson.SessionPendingMessageContent): PrismaJson.SessionMessageContent {
     return content;
@@ -87,9 +95,8 @@ function toSessionMessageContentFromPending(content: PrismaJson.SessionPendingMe
 
 async function tryRejoinProviderClaimInTx(params: Readonly<{
     tx: Tx;
-    actorUserId: string;
     sessionId: string;
-    trustedPublisherFence: TrustedPendingPublisherFence;
+    publisherSessionWhere: Prisma.SessionWhereInput;
 }>): Promise<MaterializeNextPendingMessageResult | null> {
         const tx = params.tx;
             const claimed = await tx.sessionPendingMessage.findFirst({
@@ -114,6 +121,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                 return { ok: false, error: "invalid-params" };
             }
             if (claimed.providerAction === null) {
+                await lockPendingWriteTargetsInTx(tx, params.sessionId, { observed: claimed });
                 const blocked = pendingDeliveryStatusV1ToPersistedFields({
                     status: "blocked",
                     reason: "delivery_outcome_uncertain",
@@ -138,12 +146,7 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
                     },
                 });
                 const publisherFence = await tx.session.updateMany({
-                    where: {
-                        id: params.sessionId,
-                        active: true,
-                        archivedAt: null,
-                        lastActiveAt: params.trustedPublisherFence.committedFence,
-                    },
+                    where: params.publisherSessionWhere,
                     data: { pendingBlockedCount, pendingVersion: { increment: 1 } },
                 });
                 if (publisherFence.count !== 1) throw new PublisherAuthorityLostError();
@@ -214,6 +217,15 @@ async function tryRejoinProviderClaimInTx(params: Readonly<{
             };
 }
 
+async function areAllUnresolvedClaimsSteers(tx: Tx, sessionId: string): Promise<boolean> {
+    const unresolvedActions = await tx.sessionPendingMessage.findMany({
+        where: { sessionId, status: "queued", deliveryState: "delivering" },
+        select: { providerAction: true },
+    });
+    return unresolvedActions.length > 0
+        && unresolvedActions.every((claim) => claim.providerAction === "steer");
+}
+
 export async function materializeNextPendingMessageForCurrentPublisher(params: Readonly<{
     actorUserId: string;
     sessionId: string;
@@ -225,9 +237,10 @@ export async function materializeNextPendingMessageForCurrentPublisher(params: R
     deadlineAtMs?: number;
 }>): Promise<MaterializeNextPendingMessageResult> {
     try {
-        return await inTx(
+        return await inSessionWriteTx(
+            params.sessionId,
             async (tx) => await materializeNextPendingMessageForCurrentPublisherInTx({ ...params, tx }),
-            params.deadlineAtMs === undefined ? {} : { deadlineAtMs: params.deadlineAtMs },
+            { deadlineAtMs: params.deadlineAtMs, postgresIsolationLevel: "ReadCommitted", publisherMachine: params.trustedPublisherFence },
         );
     } catch (error) {
         return mapPendingMaterializationError(error);
@@ -272,7 +285,8 @@ export async function materializeNextPendingMessage(
 
 export function mapPendingMaterializationError(error: unknown): MaterializeNextPendingMessageResult {
     if (error instanceof PublisherAuthorityLostError) return { ok: false, error: "forbidden" };
-    if (isTransactionDeadlineExceededError(error) || isTransactionAcquisitionUnavailableError(error)) {
+    if (isTransactionDeadlineExceededError(error) || isTransactionAcquisitionUnavailableError(error)
+        || error instanceof PostgresWriteReplayRequiredError) {
         return { ok: false, error: "transaction-unavailable", retryAfterMs: 1_000 };
     }
     return { ok: false, error: "internal" };
@@ -298,19 +312,26 @@ async function materializeNextPendingMessageInTx(
     if (!params.trustedPublisherFence) {
         return { ok: false, error: "forbidden" };
     }
-    if (!await isTrustedPendingPublisherFenceCurrent({
-        tx,
-        actorUserId,
-        sessionId,
-        fence: params.trustedPublisherFence,
-    })) return { ok: false, error: "forbidden" };
-    const rejoined = await tryRejoinProviderClaimInTx({
-        tx,
-        actorUserId,
-        sessionId,
-        trustedPublisherFence: params.trustedPublisherFence,
+    const publisherSession = await readTrustedPublisherSession({
+        tx, actorUserId, sessionId, fence: params.trustedPublisherFence,
     });
-    if (rejoined !== null) return rejoined;
+    if (!publisherSession) return { ok: false, error: "forbidden" };
+    const rejoinUnresolvedClaim = () => tryRejoinProviderClaimInTx({
+        tx,
+        sessionId,
+        publisherSessionWhere: publisherSession.where,
+    });
+    // An unresolved claim is normally rejoined before any new claim, so delivery stays one
+    // provider invocation at a time. Steers are the exception: the provider queues them natively
+    // and injects every queued steer together at its next input boundary, each with its own
+    // acceptance evidence. While every unresolved claim is a steer and the turn is still
+    // steerable, a further steer may be claimed; any other selection rejoins first (below).
+    const steerPipelineOpen = foregroundState === "active_steerable"
+        && await areAllUnresolvedClaimsSteers(tx, sessionId);
+    if (!steerPipelineOpen) {
+        const rejoined = await rejoinUnresolvedClaim();
+        if (rejoined !== null) return rejoined;
+    }
     if (
         foregroundState !== "ready"
         && foregroundState !== "active_steerable"
@@ -403,17 +424,6 @@ async function materializeNextPendingMessageInTx(
                     updatedAt: true,
                 },
             });
-
-            if (
-                !await isTrustedPendingPublisherFenceCurrent({
-                    tx,
-                    actorUserId,
-                    sessionId,
-                    fence: params.trustedPublisherFence,
-                })
-            ) {
-                return { ok: false, error: "forbidden" } as const;
-            }
 
             if (
                 params.expectedPendingVersion !== undefined
@@ -556,6 +566,10 @@ async function materializeNextPendingMessageInTx(
                 : requestedAction.kind === "send_now" && foregroundState !== "ready"
                     ? "interrupt_and_send"
                     : "send";
+            if (steerPipelineOpen && providerAction !== "steer") {
+                const rejoined = await rejoinUnresolvedClaim();
+                if (rejoined !== null) return rejoined;
+            }
             const consumesRuntimeActivity = deliveryTiming === "after_runtime_idle" && (
                 requestedAction.kind === "enqueue"
                 || (requestedAction.kind === "steer_if_active" && foregroundState !== "active_steerable")
@@ -595,6 +609,7 @@ async function materializeNextPendingMessageInTx(
             }
 
             const localId = nextPending.localId;
+            await lockPendingWriteTargetsInTx(tx, sessionId, { observed: nextPending });
             const content = toSessionMessageContentFromPending(nextPending.content as PrismaJson.SessionPendingMessageContent);
             const messageRole = resolveSessionMessageRole({
                 content,
@@ -622,7 +637,34 @@ async function materializeNextPendingMessageInTx(
                         pending: { content, messageRole },
                     });
                     if (!compatibility.ok) {
-                        return { ok: false, error: "transcript-conflict" } as const;
+                        if (!await acquireTrustedPendingPublisherAuthority({
+                            tx, actorUserId, sessionId, fence: params.trustedPublisherFence,
+                        })) return { ok: false, error: "forbidden" } as const;
+
+                        // A conflicting transcript row cannot establish what previously reached the provider.
+                        const pendingBlockedCountDelta = await markPendingDeliveryRowBlocked(tx, {
+                            sessionId, row: nextPending, reason: "unknown",
+                        });
+                        if (pendingBlockedCountDelta === null) {
+                            const current = await tx.session.findUniqueOrThrow({
+                                where: { id: sessionId },
+                                select: { pendingCount: true, pendingBlockedCount: true, pendingVersion: true },
+                            });
+                            return { ok: true, didMaterialize: false, ...current, deliveryState: noopDeliveryState } as const;
+                        }
+                        const { participantCursors, ...state } = await applyPendingSessionStateChange({
+                            tx, sessionId, pendingBlockedCountDelta,
+                        });
+                        afterTx(tx, () => logger.warn({ sessionId, localId, conflict: compatibility.conflict },
+                            "Pending materialization blocked by a transcript conflict"));
+                        return {
+                            ok: true,
+                            didMaterialize: false,
+                            ...state,
+                            pendingStateChanged: true,
+                            participantCursorsPending: participantCursors,
+                            deliveryState: noopDeliveryState,
+                        } as const;
                     }
                 }
 
@@ -680,10 +722,7 @@ async function materializeNextPendingMessageInTx(
                 } as const;
                 const sessionFence = await tx.session.updateMany({
                     where: {
-                        id: sessionId,
-                        active: true,
-                        archivedAt: null,
-                        lastActiveAt: params.trustedPublisherFence.committedFence,
+                        ...publisherSession.where,
                         ...(consumesRuntimeActivity
                             ? { runtimeActivityRevision: BigInt(params.expectedRuntimeActivityRevision!) }
                             : {}),

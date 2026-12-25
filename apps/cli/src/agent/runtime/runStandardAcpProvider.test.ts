@@ -7,9 +7,11 @@ import { createFakeAcpRuntimeBackend } from '@/testkit/backends/acpRuntimeBacken
 import { createMockSession, createMutableApiSessionClientFixture } from '@/testkit/backends/sessionFixtures';
 import { createTestMetadata } from '@/testkit/backends/sessionMetadata';
 import { createEnvKeyScope } from '@/testkit/env/envScope';
+import { SessionControlApplyError } from './sessionControlApplyError';
 import { createTempDir, removeTempDir } from '@/testkit/fs/tempDir';
 import { reloadConfiguration } from '@/configuration';
 import * as daemonControlClient from '@/daemon/controlClient';
+import { HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY } from '@/daemon/spawn/pendingFirstInput';
 import { runPermissionModePromptLoop } from './runPermissionModePromptLoop';
 import { createPermissionModeQueueState } from './createPermissionModeQueueState';
 
@@ -266,8 +268,8 @@ describe('runStandardAcpProvider', () => {
   it.each(['runtime', 'startup'] as const)('respects %s ownership when reporting tmux startup fallback', async (terminalHostOwner) => {
     const harness = createHarness();
     const home = await createTempDir('happier-provider-terminal-owner-');
-    const env = createEnvKeyScope(['HAPPIER_HOME_DIR']);
-    env.patch({ HAPPIER_HOME_DIR: home });
+    const env = createEnvKeyScope(['HAPPIER_HOME_DIR', HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY]);
+    env.patch({ HAPPIER_HOME_DIR: home, [HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY]: undefined });
     reloadConfiguration();
     const daemonReport = vi.spyOn(daemonControlClient, 'notifyDaemonSessionStarted').mockResolvedValue({});
     harness.opts.startedBy = 'daemon';
@@ -295,6 +297,47 @@ describe('runStandardAcpProvider', () => {
       } else {
         expect(harness.session.sendSessionEvent).toHaveBeenCalledWith(warning);
       }
+    } finally {
+      daemonReport.mockRestore();
+      env.restore();
+      reloadConfiguration();
+      await removeTempDir(home);
+    }
+  });
+
+  it('reports the daemon session and exposes Stop before admitting its first input', async () => {
+    const harness = createHarness();
+    const home = await createTempDir('happier-provider-first-input-');
+    const env = createEnvKeyScope(['HAPPIER_HOME_DIR', HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY]);
+    env.patch({
+      HAPPIER_HOME_DIR: home,
+      [HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY]: JSON.stringify({ text: 'Start this turn', localId: 'spawn-first:standard-acp' }),
+    });
+    reloadConfiguration();
+    const daemonReport = vi.spyOn(daemonControlClient, 'notifyDaemonSessionStarted').mockResolvedValue({});
+    harness.opts.startedBy = 'daemon';
+    harness.deps.createSessionMetadataFn = undefined;
+    harness.deps.initializeBackendRunSessionFn = undefined;
+    harness.session.updateAgentState = vi.fn(async () => undefined);
+    harness.session.enqueueSessionUserMessage = vi.fn(async () => {
+      expect(daemonReport).toHaveBeenCalled();
+      expect(harness.metrics.killHandler).toBeTypeOf('function');
+    });
+    harness.deps.initializeBackendApiContextFn = async () => ({
+      machineId: 'machine-1',
+      api: {
+        getOrCreateSession: async ({ metadata }: { metadata: Metadata }) => createMockSession({ id: 'session-1', metadata }),
+        sessionSyncClient: () => harness.session,
+        push: () => ({ sendToAllDevices: () => undefined }),
+      },
+    });
+
+    try {
+      await runStandardAcpProvider(harness.opts, harness.config, harness.deps);
+      expect(harness.session.enqueueSessionUserMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        localId: 'spawn-first:standard-acp',
+      }));
+      expect(process.env[HAPPIER_DAEMON_PENDING_FIRST_INPUT_ENV_KEY]).toBeUndefined();
     } finally {
       daemonReport.mockRestore();
       env.restore();
@@ -781,6 +824,7 @@ describe('runStandardAcpProvider', () => {
 
     expect(runtime.steerPrompt).toHaveBeenCalledWith('hello', {
       onProviderPromptAccepted: expect.any(Function),
+      onProviderPromptRejected: expect.any(Function),
     });
   });
 
@@ -869,7 +913,10 @@ describe('runStandardAcpProvider', () => {
       setSessionMode: vi.fn(async () => undefined),
       setSessionConfigOption: vi.fn(async () => undefined),
       setSessionModel: vi.fn(async () => undefined),
-      steerPrompt: vi.fn(async (_text: string, _options: { onProviderPromptUnconfirmed: () => void }) => {}),
+      steerPrompt: vi.fn(async (_text: string, _options: {
+        onProviderPromptUnconfirmed: () => void;
+        onProviderPromptRejected?: () => void;
+      }) => undefined),
     };
 
     harness.config.createRuntime = () => runtime as any;
@@ -910,8 +957,17 @@ describe('runStandardAcpProvider', () => {
       localIds: ['local-1'],
       onProviderPromptAccepted: expect.any(Function),
       onProviderPromptUnconfirmed: expect.any(Function),
+      onProviderPromptRejected: expect.any(Function),
       userMessageSeq: 1,
       userMessageSeqs: [1],
+    });
+    // A steer the provider refused returns to pending delivery instead of staying in flight.
+    const observeOutcome = harness.session.bindProviderInputOutcomeProducer.mock.results[0]?.value;
+    runtime.steerPrompt.mock.calls[0]?.[1]?.onProviderPromptRejected?.();
+    expect(observeOutcome).toHaveBeenCalledWith({
+      kind: 'rejected_before_effect',
+      localId: 'local-1',
+      reason: 'steering_unavailable',
     });
   });
 
@@ -1286,6 +1342,24 @@ describe('runStandardAcpProvider', () => {
     expect(harness.metrics.cleanupCalls).toBe(1);
   });
 
+  it('cancels provider work for an ending session on termination but keeps a turn abort resumable', async () => {
+    const harness = createHarness();
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    harness.deps.runPermissionModePromptLoopFn = async () => {
+      await harness.handlers.get('abort')?.(undefined);
+      expect(harness.runtime.cancel).toHaveBeenLastCalledWith();
+      await harness.metrics.killHandler?.();
+    };
+
+    try {
+      await runStandardAcpProvider(harness.opts, harness.config, harness.deps);
+    } finally {
+      exitSpy.mockRestore();
+    }
+
+    expect(harness.runtime.cancel).toHaveBeenLastCalledWith({ sessionEnding: true });
+  });
+
   // Archiving is a user-intent action, never a lifecycle consequence. A terminal-started
   // Session whose runtime terminates must stay unarchived so it remains listed and
   // resumable, exactly like a daemon-started one.
@@ -1307,6 +1381,133 @@ describe('runStandardAcpProvider', () => {
     expect(sessionWasArchived(harness.session)).toBe(false);
     expect(harness.session.close).toHaveBeenCalled();
     expect(harness.metrics.cleanupCalls).toBe(1);
+  });
+
+  // A provider whose process owns the user's terminal (Pi native TUI) ends the runner when that
+  // process exits; the runner then cleans up exactly as for any other termination.
+  it('lets the provider runtime end the runner with the provider exit code', async () => {
+    const harness = createHarness();
+    harness.opts.startedBy = 'terminal';
+    let requestRunnerTermination: Parameters<StandardAcpProviderConfig['createRuntime']>[0]['requestRunnerTermination'] | null = null;
+    harness.config.createRuntime = (params) => {
+      requestRunnerTermination = params.requestRunnerTermination;
+      return harness.runtime;
+    };
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    harness.deps.runPermissionModePromptLoopFn = async () => {
+      requestRunnerTermination?.({ kind: 'exit', code: 7 });
+    };
+
+    try {
+      await runStandardAcpProvider(harness.opts, harness.config, harness.deps);
+      await vi.waitFor(() => expect(exitSpy).toHaveBeenCalledWith(7));
+    } finally {
+      exitSpy.mockRestore();
+    }
+
+    expect(harness.runtime.cancel).toHaveBeenCalled();
+    expect(harness.session.close).toHaveBeenCalledTimes(1);
+    expect(harness.metrics.cleanupCalls).toBe(1);
+    expect(sessionWasArchived(harness.session)).toBe(false);
+  });
+
+  it('reports a rejected live model selection and clears the failed override', async () => {
+    const harness = createHarness();
+    const sessionBoundary = { ...harness.session, onUserMessage: () => undefined, shouldAttemptPendingMaterialization: () => false };
+    // Keep the canonical fixture's mutable metadata rather than the harness's no-op spies.
+    delete sessionBoundary.getMetadataSnapshot;
+    delete sessionBoundary.updateMetadata;
+    const session = createMutableApiSessionClientFixture({
+      metadata: createTestMetadata({ path: '/tmp/workspace', permissionMode: 'default' }),
+      overrides: sessionBoundary,
+    });
+    const updateMetadata = session.updateMetadata.bind(session);
+    session.updateMetadata = async (updater) => {
+      await updateMetadata((metadata: Metadata | null) => metadata === null ? null : updater(metadata));
+    };
+    harness.deps.initializeBackendRunSessionFn = async () => ({
+      session, reconnectionHandle: null, reportedSessionId: session.sessionId, attachedToExistingSession: false,
+    });
+    delete harness.deps.createProviderEnforcedPermissionHandlerFn;
+    const sent: string[] = [];
+    const rejectedModels: string[] = [];
+    let queueState: ReturnType<typeof createPermissionModeQueueState>;
+    const backend = createFakeAcpRuntimeBackend({
+      sendPrompt: async (_sessionId, prompt) => {
+        sent.push(prompt);
+        if (sent.length === 1) {
+          await session.updateMetadata((metadata) => ({
+            ...metadata, modelOverrideV1: { v: 1, updatedAt: 10, modelId: 'unavailable-model' },
+          }));
+          queueState.messageQueue.push({ text: 'second prompt', localId: 'second' }, { permissionMode: 'default' });
+        }
+      },
+      setSessionModel: async (_sessionId, modelId) => {
+        rejectedModels.push(modelId);
+        throw SessionControlApplyError.definitive(new Error('Model unavailable'));
+      },
+    });
+    harness.config.flavor = 'acp:custom';
+    harness.config.agentMessageType = 'acp:custom';
+    harness.config.deliversSystemPromptAtSpawn = true;
+    harness.config.createRuntime = (params) => createTestAcpRuntime({
+      provider: 'acp:custom', directory: params.directory, session: params.session,
+      messageBuffer: params.messageBuffer, mcpServers: {}, permissionHandler: params.permissionHandler,
+      onThinkingChange: params.setThinking, ensureBackend: async () => backend,
+    });
+    harness.deps.createPermissionModeQueueStateFn = (params: Parameters<typeof createPermissionModeQueueState>[0]) => {
+      const state = createPermissionModeQueueState(params);
+      state.messageQueue.push({ text: 'first prompt', localId: 'first' }, { permissionMode: 'default' });
+      queueState = state;
+      return state;
+    };
+    let turns = 0;
+    harness.deps.runPermissionModePromptLoopFn = (params: Parameters<typeof runPermissionModePromptLoop>[0]) => runPermissionModePromptLoop({
+      ...params, shouldExit: () => turns >= 2 || params.shouldExit(), sendReady: () => { turns++; },
+    });
+    await runStandardAcpProvider(harness.opts, harness.config, harness.deps);
+    expect(sent).toEqual(['first prompt', 'second prompt']);
+    expect(rejectedModels).toEqual(['unavailable-model']);
+    expect(session.getMetadataSnapshot()?.modelOverrideV1?.modelId).not.toBe('unavailable-model');
+    expect(harness.session.sendSessionEvent).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'message', message: expect.stringContaining('Model unavailable'),
+    }));
+  });
+
+  it('dispatches provider-owned Stop while the Session flush is blocked', async () => {
+    const harness = createHarness();
+    let releaseFlush!: () => void;
+    const flush = new Promise<void>((resolve) => { releaseFlush = resolve; });
+    harness.session.flush.mockImplementation(() => flush);
+    delete harness.deps.createProviderEnforcedPermissionHandlerFn;
+    let cancelled = false;
+    const backend = createFakeAcpRuntimeBackend({
+      cancel: async () => { cancelled = true; },
+    });
+    harness.config.createRuntime = (params) => createTestAcpRuntime({
+      provider: 'pi',
+      directory: params.directory,
+      session: params.session,
+      messageBuffer: params.messageBuffer,
+      mcpServers: {},
+      permissionHandler: params.permissionHandler,
+      onThinkingChange: params.setThinking,
+      promptTurnOwner: 'provider',
+      ensureBackend: async () => backend,
+    });
+    harness.deps.runPermissionModePromptLoopFn = async (params: Parameters<typeof runPermissionModePromptLoop>[0]) => {
+      await params.runtime.startOrLoad({});
+      const stop = Promise.resolve(harness.handlers.get('abort')?.());
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(cancelled).toBe(true);
+      } finally {
+        releaseFlush();
+        await stop;
+      }
+    };
+
+    await runStandardAcpProvider(harness.opts, harness.config, harness.deps);
   });
 
   it.each(['completed', 'failed', 'flush-failed'] as const)(

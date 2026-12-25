@@ -7,15 +7,35 @@ import type { CanCallToolCallback, SDKAssistantMessage, SDKMessage, SDKResultMes
 import { createSubprocessStderrAppender, type BoundedTextFileAppender } from '@/agent/runtime/subprocessArtifacts';
 import { emitCanonicalTurnDiffTool } from '@/agent/runtime/emitCanonicalTurnDiffTool';
 import { ensureClaudeJsRuntimeExecutable } from '@/backends/claude/utils/ensureClaudeJsRuntimeExecutable';
+import { getDefaultClaudeCodePath } from '../sdk/utils';
+import { prepareClaudeSubprocessEnv } from '../spawn/buildClaudeSubprocessEnv';
+import { buildClaudeEffortCliArgs } from '../utils/claudeEffort';
+import { probeClaudeInstalledRuntimeCapabilities, resolveClaudeHelpProbeTimeoutMs } from '../sessionControls/probeClaudeInstalledRuntimeCapabilities';
 import { ClaudeTurnChangeTracker } from '../utils/ClaudeTurnChangeTracker';
 import { isClaudeExplicitDiffToolInput } from '../utils/isClaudeExplicitDiffToolInput';
-import { createClaudeSdkResultError } from './failure';
+import { createClaudeSdkResultFailure } from './failure';
 import type { AcpPermissionHandler } from '@/agent/acp/AcpBackend';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import {
   createClaudeProviderActivityLedger,
   normalizeClaudeProviderTaskEvent,
 } from '@/backends/claude/providerActivity/createClaudeProviderActivityLedger';
+import { hasClaudeQueuedUserTurns, isClaudeTaskNotificationResult, readClaudeResultUserMessageUuids } from '@/backends/claude/remote/resultTurnBoundary';
+
+/**
+ * One prompt this backend sent, settled by Claude's own result attribution.
+ *
+ * `answered` means a result named this prompt. The answer is complete once the background Agents
+ * that turn launched have reported and Claude has run the turns it queued for their reports: that
+ * last turn carries the real answer, so it stays part of this prompt's output.
+ */
+type PendingClaudeTurn = {
+  uuid: string;
+  answered: boolean;
+  resolve: () => void;
+  reject: (e: Error) => void;
+  buffer: string[];
+};
 
 export class ClaudeSdkAgentBackend implements AgentBackend {
   private readonly listeners: AgentMessageHandler[] = [];
@@ -44,16 +64,17 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
   private fatalError: Error | null = null;
 
   private sendChain: Promise<void> = Promise.resolve();
-  private pendingTurn: { resolve: () => void; reject: (e: Error) => void; buffer: string[] } | null = null;
+  private pendingTurn: PendingClaudeTurn | null = null;
   private pendingTurnCompletion: Promise<void> | null = null;
   private ignoreNextNonSuccessResult = false;
-  private currentTurnOrdinal = 0;
-  private settledTurnOrdinal = 0;
+  /** Claude has queued, or is running, a turn of its own (a task report or queued input). */
+  private claudeTurnPending = false;
 
   constructor(
     private readonly opts: Readonly<{
       cwd: string;
       modelId: string;
+      reasoningEffort?: string | null;
       permissionHandler: AcpPermissionHandler;
       settingsPath?: string;
       env?: NodeJS.ProcessEnv;
@@ -121,11 +142,23 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       label: 'claude-sdk',
     });
     const runtimeExecutable = await ensureClaudeJsRuntimeExecutable();
+    const effortArgs = buildClaudeEffortCliArgs({ modelId: model, effort: this.opts.reasoningEffort });
+    const pathToClaudeCodeExecutable = effortArgs.length > 0 ? getDefaultClaudeCodePath() : undefined;
+    const supportsEffort = pathToClaudeCodeExecutable && (await probeClaudeInstalledRuntimeCapabilities({
+      cwd: this.opts.cwd,
+      processEnv: prepareClaudeSubprocessEnv({
+        baseEnv: process.env,
+        envOverlay: { ...this.env, HAPPIER_CLAUDE_PATH: pathToClaudeCodeExecutable },
+      }),
+      timeoutMs: resolveClaudeHelpProbeTimeoutMs(),
+    })).supportsEffort;
     const q = query({
       prompt: this.promptStream,
       options: {
         cwd: this.opts.cwd,
         model: model ?? undefined,
+        ...(pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable } : {}),
+        extraArgs: supportsEffort ? effortArgs : [],
         executable: runtimeExecutable,
         // Execution runs are noninteractive and their admitted permission mode is enforced by
         // canCallTool. Pin Claude's outer mode so an ambient bypass default cannot open a blocking
@@ -178,13 +211,17 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
           completionReject = reject;
         });
 
-        this.pendingTurn = { resolve: completionResolve, reject: completionReject, buffer: [] };
+        const uuid = randomUUID();
+        this.pendingTurn = { uuid, answered: false, resolve: completionResolve, reject: completionReject, buffer: [] };
         this.pendingTurnCompletion = completionPromise;
-        this.currentTurnOrdinal += 1;
         this.turnChangeTracker.beginTurn();
 
+        // The uuid is how Claude's result names the prompt it answered (`user_message_uuids`).
         this.promptStream.push({
           type: 'user',
+          uuid,
+          session_id: '',
+          parent_tool_use_id: null,
           message: { role: 'user', content: typeof prompt === 'string' ? prompt : '' },
         });
         startedResolve();
@@ -244,7 +281,6 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       const pending = this.pendingTurn;
       this.pendingTurn = null;
       this.pendingTurnCompletion = null;
-      this.settledTurnOrdinal = this.currentTurnOrdinal;
       this.turnChangeTracker.resetTurn();
       pending?.reject(new Error('Turn cancelled'));
     }
@@ -294,7 +330,6 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       this.pendingTurn = null;
       this.pendingTurnCompletion = null;
       this.suppressedExplicitDiffCallIds.clear();
-      this.settledTurnOrdinal = this.currentTurnOrdinal;
       pending.reject(new Error('Agent disposed'));
     }
     try {
@@ -337,7 +372,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
         }
         const result = await this.opts.permissionHandler.handleToolCall(toolUseId, toolName, input);
         if (result.decision === 'denied' || result.decision === 'abort') {
-          return { behavior: 'deny', message: `Tool denied by execution-run policy: ${toolName}`, interrupt: true };
+          return { behavior: 'deny', message: `Tool denied by execution-run policy: ${toolName}`, interrupt: result.decision === 'abort' };
         }
         const updatedInput = input && typeof input === 'object' ? (input as Record<string, unknown>) : {};
         return { behavior: 'allow', updatedInput };
@@ -374,14 +409,22 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
   }
 
   private emitIdleIfProviderBackgroundWorkComplete(): void {
-    if (this.pendingTurn || this.providerActivityLedger.hasActiveProviderTasks()) return;
+    if (this.pendingTurn || this.claudeTurnPending || this.providerActivityLedger.hasActiveProviderTasks()) return;
     // The execution/cancellation target is deliberately broader than Activity membership:
     // typed task starts remain actionable even when they do not prove background work.
     if (this.activeTaskId) return;
     this.emit({ type: 'status', status: 'idle' });
   }
 
-  private completeSuccessfulTurn(params: Readonly<{ settledTurnOrdinal: number | null }>): void {
+  /** Settle the pending prompt once Claude answered it and has nothing left to report into it. */
+  private settlePendingTurnIfAnswerComplete(): void {
+    const pending = this.pendingTurn;
+    if (!pending?.answered) return;
+    if (this.claudeTurnPending || this.providerActivityLedger.hasActiveProviderAgentTasks()) return;
+    this.completeSuccessfulTurn();
+  }
+
+  private completeSuccessfulTurn(): void {
     const turnChangeSet = this.turnChangeTracker.completeTurn({
       sessionId: this.vendorSessionId ?? this.localSessionId,
       status: 'completed',
@@ -413,9 +456,6 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
       this.pendingTurnCompletion = null;
       pending.resolve();
     }
-    if (params.settledTurnOrdinal !== null) {
-      this.settledTurnOrdinal = params.settledTurnOrdinal;
-    }
     this.emitIdleIfProviderBackgroundWorkComplete();
   }
 
@@ -424,7 +464,11 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
     const type = msg.type;
     const taskFacts = normalizeClaudeProviderTaskEvent(msg);
     const taskActivity = taskFacts.activity;
+    // Claude reports a finished background Agent back to itself and answers in a turn of its own.
+    const endsAgentTask = taskActivity?.type === 'terminal'
+      && this.providerActivityLedger.isActiveProviderAgentTask(taskActivity);
     if (taskActivity) this.providerActivityLedger.apply(taskActivity);
+    if (endsAgentTask) this.claudeTurnPending = true;
     // The cancellation target is deliberately BROADER than Activity membership - a typed task that
     // names no session stays actionable - but broader is not unowned. A row that names ANOTHER
     // session is the one case we can prove is not ours, read from the same owner the admission gate
@@ -466,6 +510,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
 
     if (type === 'system') {
       const system = msg as SDKSystemMessage;
+      this.settlePendingTurnIfAnswerComplete();
       this.emitIdleIfProviderBackgroundWorkComplete();
 
       if (system.subtype === 'init') {
@@ -483,7 +528,7 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
           previousVendorSessionId !== system.session_id.trim(),
         );
         if (isSessionBoundary && pending) {
-          this.completeSuccessfulTurn({ settledTurnOrdinal: this.currentTurnOrdinal });
+          this.completeSuccessfulTurn();
         }
       }
       return;
@@ -564,35 +609,41 @@ export class ClaudeSdkAgentBackend implements AgentBackend {
 
     if (type === 'result') {
       const result = msg as SDKResultMessage;
-      if (result.num_turns <= this.settledTurnOrdinal) {
-        if (this.ignoreNextNonSuccessResult) {
-          this.ignoreNextNonSuccessResult = false;
-        }
-        return;
-      }
-
       this.noteVendorSessionId(result.session_id);
       this.emitTokenCountTelemetry(result);
+      this.claudeTurnPending = hasClaudeQueuedUserTurns(result);
 
-      if (result.subtype === 'success') {
-        this.completeSuccessfulTurn({ settledTurnOrdinal: result.num_turns });
+      // Claude names the prompts a result answers. Older producers can omit the UUID;
+      // a known task reaction never supplies that fallback evidence.
+      const pending = this.pendingTurn;
+      const answeredUuids = readClaudeResultUserMessageUuids(result);
+      const namesPending = pending !== null && answeredUuids.includes(pending.uuid);
+      const answersPending = pending !== null && !pending.answered
+        && (namesPending || (answeredUuids.length === 0 && !isClaudeTaskNotificationResult(result)));
+
+      if (result.subtype === 'success' && !result.is_error) {
+        if (answersPending) pending.answered = true;
+        this.settlePendingTurnIfAnswerComplete();
+        this.emitIdleIfProviderBackgroundWorkComplete();
         return;
       }
 
       if (this.ignoreNextNonSuccessResult) {
-        // Cancellation raced with a clean completion; clear the ignore flag so we don't swallow future errors.
+        // The cancelled turn's own error result; a clean completion may also have raced it.
         this.ignoreNextNonSuccessResult = false;
+        if (!namesPending) return;
       }
-      const pending = this.pendingTurn;
-      if (pending) {
+      const { error, detail } = createClaudeSdkResultFailure(result);
+      // A failure in the turn answering this prompt, or in a turn Claude ran on its own while this
+      // prompt waited for its background work, ends the prompt: that turn would carry the answer.
+      if (pending && (answersPending || pending.answered)) {
         this.pendingTurn = null;
         this.pendingTurnCompletion = null;
         this.turnChangeTracker.resetTurn();
         this.suppressedExplicitDiffCallIds.clear();
-        pending.reject(createClaudeSdkResultError(result));
+        pending.reject(error);
       }
-      this.settledTurnOrdinal = result.num_turns;
-      this.emit({ type: 'status', status: 'error', detail: String(result.subtype) });
+      this.emit({ type: 'status', status: 'error', detail });
       return;
     }
   }

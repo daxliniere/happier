@@ -28,6 +28,13 @@ const OPTION_LONG_PRESS_DELAY_MS = 850;
 export type OptionLongPressHandler = (option: Option) => boolean | void | Promise<boolean | void>;
 export const MarkdownOptionsHiddenContext = React.createContext<boolean | ReadonlySet<string>>(false);
 
+/**
+ * Lets the host frame a message's interactive option buttons, for example to collapse them once the
+ * user has answered. Read-only option lists (no `onOptionPress`) are never framed.
+ */
+export type MarkdownInteractiveOptionsFrame = (options: React.ReactNode) => React.ReactNode;
+export const MarkdownInteractiveOptionsFrameContext = React.createContext<MarkdownInteractiveOptionsFrame | null>(null);
+
 type MarkdownBlockViewProps = {
     block: MarkdownBlock;
     first: boolean;
@@ -109,13 +116,9 @@ function RenderTextBlock(props: { spans: MarkdownSpan[], first: boolean, last: b
             <MarkdownSpansView
                 spans={props.spans}
                 baseStyle={baseStyle}
-                linkStyle={style.link}
                 onLinkPress={props.onLinkPress}
-                resolveSpanStyle={(s) => {
-                    if (props.variant === 'thinking' && s === 'code') return style.thinkingInlineCode;
-                    return (style as any)[s];
-                }}
-                inlineTextSelectable={false}
+                variant={props.variant}
+                parentTextSelectable={props.selectable}
                 streamingReveal={props.streamingReveal}
                 streamingRevealPreset={props.streamingRevealPreset}
             />
@@ -131,13 +134,9 @@ function RenderHeaderBlock(props: { level: 1 | 2 | 3 | 4 | 5 | 6, spans: Markdow
             <MarkdownSpansView
                 spans={props.spans}
                 baseStyle={headerStyle}
-                linkStyle={style.link}
                 onLinkPress={props.onLinkPress}
-                resolveSpanStyle={(sn) => {
-                    if (props.variant === 'thinking' && sn === 'code') return style.thinkingInlineCode;
-                    return (style as any)[sn];
-                }}
-                inlineTextSelectable={false}
+                variant={props.variant}
+                parentTextSelectable={props.selectable}
                 streamingReveal={props.streamingReveal}
                 streamingRevealPreset={props.streamingRevealPreset}
             />
@@ -157,13 +156,9 @@ function RenderListBlock(props: { items: { depth: number, spans: MarkdownSpan[] 
                             <MarkdownSpansView
                                 spans={item.spans}
                                 baseStyle={listStyle}
-                                linkStyle={style.link}
                                 onLinkPress={props.onLinkPress}
-                                resolveSpanStyle={(sn) => {
-                                    if (props.variant === 'thinking' && sn === 'code') return style.thinkingInlineCode;
-                                    return (style as any)[sn];
-                                }}
-                                inlineTextSelectable={false}
+                                variant={props.variant}
+                                parentTextSelectable={props.selectable}
                                 streamingReveal={props.streamingReveal}
                                 streamingRevealPreset={props.streamingRevealPreset}
                             />
@@ -187,13 +182,9 @@ function RenderNumberedListBlock(props: { items: { depth: number, number: number
                             <MarkdownSpansView
                                 spans={item.spans}
                                 baseStyle={listStyle}
-                                linkStyle={style.link}
                                 onLinkPress={props.onLinkPress}
-                                resolveSpanStyle={(sn) => {
-                                    if (props.variant === 'thinking' && sn === 'code') return style.thinkingInlineCode;
-                                    return (style as any)[sn];
-                                }}
-                                inlineTextSelectable={false}
+                                variant={props.variant}
+                                parentTextSelectable={props.selectable}
                                 streamingReveal={props.streamingReveal}
                                 streamingRevealPreset={props.streamingRevealPreset}
                             />
@@ -238,12 +229,13 @@ function RenderOptionsBlock(props: {
     textStyle?: StyleProp<TextStyle>,
 }) {
     const optionsHidden = React.useContext(MarkdownOptionsHiddenContext);
+    const frame = React.useContext(MarkdownInteractiveOptionsFrameContext);
     if (optionsHidden === true && props.onOptionPress) return null;
     const hiddenTitles = optionsHidden instanceof Set ? optionsHidden : null;
     const visibleItems = props.items.filter((item) => !props.onOptionPress || !hiddenTitles?.has(item));
     if (props.onOptionPress && visibleItems.length === 0) return null;
     const optionTextStyle = [style.optionText, props.textStyle];
-    return (
+    const options = (
         <View
             style={[style.optionsContainer, props.first && style.first, props.last && style.last]}
             {...(props.onOptionPress ? TRANSCRIPT_FOLLOW_HOLD_WEB_PROPS : undefined)}
@@ -272,6 +264,7 @@ function RenderOptionsBlock(props: {
             })}
         </View>
     );
+    return props.onOptionPress && frame ? frame(options) : options;
 }
 
 function MarkdownOptionButton(props: {
@@ -344,7 +337,7 @@ function MarkdownOptionText(props: Readonly<{
     }
     return (
         <Text selectable={props.selectable} style={props.textStyle}>
-            <MarkdownSpansView spans={spans} baseStyle={props.textStyle} linkStyle={style.link} onLinkPress={props.onLinkPress} />
+            <MarkdownSpansView spans={spans} baseStyle={props.textStyle} parentTextSelectable={props.selectable} onLinkPress={props.onLinkPress} />
         </Text>
     );
 }
@@ -360,31 +353,6 @@ const style = StyleSheet.create((theme) => ({
         marginTop: 8,
         marginBottom: 8,
         color: theme.colors.text.primary,
-        fontWeight: '400',
-    },
-
-    italic: {
-        ...Typography.default('italic'),
-    },
-    bold: {
-        ...Typography.default('semiBold'),
-    },
-    semibold: {
-        ...Typography.default('semiBold'),
-    },
-    code: {
-        ...Typography.mono(),
-        fontSize: 14,
-        lineHeight: 20,
-        backgroundColor: theme.colors.surface.selected,
-    },
-    thinkingInlineCode: {
-        ...Typography.mono(),
-        backgroundColor: 'transparent',
-    },
-    link: {
-        ...Typography.default(),
-        color: theme.colors.text.link,
         fontWeight: '400',
     },
 

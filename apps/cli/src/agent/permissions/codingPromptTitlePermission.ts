@@ -1,11 +1,8 @@
 import {
   getSessionTitleFromMetadata,
   resolveCodingPromptSessionTitleInstructionModeV1,
-  parseHappierToolsShellBridgeCommand,
 } from '@happier-dev/protocol';
 import { isChangeTitleToolLikeName } from '@happier-dev/protocol/tools/v2';
-
-import { extractShellCommand } from './permissionToolIdentifier';
 
 function readActionId(input: unknown): string {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return '';
@@ -29,22 +26,8 @@ function readTitle(input: unknown): string | null {
   return typeof title === 'string' ? title : null;
 }
 
-function readTitleActionInput(input: unknown): string | null {
-  return readTitle(readRecord(input)?.input);
-}
-
 function readRequestedSessionTitle(toolName: string, input: unknown): string | null {
-  if (isTitleActionExecute(toolName, input)) return readTitleActionInput(input);
-
-  const lowerToolName = toolName.toLowerCase();
-  if (lowerToolName === 'bash' || lowerToolName === 'execute' || lowerToolName === 'shell') {
-    const command = extractShellCommand(input);
-    const parsed = command ? parseHappierToolsShellBridgeCommand(command) : null;
-    if (!parsed || parsed.kind !== 'call' || parsed.source !== 'happier') return null;
-    if (isTitleActionExecute(parsed.tool, parsed.args)) return readTitleActionInput(parsed.args);
-    return isChangeTitleToolLikeName(parsed.tool) ? readTitle(parsed.args) : null;
-  }
-
+  if (isTitleActionExecute(toolName, input)) return readTitle(readRecord(input)?.input);
   return isChangeTitleToolLikeName(toolName) ? readTitle(input) : null;
 }
 
@@ -62,7 +45,8 @@ function getSingleVersionToken(title: string): Readonly<{ value: string; before:
   return { value, before: title.slice(0, start), after: title.slice(start + value.length) };
 }
 
-function isVersionOnlySessionTitleUpdate(currentTitle: string | null, requestedTitle: string | null): boolean {
+/** Locked titles permit a release/build version refresh, but preserve the exact surrounding title text. */
+export function isVersionOnlySessionTitleUpdate(currentTitle: string | null, requestedTitle: string | null): boolean {
   if (currentTitle === null || requestedTitle === null || currentTitle === requestedTitle) return false;
   const current = getSingleVersionToken(currentTitle);
   const requested = getSingleVersionToken(requestedTitle);
@@ -72,26 +56,9 @@ function isVersionOnlySessionTitleUpdate(currentTitle: string | null, requestedT
     && current.before === requested.before
     && current.after === requested.after;
 }
-
-function isShellBridgeTitleCall(toolName: string, input: unknown): boolean {
-  const lowerToolName = toolName.toLowerCase();
-  if (lowerToolName !== 'bash' && lowerToolName !== 'execute' && lowerToolName !== 'shell') return false;
-
-  const command = extractShellCommand(input);
-  if (!command) return false;
-
-  const parsed = parseHappierToolsShellBridgeCommand(command);
-  if (!parsed || parsed.kind !== 'call') return false;
-  if (parsed.source !== 'happier') return false;
-  return parsed.tool === 'change_title'
-    || parsed.tool === 'session_title_set'
-    || isTitleActionExecute(parsed.tool, parsed.args);
-}
-
 export function isAgentSessionTitleToolCall(toolName: string, input: unknown): boolean {
   return isChangeTitleToolLikeName(toolName)
-    || isTitleActionExecute(toolName, input)
-    || isShellBridgeTitleCall(toolName, input);
+    || isTitleActionExecute(toolName, input);
 }
 
 /**
@@ -107,7 +74,6 @@ export function shouldDenyAgentSessionTitleToolCall(params: Readonly<{
 }>): boolean {
   if (!isAgentSessionTitleToolCall(params.toolName, params.input)) return false;
   if (resolveCodingPromptSessionTitleInstructionModeV1(params.settings, params.sessionMetadata) !== 'disabled') return false;
-  // Locked titles permit a release/build version refresh, but preserve the exact surrounding title text.
   return !isVersionOnlySessionTitleUpdate(
     getSessionTitleFromMetadata(params.sessionMetadata),
     readRequestedSessionTitle(params.toolName, params.input),

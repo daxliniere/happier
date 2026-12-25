@@ -25,7 +25,7 @@ import type { StreamedTranscriptWriterSession } from '@/api/session/streamedTran
 
 export type DeferredApiSessionTarget = Readonly<{
   sessionTurnLifecycle?: SessionClientPort['sessionTurnLifecycle'];
-  subscribeToSessionConnectionState?: StreamedTranscriptWriterSession['subscribeToSessionConnectionState'];
+  subscribeToTranscriptReplayReady?: StreamedTranscriptWriterSession['subscribeToTranscriptReplayReady'];
   sessionId: string;
   rpcHandlerManager: RpcHandlerManagerLike;
   setSessionRuntimeControls?: (controls: SessionRuntimeControls | null) => void;
@@ -35,6 +35,7 @@ export type DeferredApiSessionTarget = Readonly<{
   sendSessionEvent: (event: unknown, id?: string) => void;
   sendClaudeSessionMessage: (message: unknown, meta?: unknown) => void;
   sendClaudeSessionMessageCommittedExact?: (message: unknown, meta?: Record<string, unknown>) => Promise<void>;
+  sendRecoveredClaudeTranscriptMessages?: SessionClientPort['sendRecoveredClaudeTranscriptMessages'];
   recordClaudeJsonlMessageConsumed?: (message: unknown, meta?: unknown) => void;
   setProviderOwnedUserMessageEchoClassifier?: (classifier: ProviderOwnedUserMessageEchoClassifier | null) => void;
   fetchCommittedClaudeJsonlMessageBaseline?: (opts?: { take?: number }) => Promise<import('@/backends/claude/utils/claudeJsonlMessageKey').CommittedClaudeJsonlMessageBaseline>;
@@ -70,6 +71,8 @@ export type DeferredApiSessionTarget = Readonly<{
   updateAgentState: (updater: (state: AgentState) => AgentState, options?: AgentStateWriteOptions) => void | Promise<void>;
   updateAgentStateRequestSettlement: (updater: (state: AgentState) => AgentState) => Promise<void>;
   getRuntimeActivitySnapshotPublisher?: () => SessionRuntimeActivitySnapshotPublisher | null;
+  readRuntimeActivitySnapshotTail?: SessionClientPort['readRuntimeActivitySnapshotTail'];
+  waitForRuntimeActivitySnapshotTailChange?: SessionClientPort['waitForRuntimeActivitySnapshotTailChange'];
   keepAlive: (thinking: boolean, mode: 'local' | 'remote') => void;
   getMetadataSnapshot: () => Metadata | null;
   getAgentStateSnapshot?: () => AgentState | null;
@@ -231,6 +234,16 @@ export class DeferredApiSessionClient {
     }, 'sendClaudeSessionMessageCommittedExact');
   }
 
+  sendRecoveredClaudeTranscriptMessages(
+    messages: Parameters<NonNullable<SessionClientPort['sendRecoveredClaudeTranscriptMessages']>>[0],
+  ): Promise<boolean> {
+    return this.withAttachedTarget(async (target) => {
+      const admit = target.sendRecoveredClaudeTranscriptMessages;
+      if (!admit) throw new Error('Attached session client does not support recovered Claude transcripts');
+      return await admit.call(target, messages);
+    }, false);
+  }
+
   bindProviderInputOutcomeProducer(producer: SessionProviderInputOutcomeProducer): SessionProviderInputOutcomeObserver {
     if (this.cancelled || this.runtimeTerminationStarted) return () => {};
     let observe: SessionProviderInputOutcomeObserver | undefined;
@@ -251,13 +264,13 @@ export class DeferredApiSessionClient {
     return this.target?.hasPendingProviderInputAcceptance?.(localId) ?? false;
   }
 
-  subscribeToSessionConnectionState(
-    listener: Parameters<NonNullable<StreamedTranscriptWriterSession['subscribeToSessionConnectionState']>>[0],
+  subscribeToTranscriptReplayReady(
+    listener: Parameters<NonNullable<StreamedTranscriptWriterSession['subscribeToTranscriptReplayReady']>>[0],
   ): () => void {
     if (this.cancelled) return () => {};
     let disposeTarget: (() => void) | undefined;
     const bind = (target: DeferredApiSessionTarget) => {
-      disposeTarget = target.subscribeToSessionConnectionState?.(listener);
+      disposeTarget = target.subscribeToTranscriptReplayReady?.(listener);
     };
     if (this.target) bind(this.target);
     else this.pendingSessionBindings.add(bind);
@@ -652,6 +665,18 @@ export class DeferredApiSessionClient {
     return this.target?.getRuntimeActivitySnapshotPublisher?.() ?? null;
   }
 
+  readRuntimeActivitySnapshotTail(): ReturnType<NonNullable<SessionClientPort['readRuntimeActivitySnapshotTail']>> {
+    if (this.cancelled) return undefined;
+    return this.target?.readRuntimeActivitySnapshotTail?.();
+  }
+
+  async waitForRuntimeActivitySnapshotTailChange(sequence: number, signal?: AbortSignal): Promise<boolean> {
+    return await this.withAttachedTarget(
+      (target) => target.waitForRuntimeActivitySnapshotTailChange?.(sequence, signal) ?? false,
+      false,
+    );
+  }
+
   wakePendingMaterialization(): void {
     if (this.cancelled) return;
     if (this.target) {
@@ -842,6 +867,7 @@ export class DeferredApiSessionClient {
   private forwardCommittedCall<TResult>(
     call: (target: DeferredApiSessionTarget) => Promise<TResult>,
     hint: string,
+    droppedResult: TResult = undefined as TResult,
   ): Promise<TResult> {
     const target = this.target;
     if (target && !this.flushInFlight) {
@@ -850,7 +876,7 @@ export class DeferredApiSessionClient {
 
     const deferred = createDeferredPromise<TResult>();
     if (this.cancelled) {
-      deferred.resolve(undefined as TResult);
+      deferred.resolve(droppedResult);
       return deferred.promise;
     }
 
@@ -860,7 +886,7 @@ export class DeferredApiSessionClient {
       },
       { hint },
       {
-        onDrop: () => deferred.resolve(undefined as TResult),
+        onDrop: () => deferred.resolve(droppedResult),
         onError: (error) => deferred.reject(error),
       },
     );

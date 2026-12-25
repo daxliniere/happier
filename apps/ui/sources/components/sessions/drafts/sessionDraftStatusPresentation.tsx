@@ -84,8 +84,9 @@ export function buildSessionDraftSyncStatusBadge(
         ...(readErrorReason ? {
             accessibilityHint: t('sessionDrafts.error.showDetailsHint'),
             renderPopover: ({ open, anchorRef, onRequestClose }) => {
+                if (!open) return null;
                 const reason = readErrorReason();
-                if (!open || !reason) return null;
+                if (!reason) return null;
                 return (
                     <AgentInputContentPopover
                         open={open}

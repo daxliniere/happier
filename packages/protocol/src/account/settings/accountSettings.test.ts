@@ -467,6 +467,8 @@ describe('accountSettings', () => {
     expect(parsed.codingPromptBehaviorV1).toEqual({
       v: 1,
       sessionTitleUpdates: 'initial',
+      planStepsGuidance: true,
+      visualSuggestions: true,
       responseOptions: 'agent',
     });
   });
@@ -483,6 +485,8 @@ describe('accountSettings', () => {
     expect(parsed.codingPromptBehaviorV1).toEqual({
       v: 1,
       sessionTitleUpdates: 'ongoing',
+      planStepsGuidance: true,
+      visualSuggestions: true,
       responseOptions: 'agent',
     });
   });
@@ -499,6 +503,8 @@ describe('accountSettings', () => {
     expect(parsed.codingPromptBehaviorV1).toEqual({
       v: 1,
       sessionTitleUpdates: 'initial',
+      planStepsGuidance: true,
+      visualSuggestions: true,
       responseOptions: 'agent',
     });
   });
@@ -515,6 +521,8 @@ describe('accountSettings', () => {
     expect(parsed.codingPromptBehaviorV1).toEqual({
       v: 1,
       sessionTitleUpdates: 'disabled',
+      planStepsGuidance: true,
+      visualSuggestions: true,
       responseOptions: 'disabled',
     });
   });

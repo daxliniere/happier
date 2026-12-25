@@ -26,6 +26,8 @@ import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
+import { runCodesignWithRetry } from '../release/notarize-standalone-binary.mjs';
+
 export const DMG_ICON_SIZE = 88;
 export const DMG_TEXT_SIZE = 12;
 
@@ -170,6 +172,7 @@ function main() {
   const { values } = parseArgs({
     options: {
       'ui-dir': { type: 'string', default: 'apps/ui' },
+      'tauri-target': { type: 'string', default: '' },
       'dry-run': { type: 'boolean', default: false },
       // Finder's `item ".background"` only resolves invisible files while
       // Finder shows them. On a CI runner we flip the preference for the
@@ -191,7 +194,10 @@ function main() {
     fail('tauri.conf.json bundle.macOS.dmg must define windowSize, appPosition and applicationFolderPosition.');
   }
 
-  const dmgPath = opts.dryRun ? path.join(tauriDir, 'target', 'release', 'bundle', 'dmg', 'DRY_RUN.dmg') : pickBundledDmg(walkFiles(path.join(tauriDir, 'target')));
+  const targetDir = path.join(tauriDir, 'target', String(values['tauri-target']));
+  const dmgPath = opts.dryRun
+    ? path.join(targetDir, 'release', 'bundle', 'dmg', 'DRY_RUN.dmg')
+    : pickBundledDmg(walkFiles(targetDir));
   if (!dmgPath) {
     console.log('No bundled DMG found; nothing to re-lay-out.');
     return;
@@ -270,7 +276,16 @@ function main() {
 
   const identity = String(process.env.APPLE_SIGNING_IDENTITY ?? '').trim();
   if (identity && identity !== '-') {
-    run(opts, 'codesign', ['--force', '--sign', identity, '--timestamp', dmgPath]);
+    const signCommand = ['--force', '--sign', identity, '--timestamp', dmgPath];
+    if (opts.dryRun) {
+      run(opts, 'codesign', signCommand);
+    } else {
+      runCodesignWithRetry(['codesign', signCommand], {
+        attempts: 2,
+        retryDelayMs: 0,
+        missingTimestampOnly: true,
+      });
+    }
     run(opts, 'codesign', ['--verify', '--strict', '--verbose=2', dmgPath], { stdio: ['ignore', 'inherit', 'inherit'] });
   } else {
     console.log('No APPLE_SIGNING_IDENTITY: DMG left unsigned (Tauri did not sign it either).');

@@ -80,13 +80,8 @@ export function buildSessionDebugInformation(params: Readonly<{
     const metadata = asRecord(params.session.metadata);
     const happierSessionLogPath = normalizeString(metadata?.sessionLogPath);
     const providerSessionArtifactPath = resolveProviderSessionArtifactPath(params.session.metadata);
-    const lines = [
-        `Session name: ${getSessionName({
-            id: params.session.id,
-            metadata: metadata as SessionNameSource['metadata'],
-        })}`,
-        `Happier session ID: ${params.session.id}`,
-    ];
+    const sessionName = getSessionName({ id: params.session.id, metadata: metadata as SessionNameSource['metadata'] });
+    const lines = [`Session name: ${sessionName}`, `Happier session ID: ${params.session.id}`];
 
     if (providerDisplayName && providerSessionId) {
         lines.push(`${providerDisplayName} session ID: ${providerSessionId}`);

@@ -6,7 +6,7 @@ import {
     CLAUDE_LOCAL_PERMISSION_BRIDGE_STOPPED_REASON,
 } from '@happier-dev/agents';
 import type { AgentState } from '@/api/types';
-import { AgentStateRequestStore } from './agentStateRequestStore';
+import { AgentStateRequestStore, retireCompletedRequestHistory } from './agentStateRequestStore';
 import type { PermissionRequestPushSender } from '@/settings/notifications/permissionRequestPush';
 
 class FakeSession {
@@ -351,5 +351,89 @@ describe('AgentStateRequestStore', () => {
         });
 
         expect(session.agentState.requests!.perm_generated).toBeUndefined();
+    });
+});
+
+describe('retireCompletedRequestHistory', () => {
+    const decided = (completedAt: number, extra: Record<string, unknown> = {}) => ({
+        tool: 'execute', kind: 'permission', arguments: { command: 'ls' },
+        createdAt: completedAt - 1, completedAt, status: 'approved' as const, decision: 'approved' as const, ...extra,
+    });
+
+    it('drops plain decisions settled before the cutoff and keeps everything a later reader still needs', () => {
+        const state = {
+            requests: { reprompted: { tool: 'execute', arguments: { command: 'ls' }, createdAt: 50 } },
+            completedRequests: {
+                oldPlain: decided(10),
+                oldDenied: decided(11, { status: 'denied', decision: 'denied', reason: 'no' }),
+                current: decided(100),
+                sessionGrant: decided(12, { decision: 'approved_for_session' }),
+                execPolicy: decided(13, { decision: 'approved_execpolicy_amendment' }),
+                scopedGrant: decided(14, { scope: 'session' }),
+                allowedTools: decided(15, { allowedTools: ['Bash(ls)'] }),
+                updatedPermissions: decided(16, { updatedPermissions: [{ type: 'addRules' }] }),
+                claimed: decided(17, { permissionResponseClaimV1: { version: 1, origin: 'automaticPolicy' } }),
+                question: decided(18, { tool: 'AskUserQuestion', kind: 'user_action' }),
+                reprompted: decided(19),
+            },
+        } as unknown as AgentState;
+
+        const next = retireCompletedRequestHistory(state, { settledBeforeMs: 100, published: state });
+
+        expect(Object.keys(next.completedRequests ?? {}).sort()).toEqual([
+            'allowedTools', 'claimed', 'current', 'execPolicy', 'question', 'reprompted',
+            'scopedGrant', 'sessionGrant', 'updatedPermissions',
+        ]);
+        expect(next.requests).toBe(state.requests);
+    });
+
+    it('returns the same state when nothing settled before the cutoff', () => {
+        const state = { completedRequests: { current: decided(100) } } as unknown as AgentState;
+
+        expect(retireCompletedRequestHistory(state, { settledBeforeMs: 100, published: state })).toBe(state);
+    });
+
+    it('retires published decisions whose tool call closed during one long turn and keeps live ones', () => {
+        // One continuous multi-hour turn: the turn-end cutoff never advances past these decisions.
+        const turnStartedAt = 1_000;
+        const completedRequests: Record<string, unknown> = {};
+        const toolCallClosedAtMs = new Map<string, number>();
+        for (let index = 0; index < 3_184; index += 1) {
+            const completedAt = turnStartedAt + 10 + index * 5;
+            completedRequests[`call-${index}`] = decided(completedAt);
+            toolCallClosedAtMs.set(`call-${index}`, completedAt + 2);
+        }
+        completedRequests.liveTool = decided(turnStartedAt + 20_000);
+        completedRequests.sessionGrant = decided(turnStartedAt + 30, { decision: 'approved_for_session' });
+        toolCallClosedAtMs.set('sessionGrant', turnStartedAt + 40);
+        // A re-prompt under a closed id is a new occurrence its old close does not cover.
+        completedRequests.repromptedAfterClose = decided(turnStartedAt + 50);
+        toolCallClosedAtMs.set('repromptedAfterClose', turnStartedAt + 45);
+        const state = { completedRequests } as unknown as AgentState;
+
+        const next = retireCompletedRequestHistory(state, {
+            settledBeforeMs: turnStartedAt,
+            published: state,
+            toolCallClosedAtMs,
+        });
+
+        expect(Object.keys(next.completedRequests ?? {}).sort()).toEqual(['liveTool', 'repromptedAfterClose', 'sessionGrant']);
+    });
+
+    it('keeps an unpublished decision even when its tool call already closed', () => {
+        const published = { completedRequests: {} } as unknown as AgentState;
+        const state = { completedRequests: { fresh: decided(10) } } as unknown as AgentState;
+
+        expect(retireCompletedRequestHistory(state, {
+            settledBeforeMs: 0, published, toolCallClosedAtMs: new Map([['fresh', 20]]),
+        })).toBe(state);
+    });
+
+    it('delivers a decision this write adds even when it settled before the cutoff', () => {
+        const published = { completedRequests: { old: decided(10) } } as unknown as AgentState;
+        const state = { completedRequests: { old: decided(10), replayed: decided(11) } } as unknown as AgentState;
+
+        expect(Object.keys(retireCompletedRequestHistory(state, { settledBeforeMs: 100, published }).completedRequests ?? {}))
+            .toEqual(['replayed']);
     });
 });

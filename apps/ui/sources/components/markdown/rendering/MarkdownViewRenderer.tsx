@@ -241,7 +241,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
         const copyInlineCode = (event: MouseEvent) => {
             if (!(event.target instanceof Element)) return;
             const code = event.target.closest('code, [data-markdown-inline-code]');
-            if (!code || !content.contains(code) || code.closest('pre, a, button, [role="button"]')) return;
+            if (!code || !content.contains(code) || code.closest('pre, a, button, [role="link"], [role="button"]')) return;
             const text = code.textContent;
             if (!text) return;
 

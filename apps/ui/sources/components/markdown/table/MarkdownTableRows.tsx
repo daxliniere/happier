@@ -7,9 +7,11 @@ import { Typography } from '@/constants/Typography';
 import { useLocalSetting } from '@/sync/store/hooks';
 
 import { EnrichedMarkdownTextAdapter } from '../enriched/EnrichedMarkdownTextAdapter';
+import { MarkdownSpansView } from '../MarkdownSpansView';
 import { MarkdownTextReferencesContext, linkifyMarkdownTextReferences } from '../MarkdownTextReferences';
 import type { MarkdownTableAlignment } from '../parseMarkdown';
-import type { MarkdownRenderingProfile } from '../rendering/MarkdownRenderingProfile';
+import { parseMarkdownSpans } from '../parseMarkdownSpans';
+import { markdownProfileToLegacyVariant, type MarkdownRenderingProfile } from '../rendering/MarkdownRenderingProfile';
 import type { StreamingTextRevealPreset } from '../streaming/streamingTextRevealConfig';
 import { estimateMarkdownTableLayout, type MarkdownTableLayout } from './estimateMarkdownTableLayout';
 
@@ -57,7 +59,11 @@ export function useMarkdownTableLayout(headers: readonly string[], rows: readonl
 
 function useColumnStyles(layout: MarkdownTableLayout): readonly ViewStyle[] {
     return React.useMemo(() => layout.columns.map((column) => ({
-        flexBasis: column.natural,
+        // The flex basis comes from `width`, not `flexBasis`: Yoga keeps a cell's first computed
+        // `flexBasis` while React Native only marks the node dirty, so a cell laid out mid-stream
+        // keeps that stale basis and its row leaves the grid. A `width` basis is re-resolved on
+        // every layout.
+        width: column.natural,
         // Only grows when the frame is wider than the table (its footer needs more room).
         flexGrow: 1,
         flexShrink: column.shrink,
@@ -136,7 +142,7 @@ function MarkdownTableCell(props: Readonly<{
                 markdown={props.markdown}
                 selectable={rendering.selectable}
                 onLinkPress={rendering.onLinkPress}
-                textStyle={[props.header ? styles.headerText : styles.cellText, textAlignmentStyle(props.alignment), wrapAnywhereStyle, rendering.textStyle]}
+                textStyle={[props.header ? styles.headerText : styles.cellText, textAlignmentStyle(props.alignment), webCellTextWrapStyle, rendering.textStyle]}
                 profile={rendering.profile}
                 streamingReveal={rendering.streamingReveal}
                 streamingRevealPreset={rendering.streamingRevealPreset}
@@ -158,9 +164,28 @@ function MarkdownTableCellContent(props: Readonly<{
 }>) {
     // Session and file references in a cell render as links, as they do in body text.
     const references = React.useContext(MarkdownTextReferencesContext);
-    const hasTextReferences = linkifyMarkdownTextReferences(props.markdown, references) !== props.markdown;
-    if (!hasTextReferences && !containsPotentialEnrichedMath(props.markdown, props.agentTexMath)) {
+    const spans = React.useMemo(() => containsPotentialEnrichedMath(props.markdown, props.agentTexMath)
+        ? null
+        : parseMarkdownSpans(linkifyMarkdownTextReferences(props.markdown, references), false), [props.markdown, props.agentTexMath, references]);
+
+    if (spans && (spans.length === 0 || (spans.length === 1 && spans[0].text === props.markdown
+        && spans[0].styles.length === 0 && spans[0].url === null))) {
         return <Text selectable={props.selectable} style={props.textStyle}>{props.markdown}</Text>;
+    }
+
+    if (spans) {
+        return (
+            <Text selectable={props.selectable} style={props.textStyle}>
+                <MarkdownSpansView
+                    spans={spans}
+                    variant={markdownProfileToLegacyVariant(props.profile)}
+                    onLinkPress={props.onLinkPress}
+                    parentTextSelectable={props.selectable}
+                    streamingReveal={props.streamingReveal}
+                    streamingRevealPreset={props.streamingRevealPreset}
+                />
+            </Text>
+        );
     }
 
     return (
@@ -185,10 +210,10 @@ function containsPotentialEnrichedMath(markdown: string, agentTexMath: boolean):
         || (agentTexMath && (markdown.includes('\\(') || markdown.includes('\\[')));
 }
 
-// Web: let long unbreakable tokens (URLs, paths) break inside the cell instead of overflowing it.
+// Web: constrain the text flex item so long tokens in nested spans can wrap inside the column.
 // Native text layout already breaks a word that does not fit its line.
-const wrapAnywhereStyle = Platform.OS === 'web'
-    ? ({ overflowWrap: 'anywhere' } as unknown as TextStyle)
+const webCellTextWrapStyle = Platform.OS === 'web'
+    ? ({ maxWidth: '100%', overflowWrap: 'anywhere' } as unknown as TextStyle)
     : null;
 
 const styles = StyleSheet.create((theme) => ({

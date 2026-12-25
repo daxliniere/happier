@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { AIBackendProfileSchema, deriveAccountMachineKeyFromRecoverySecret, deriveSettingsSecretsKeyV1, encryptSecretStringV1 } from '@happier-dev/protocol';
 import type { Credentials } from '@/persistence';
 import { createProviderCliFixture } from '@/testkit/process/providerCliFixture';
-import { SPAWN_SESSION_ERROR_CODES } from '@/rpc/handlers/registerSessionHandlers';
+import { SPAWN_SESSION_ERROR_CODES, type SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
 import { resolveSessionRuntimeSnapshot } from '../sessions/runtimeSnapshot/resolveSessionRuntimeSnapshot';
 import { resolveSpawnChildEnvironment } from './resolveSpawnChildEnvironment';
 
@@ -26,11 +26,9 @@ const settings = {
     createdAt: 0, updatedAt: 0 }],
 };
 
-async function resume(accountSettings: Record<string, unknown> | null = settings, environmentVariables?: Record<string, string>) {
-  const { spawnOptions } = resolveSessionRuntimeSnapshot({
-    incomingOptions: { directory: '.', existingSessionId: 'session-1', backendTarget: { kind: 'builtInAgent', agentId: 'claude' }, environmentVariables },
-    persistedMetadata: { profileId: profile.id, claudeSessionId: 'vendor-1' },
-  });
+const launchOptions = { directory: '.', backendTarget: { kind: 'builtInAgent', agentId: 'claude' } } satisfies SpawnSessionOptions;
+
+async function resolveEnvironment(spawnOptions: SpawnSessionOptions, accountSettings: Record<string, unknown> | null = settings) {
   return resolveSpawnChildEnvironment({
     options: spawnOptions, profileEnvironmentVariables: spawnOptions.environmentVariables ?? {},
     daemonSpawnHooks: null,
@@ -40,9 +38,19 @@ async function resume(accountSettings: Record<string, unknown> | null = settings
   });
 }
 
-describe('profile-backed resume', () => {
-  it('restores the stored profile and decrypts its bound secret instead of using ambient auth', async () => {
-    const result = await resume();
+function resume(accountSettings: Record<string, unknown> | null = settings, environmentVariables?: Record<string, string>) {
+  const { spawnOptions } = resolveSessionRuntimeSnapshot({
+    incomingOptions: { ...launchOptions, existingSessionId: 'session-1', environmentVariables },
+    persistedMetadata: { profileId: profile.id, claudeSessionId: 'vendor-1' },
+  });
+  return resolveEnvironment(spawnOptions, accountSettings);
+}
+
+describe('profile-backed spawn', () => {
+  it.each(['new', 'resumed'] as const)('resolves the stored environment and bound secret for a %s session', async (kind) => {
+    const result = await (kind === 'new'
+      ? resolveEnvironment({ ...launchOptions, profileId: profile.id })
+      : resume());
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.extraEnvForChild).toMatchObject({
@@ -54,11 +62,24 @@ describe('profile-backed resume', () => {
 
   it.each([
     ['missing profile', { ...settings, profiles: [] }],
+    ['another profile named after the missing ID', {
+      ...settings,
+      profiles: [{ ...profile, id: 'another-profile', name: profile.id }],
+      secretBindingsByProfileId: { 'another-profile': { ANTHROPIC_AUTH_TOKEN: 'saved-key' } },
+    }],
     ['missing bound secret', { ...settings, secrets: [] }],
     ['unavailable settings', null],
   ])('fails closed with %s even when ambient auth exists', async (_label, accountSettings) => {
     const result = await resume(accountSettings);
     expect(result).toMatchObject({ ok: false, errorCode: SPAWN_SESSION_ERROR_CODES.SPAWN_VALIDATION_FAILED });
+  });
+
+  it('resumes with the saved profile ID after its display name changes', async () => {
+    const result = await resume({ ...settings, profiles: [{ ...profile, name: 'Renamed profile' }] });
+    expect(result).toMatchObject({
+      ok: true,
+      extraEnvForChild: { HAPPIER_SESSION_PROFILE_ID: profile.id, ANTHROPIC_AUTH_TOKEN: 'profile-token' },
+    });
   });
 
   it('fills missing profile values while retaining explicit caller environment', async () => {

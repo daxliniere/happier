@@ -1,6 +1,6 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { getAppEnvironmentConfig } = require('./appVariantConfig.cjs');
-const { EXPO_PROJECT_CONFIG } = require('./appProjectConfig.cjs');
+const { EXPO_PROJECT_CONFIG, SENTRY_PROJECT_CONFIG } = require('./appProjectConfig.cjs');
 
 function normalizeVariantOverride(raw) {
     const value = String(raw ?? '').trim().toLowerCase();
@@ -152,6 +152,21 @@ const androidReleaseShrinkerPlugin = shouldUseAndroidReleaseShrinkerPlugin
     : null;
 const appVariant = appEnvironmentConfig.logicalVariant;
 const appIdentityVariant = appEnvironmentConfig.id;
+
+// The one owner of which PostHog key a build sends to. Only production (store) builds use the shared
+// EXPO_PUBLIC_POSTHOG_KEY; a dev or preview identity (internaldev, internalpreview, publicdev,
+// preview) sends nowhere unless a key is set for that identity, e.g. EXPO_PUBLIC_POSTHOG_KEY_PREVIEW,
+// so test builds never land in the production project.
+function resolvePostHogKey(identityVariant) {
+    const names = identityVariant === 'production'
+        ? ['EXPO_PUBLIC_POSTHOG_KEY', 'EXPO_PUBLIC_POSTHOG_API_KEY']
+        : [`EXPO_PUBLIC_POSTHOG_KEY_${String(identityVariant).toUpperCase()}`];
+    for (const name of names) {
+        const value = String(process.env[name] ?? '').trim();
+        if (value) return value;
+    }
+    return undefined;
+}
 
 // If APP_ENV is unknown, fall back to development-safe defaults to avoid generating
 // an invalid Expo config with undefined identifiers.
@@ -385,11 +400,7 @@ const baseExpoConfig = {
             ...(androidReleaseShrinkerPlugin ? [androidReleaseShrinkerPlugin] : []),
             [
                 "@sentry/react-native/expo",
-                {
-                    url: "https://sentry.io/",
-                    project: "happier-ui",
-                    organization: "happier-devs"
-                }
+                { ...SENTRY_PROJECT_CONFIG }
             ],
             [
                 "expo-router",
@@ -474,6 +485,8 @@ const baseExpoConfig = {
                     }
                 }
             ],
+            // The eight app icons (Appearance › App icon); the list lives in appIcons.json.
+            require("./plugins/withAppIcons.js"),
             require("./plugins/withIosPodDeploymentTargetFloor.js"),
             require("./plugins/withIosSceneLifecycle.js"),
         ],
@@ -495,10 +508,9 @@ const baseExpoConfig = {
                 identityVariant: appIdentityVariant,
                 ...(forkVersion ? { forkVersion } : {}),
                 ...(forkRelease ? { forkRelease } : {}),
-                postHogKey: process.env.EXPO_PUBLIC_POSTHOG_KEY || process.env.EXPO_PUBLIC_POSTHOG_API_KEY,
+                postHogKey: resolvePostHogKey(appIdentityVariant),
                 revenueCatAppleKey: process.env.EXPO_PUBLIC_REVENUE_CAT_APPLE,
                 revenueCatGoogleKey: process.env.EXPO_PUBLIC_REVENUE_CAT_GOOGLE,
-                revenueCatStripeKey: process.env.EXPO_PUBLIC_REVENUE_CAT_STRIPE,
                 ...(syncTuningJson ? { syncTuningJson } : {})
             }
         },

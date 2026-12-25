@@ -5,7 +5,7 @@ mod autostart;
 mod background_command;
 
 #[cfg(desktop)]
-mod dock_icon;
+mod app_icon;
 
 #[cfg(desktop)]
 mod menu;
@@ -65,6 +65,27 @@ fn desktop_client_identity() -> DesktopClientIdentity {
     }
 }
 
+#[cfg(desktop)]
+fn build_desktop_cleanup_app<R: tauri::Runtime>(
+    builder: tauri::Builder<R>,
+    context: tauri::Context<R>,
+) -> tauri::Result<tauri::App<R>> {
+    let mut app = builder.build(context)?;
+    // This command never runs the event loop, so Tauri's setup hook cannot register the login item adapter.
+    autostart::register(&mut app)?;
+    Ok(app)
+}
+
+#[cfg(all(desktop, test))]
+#[test]
+fn desktop_cleanup_can_access_the_login_item_without_running_the_event_loop() {
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri_plugin_autostart::ManagerExt;
+
+    let app = build_desktop_cleanup_app(mock_builder(), mock_context(noop_assets())).unwrap();
+    let _login_item = app.autolaunch();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 // The main-thread native test harness reuses these modules with its own isolated setup.
 // Embed the product Info.plist only in the product entrypoint, not in that test executable.
@@ -83,14 +104,7 @@ pub fn run() {
         }
         // No single-instance forwarding, webviews, tray, or setup acquisition.
         // Windows installers wait for this process before removing its bundled helper.
-        let result = tauri::Builder::default()
-            // Register the existing login-item adapter so cleanup can remove this app's
-            // registration. Registering the adapter never enables a login item.
-            .setup(|app| {
-                autostart::register(app)?;
-                Ok(())
-            })
-            .build(context)
+        let result = build_desktop_cleanup_app(tauri::Builder::default(), context)
             .map_err(|error| format!("Unable to initialize desktop cleanup: {error}"))
             .and_then(|app| system_tasks::uninstall_desktop_components(app.handle()));
         if let Err(error) = result {
@@ -185,7 +199,9 @@ pub fn run() {
                 shutdown::desktop_finish_shutdown,
                 file_window::desktop_open_file_window,
                 file_window::desktop_open_path_with_default_app,
-                file_window::desktop_reveal_path_in_file_manager
+                file_window::desktop_reveal_path_in_file_manager,
+                app_icon::desktop_get_app_icon,
+                app_icon::desktop_set_app_icon
             ]);
     }
 
@@ -212,10 +228,11 @@ pub fn run() {
                 }
                 // The main window first (unless this is a login start in menu-bar mode), so the
                 // tray can follow its theme events on Windows.
+                // The saved icon first: the main window takes it as it is built.
+                app_icon::register(app);
                 window_chrome::register(app)?;
                 tray::register(app)?;
                 pet_overlay::register(app)?;
-                dock_icon::apply();
                 menu_bar::register(app.handle());
             }
 

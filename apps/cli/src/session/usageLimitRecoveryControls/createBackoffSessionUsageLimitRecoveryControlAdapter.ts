@@ -108,7 +108,8 @@ function resolveIntentTiming(params: Readonly<{
   const usageLimit = params.issue?.usageLimit;
   const timing = deriveUsageLimitRecoveryTiming({
     occurredAtMs: params.issue?.occurredAt,
-    resetAtMs: Math.max(params.intent.resetAtMs ?? 0, usageLimit?.resetAtMs ?? 0) || null,
+    // The intent carries the newest provider observation; the failure's own reset only fills a gap.
+    resetAtMs: params.intent.resetAtMs ?? usageLimit?.resetAtMs,
     retryAfterMs: usageLimit?.retryAfterMs,
     windows: [...(usageLimit?.allWindows ?? []), ...(params.cachedWindows ?? [])
       .filter((window) => window.resetAtMs == null
@@ -127,9 +128,7 @@ function buildRecoveryIntentFromLatestUsageLimitIssue(params: Readonly<{
   issue: SessionRuntimeIssueV1;
   providerId: string;
   defaultNativeServiceId?: ConnectedServiceId | null;
-  fallbackBackoffMs: number;
   maxAttempts: number;
-  nowMs: number;
   resumePromptMode?: 'standard' | 'off' | 'custom';
   connectedServices?: unknown;
 }>): SessionUsageLimitRecoveryV1 {
@@ -142,7 +141,7 @@ function buildRecoveryIntentFromLatestUsageLimitIssue(params: Readonly<{
       windows: usageLimit.allWindows,
     })
     : { resetAtMs: null, nextCheckAtMs: null };
-  const intent: SessionUsageLimitRecoveryV1 = {
+  return {
     v: 1,
     status: 'waiting',
     issueFingerprint: buildUsageLimitIssueFingerprint(params.issue, params.providerId),
@@ -158,16 +157,6 @@ function buildRecoveryIntentFromLatestUsageLimitIssue(params: Readonly<{
       defaultNativeServiceId: params.defaultNativeServiceId,
       connectedServices: params.connectedServices ?? null,
     }) ?? { kind: 'native' },
-  };
-
-  return {
-    ...intent,
-    nextCheckAtMs: intent.nextCheckAtMs ?? resolveFallbackNextCheckAtMs({
-      intent,
-      issue: params.issue,
-      fallbackBackoffMs: params.fallbackBackoffMs,
-      nowMs: params.nowMs,
-    }),
   };
 }
 
@@ -275,13 +264,11 @@ export function createBackoffSessionUsageLimitRecoveryControlAdapter(options: Re
             issue: latestIssue,
             providerId: options.providerId,
             defaultNativeServiceId: options.defaultNativeServiceId ?? null,
-            fallbackBackoffMs,
             maxAttempts: readNonNegativeIntegerFromEnv(
               processEnv,
               options.maxAttemptsEnvKey,
               options.defaultMaxAttempts ?? 3,
             ),
-            nowMs: now,
             resumePromptMode: params.resumePromptMode,
             connectedServices: params.metadata.connectedServices ?? null,
           })

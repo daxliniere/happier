@@ -1,4 +1,5 @@
 import React from 'react';
+import { useIsTablet } from '@/utils/platform/responsive';
 import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
 import { Animated, Platform, Pressable, View, type GestureResponderEvent, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
@@ -32,27 +33,21 @@ import { UpdatedAnimationText, UpdatedSessionAnimationLayer } from './row/Update
 import { resolveUpdatedAnimationTone, type UpdatedSessionAnimation } from './row/updatedSessionAnimation';
 import type { SessionRowAttentionState, SessionRowPresentation } from './row/resolveSessionRowPresentation';
 import type { SessionListRowModel } from './row/sessionListRowModelTypes';
+import { resolveSessionListRowDensity } from './row/sessionListRowPresentationSettings';
 import {
     normalizeSessionListActiveColorMode,
     resolveSessionRowTitleColorRole,
 } from './row/sessionRowTitleColorRole';
 import { resolveSessionRowAttentionStateColor } from './row/sessionRowAttentionColors';
 import {
-    SESSION_LIST_ROW_HEIGHT_COMPACT,
-    SESSION_LIST_ROW_HEIGHT_DEFAULT,
-    SESSION_LIST_ROW_HEIGHT_MINIMAL,
-    SESSION_LIST_ROW_HEIGHT_MINIMAL_NATIVE_PHONE,
-} from './sessionListRowHeights';
-import {
     SESSION_LIST_ROW_CORNER_RADIUS,
     resolveSessionListRowIdentityMetrics,
     SESSION_LIST_ROW_IDENTITY_METRICS,
     SESSION_LIST_ROW_STATUS_TEXT_METRICS,
     SESSION_LIST_ROW_TITLE_TEXT_METRICS,
-    shouldUseReadableNativePhoneMinimalSessionRow,
+    useSessionListRowLayout,
 } from './sessionListRowDensity';
 import { planSessionTagDisplay } from './sessionTagPlacement';
-import { useIsTablet } from '@/utils/platform/responsive';
 import type { SessionStatus } from '@/utils/sessions/sessionUtils';
 import { useSessionRowActionMenu } from './row/actionMenu/useSessionRowActionMenu';
 import { useSessionRowAppearanceMenu, type SetSessionAppearance } from './row/actionMenu/useSessionRowAppearanceMenu';
@@ -245,7 +240,6 @@ const stylesheet = StyleSheet.create((theme) => ({
         marginBottom: 12,
     },
     sessionItem: {
-        height: SESSION_LIST_ROW_HEIGHT_DEFAULT,
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 15,
@@ -269,15 +263,10 @@ const stylesheet = StyleSheet.create((theme) => ({
         borderBottomColor: theme.colors.border.default,
     },
     sessionItemCompact: {
-        height: SESSION_LIST_ROW_HEIGHT_COMPACT,
         paddingHorizontal: 13,
     },
     sessionItemMinimal: {
-        height: SESSION_LIST_ROW_HEIGHT_MINIMAL,
         paddingHorizontal: 8,
-    },
-    sessionItemMinimalNativePhone: {
-        height: SESSION_LIST_ROW_HEIGHT_MINIMAL_NATIVE_PHONE,
     },
     sessionItemSelected: {
         backgroundColor: theme.colors.surface.selected,
@@ -855,7 +844,8 @@ const SessionItemContent = React.memo(
                 sessionStatus.isConnected,
             ],
         );
-        const isMinimal = Boolean(compact && compactMinimal);
+        const rowDensity = resolveSessionListRowDensity(compact, compactMinimal);
+        const isMinimal = rowDensity === 'minimal';
         const canArchiveSession = sessionActionTarget.canArchive;
         const swipeEnabled = Platform.OS !== 'web' && nativeInlineDragEnabled !== true && canArchiveSession;
         const [isRowHovered, setIsRowHovered] = React.useState(false);
@@ -868,12 +858,7 @@ const SessionItemContent = React.memo(
         const isWeb = Platform.OS === 'web';
         const isNativeMobile = Platform.OS === 'ios' || Platform.OS === 'android';
         const isTablet = useIsTablet();
-        const useReadableNativePhoneMinimalRow = shouldUseReadableNativePhoneMinimalSessionRow({
-            compact: Boolean(compact),
-            compactMinimal: Boolean(compactMinimal),
-            isTablet,
-            platform: Platform.OS,
-        });
+        const { rowHeight, readableNativePhoneMinimal } = useSessionListRowLayout(rowDensity);
         const showRowActions = isWeb && (isRowHovered || isActionsHovered || tagMenuOpen || moreMenuOpen || isBeingDragged === true);
         const rowActionIconColor = theme.colors.text.secondary;
         const confirmDeleteDraft = React.useCallback(async () => {
@@ -1242,7 +1227,6 @@ const SessionItemContent = React.memo(
         }, [confirmDeleteDraft, onMoveDown, onMoveToProject, onMoveToFolder, onMoveToWorkspaceRoot, onMoveUp]);
 
         const pendingBadge = formatPendingCountBadge(pendingCount);
-        const tagChipDensity: 'default' | 'compact' | 'minimal' = isMinimal ? 'minimal' : compact ? 'compact' : 'default';
         const sourceTagChips = React.useMemo(() => {
             if (!tagsEnabled || activeTags.length === 0) return [];
             return activeTags.map((tag, index) => ({ key: `${tag}:${index}`, label: tag }));
@@ -1250,7 +1234,6 @@ const SessionItemContent = React.memo(
         const fallbackSecondaryLineMode: SessionListSecondaryLineMode = variant === 'no-path' ? 'status' : 'path';
         const requestedSecondaryLineMode = secondaryLineMode ?? fallbackSecondaryLineMode;
         const effectiveSubtitleEllipsizeMode = subtitleEllipsizeMode ?? 'head';
-        const rowDensity = isMinimal ? 'minimal' : compact ? 'compact' : 'default';
         const effectiveSecondaryLineMode = rowPresentation.secondaryLine === 'path' ? 'path' : 'status';
         const statusLineText = rowPresentation.statusTextKey ? t(rowPresentation.statusTextKey) : sessionStatus.statusText;
         const rowStatusColor = rowPresentation.backgroundActivityStatusLine === true
@@ -1348,8 +1331,8 @@ const SessionItemContent = React.memo(
 
         const shouldRenderAvatarMonochrome = resolvedSession.active !== true || !sessionStatus.isConnected;
         const identityMetrics = resolveSessionListRowIdentityMetrics({
-            density: isMinimal ? 'minimal' : compact ? 'compact' : 'default',
-            readableNativePhoneMinimal: useReadableNativePhoneMinimalRow,
+            density: rowDensity,
+            readableNativePhoneMinimal,
         });
         const avatarSize = identityMetrics.slotSize;
         const agentLogoSize = identityMetrics.agentLogoSize;
@@ -1374,7 +1357,7 @@ const SessionItemContent = React.memo(
             styles.sessionTitle,
             compact ? styles.sessionTitleCompact : null,
             isMinimal ? styles.sessionTitleMinimal : null,
-            useReadableNativePhoneMinimalRow ? styles.sessionTitleMinimalNativePhone : null,
+            readableNativePhoneMinimal ? styles.sessionTitleMinimalNativePhone : null,
             shouldEmphasizeTitle ? styles.sessionTitleEmphasized : null,
             shouldMuteTitle ? null : sessionStatus.isConnected ? styles.sessionTitleConnected : styles.sessionTitleDisconnected,
             selected || rowSelection.isSelected ? styles.sessionTitleSelected : null,
@@ -1395,16 +1378,16 @@ const SessionItemContent = React.memo(
                         key={tag.key}
                         style={[
                             styles.tagChip,
-                            tagChipDensity === 'compact' ? styles.tagChipCompact : null,
-                            tagChipDensity === 'minimal' ? styles.tagChipMinimal : null,
+                            rowDensity === 'compact' ? styles.tagChipCompact : null,
+                            rowDensity === 'minimal' ? styles.tagChipMinimal : null,
                             placement === 'inline' ? styles.tagChipInline : null,
                         ]}
                     >
                         <Text
                             style={[
                                 styles.tagChipText,
-                                tagChipDensity === 'compact' ? styles.tagChipTextCompact : null,
-                                tagChipDensity === 'minimal' ? styles.tagChipTextMinimal : null,
+                                rowDensity === 'compact' ? styles.tagChipTextCompact : null,
+                                rowDensity === 'minimal' ? styles.tagChipTextMinimal : null,
                             ]}
                             numberOfLines={1}
                         >
@@ -1428,7 +1411,7 @@ const SessionItemContent = React.memo(
                     isLast ? styles.sessionItemLast : null,
                     compact ? styles.sessionItemCompact : null,
                     isMinimal ? styles.sessionItemMinimal : null,
-                    useReadableNativePhoneMinimalRow ? styles.sessionItemMinimalNativePhone : null,
+                    { height: rowHeight },
                     selected || rowSelection.isSelected ? styles.sessionItemSelected : null,
                     embedded && !embeddedIsLast ? styles.embeddedSeparator : null,
                 ]}
@@ -1472,7 +1455,7 @@ const SessionItemContent = React.memo(
                             styles.avatarContainer,
                             compact ? styles.avatarContainerCompact : null,
                             isMinimal ? styles.avatarContainerMinimal : null,
-                            useReadableNativePhoneMinimalRow ? styles.avatarContainerMinimalNativePhone : null,
+                            readableNativePhoneMinimal ? styles.avatarContainerMinimalNativePhone : null,
                         ]}
                     >
                         {shouldRenderSelectionCheckbox ? (
@@ -1484,7 +1467,7 @@ const SessionItemContent = React.memo(
                                 style={[
                                     compact ? styles.avatarContainerCompact : null,
                                     isMinimal ? styles.avatarContainerMinimal : null,
-                                    useReadableNativePhoneMinimalRow ? styles.avatarContainerMinimalNativePhone : null,
+                                    readableNativePhoneMinimal ? styles.avatarContainerMinimalNativePhone : null,
                                 ]}
                             />
                         ) : isSessionIdentityLoading ? (
@@ -1492,7 +1475,7 @@ const SessionItemContent = React.memo(
                                 testID={`session-list-avatar-loading-${resolvedSession.id}`}
                                 style={[
                                     isMinimal
-                                        ? useReadableNativePhoneMinimalRow
+                                        ? readableNativePhoneMinimal
                                             ? styles.avatarLoadingMinimalNativePhone
                                             : styles.avatarLoadingMinimal
                                         : compact
@@ -1554,7 +1537,7 @@ const SessionItemContent = React.memo(
                             isMinimal ? styles.providerIconGapMinimal : null,
                             compact ? styles.avatarContainerCompact : null,
                             isMinimal ? styles.avatarContainerMinimal : null,
-                            useReadableNativePhoneMinimalRow ? styles.avatarContainerMinimalNativePhone : null,
+                            readableNativePhoneMinimal ? styles.avatarContainerMinimalNativePhone : null,
                         ]}
                     >
                         <SessionListIdentity

@@ -243,6 +243,7 @@ const MetadataObjectSchema = z.object({
     sessionLogPath: z.string().optional(), // Session-specific CLI log file path
     terminal: createSessionTerminalMetadataSchema(z).optional(),
     flavor: z.string().nullish(), // Session flavor/variant identifier
+    directTranscriptPendingV1: z.literal(true).optional().catch(undefined),
     // Published by happy-cli so the app can seed permission state even before there are messages.
     permissionMode: createSessionPermissionModeSchema(z).optional(),
     permissionModeUpdatedAt: z.number().optional(),
@@ -464,6 +465,7 @@ export interface Session {
      * Optional for mixed-version safety with older servers.
      */
     archivedAt?: number | null,
+    cloudCopyLeftAt?: number | null,
     /**
      * Server-side pending queue (V2) summary fields.
      * Optional for mixed-version safety with older servers.
@@ -549,6 +551,8 @@ export interface PendingMessage {
     updatedAt: number;
     source?: 'local_outbound' | 'server_pending';
     deliveryStatus?: 'queued' | 'accepted';
+    /** Runtime RPC confirmed this direct projection was durably admitted to server Pending. */
+    runtimePendingAdmissionScope?: import('@/sync/domains/scope/serverAccountScope').ServerAccountScope;
     /** Exact durable-outbox authority for local outbound rows; never inferred from the active server. */
     pendingOutboxScope?: import('@/sync/domains/scope/serverAccountScope').ServerAccountScope;
     /** Durable local outbox operation; `cancel` must never be presented or retried as a send. */

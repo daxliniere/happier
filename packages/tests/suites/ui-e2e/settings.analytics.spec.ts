@@ -47,7 +47,16 @@ async function installPostHogCapture(page: Page, sink: CapturedAnalyticsRequest[
           || value instanceof ArrayBuffer
           || ArrayBuffer.isView(value)
         ) {
-          return await new Response(value as BodyInit).text();
+          const response = new Response(value as BodyInit);
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          // PostHog RN 4.24.1 sends gzip batches on browsers with CompressionStream.
+          // Decode the wire body before inspecting safe setting names.
+          if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+            return await new Response(
+              new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')),
+            ).text();
+          }
+          return new TextDecoder().decode(bytes);
         }
       } catch {
         // Fall through to JSON/string coercion below.
@@ -115,7 +124,7 @@ async function installPostHogCapture(page: Page, sink: CapturedAnalyticsRequest[
         let body = init?.body;
         if (body == null && input instanceof Request) {
           try {
-            body = await input.clone().text();
+            body = await input.clone().blob();
           } catch {
             body = null;
           }
@@ -183,7 +192,9 @@ test.describe('ui e2e: settings analytics', () => {
         EXPO_PUBLIC_DEBUG: '1',
         EXPO_PUBLIC_HAPPY_SERVER_URL: server.baseUrl,
         EXPO_PUBLIC_HAPPY_STORAGE_SCOPE: `e2e-settings-analytics-${run.runId}`,
-        EXPO_PUBLIC_POSTHOG_KEY: 'phc_test_key',
+        // The export has no APP_ENV, so it is the internaldev identity: only a key set for that
+        // identity enables analytics (app.config.js resolvePostHogKey).
+        EXPO_PUBLIC_POSTHOG_KEY_INTERNALDEV: 'phc_test_key',
         EXPO_PUBLIC_POSTHOG_HOST: POSTHOG_HOST,
       },
     });

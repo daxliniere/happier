@@ -1,4 +1,5 @@
 import { createUnreadTerminalArtifactsCleanup } from '@/terminal/runtime/terminalLaunchSpec';
+import type { PrepareClaudeTranscriptReplay } from '../utils/sessionScanner';
 import { ClaudeNativeProviderExitUnverifiedError } from '../sdk/types';
 
 import type {
@@ -33,6 +34,7 @@ import { createClaudeUnifiedTranscriptBridge } from './createClaudeUnifiedTransc
 import type { ClaudeEffectiveModelObservation } from '../sessionModels/effectiveModelUpdate';
 import type { ClaudeWorkflowActivityObservationContext } from '../workflows/claudeWorkflowActivitySource';
 import { isClaudeMainChainCompactBoundary } from '../localControl/readClaudeTranscriptTurnSignal';
+import { isClaudeInternalUserTextMessage } from '../utils/readClaudeUserMessageText';
 import type { ClaudeRemoteSubagentFileCollector } from '../remote/sidechains/claudeRemoteSubagentFileCollector';
 import {
   createClaudeUnifiedTerminalReadinessBridge,
@@ -64,6 +66,7 @@ import {
 } from './createClaudeUnifiedInFlightSteerEvaluator';
 import { createClaudeOwnComposerTextLog, type ClaudeOwnComposerTextLog } from './ownComposerTextLog';
 import { isReplaySdkMessage } from '../remote/runtimeActivityEvidence';
+import { isClaudeUnifiedTerminalHostKind, type ClaudeUnifiedTerminalHostKind } from '../remote/claudeRemoteMetaState';
 import { isClaudeSidechainRuntimeEvidence } from '../utils/sessionHookAttribution';
 import { createClaudeUnifiedAcceptedPromptTranscriptDiscovery } from './acceptedPromptTranscriptDiscovery';
 import { retireClaudeEndpointArtifactsForTerminalAttachment } from '../endpointRecovery/claudeEndpointArtifacts';
@@ -146,7 +149,7 @@ import {
   type TerminalHostConfirmedDeadProbeResult,
 } from '@/integrations/terminalHost/livenessPolicy';
 import { TerminalHostCreationError, TerminalHostStartupError, resolveTerminalHostLaunchFailure } from '@/integrations/terminalHost/errors';
-import { createDefaultTerminalHostRegistry } from '@/integrations/terminalHost/defaultRegistry';
+import { createDefaultTerminalHostRegistry, usesDefaultTerminalHostDiscovery } from '@/integrations/terminalHost/defaultRegistry';
 import { resolveTerminalHost } from '@/integrations/terminalHost/resolveTerminalHost';
 import { isTmuxAvailable } from '@/integrations/tmux';
 import { createPtyTerminalHostAdapter } from '@/integrations/pty';
@@ -173,6 +176,7 @@ import {
 } from './telemetry';
 import type { NormalizedProviderUsageLimitDetailsV1 } from '../connectedServices/mapClaudeRateLimitEventToUsageDetails';
 import { logger } from '@/ui/logger';
+import { runnerTerminationSignals, type RunnerTerminationSignal } from '@/agent/runtime/runnerTerminationOutcome';
 import {
   clearSessionMarkerTerminalHostHealth,
   publishSessionMarkerTerminalHostHealth,
@@ -197,10 +201,9 @@ type ClaudeUnifiedTerminalAcceptedInput<Mode> =
   ClaudeUnifiedTerminalQueuedInput<Mode> & ClaudeUnifiedPromptAcceptance;
 
 type ClaudeUnifiedTerminalHostPreference = ClaudeUnifiedTerminalHost;
-type ClaudeUnifiedProcessSignal = 'SIGINT' | 'SIGTERM';
 type ClaudeUnifiedProcessSignals = Readonly<{
-  once(event: ClaudeUnifiedProcessSignal, listener: () => void): unknown;
-  removeListener(event: ClaudeUnifiedProcessSignal, listener: () => void): unknown;
+  once(event: RunnerTerminationSignal, listener: () => void): unknown;
+  removeListener(event: RunnerTerminationSignal, listener: () => void): unknown;
 }>;
 
 export class ClaudeUnifiedTerminalHostUnavailableError extends Error {
@@ -335,7 +338,7 @@ export type ClaudeUnifiedTerminalSessionOptions<Mode extends EnhancedMode = Enha
   providerActivityLedger?: ReturnType<typeof createClaudeProviderActivityLedger> | undefined;
   onMessage?: ((message: RawJSONLines) => void | Promise<void>) | undefined;
   onEffectiveModel?: ((facts: ClaudeEffectiveModelObservation) => void) | undefined;
-  onHistoricalMessage?: ((message: RawJSONLines) => void | Promise<void>) | undefined;
+  prepareHistoricalMessages?: PrepareClaudeTranscriptReplay | undefined;
   /**
    * Raw transcript channel (plan H7): every parsed JSONL value BEFORE the scanner's
    * visible-transcript filtering. Native Claude `/goal` state is a `goal_status`
@@ -630,8 +633,8 @@ function normalizeHostPreferenceForCurrentPlatform(
 
 function isClaudeUnifiedReusableTerminalHostKind(
   kind: TerminalHostKind,
-): kind is Exclude<ClaudeUnifiedTerminalHostPreference, 'auto'> {
-  return kind === 'tmux' || kind === 'zellij' || kind === 'herdr';
+): kind is TerminalHostKind & ClaudeUnifiedTerminalHostKind {
+  return isClaudeUnifiedTerminalHostKind(kind);
 }
 
 function disposeReplayableHookSubscription(
@@ -657,7 +660,8 @@ async function resolveDefaultHostAdapter(
   const windowsConsoleAdapter = process.platform === 'win32'
     ? createPtyTerminalHostAdapter({ promptSubmitVerification })
     : null;
-  const shouldConfigureZellij = process.platform !== 'win32' || preference === 'zellij' || !windowsConsoleAdapter;
+  const shouldConfigureZellij = usesDefaultTerminalHostDiscovery(preference)
+    && (process.platform !== 'win32' || preference === 'zellij' || !windowsConsoleAdapter);
   const zellijBinary = shouldConfigureZellij ? await resolveZellijRuntimeBinary() : null;
   const zellijWindowsGuard = shouldConfigureZellij
     ? resolveZellijWindowsGuard({
@@ -681,6 +685,7 @@ async function resolveDefaultHostAdapter(
   }
   const resolvedZellijWindowsGuard = zellijWindowsGuard.status === 'ok' ? zellijWindowsGuard : null;
   const adapters = await createDefaultTerminalHostRegistry({
+    preference,
     promptSubmitVerification,
     zellijBinary,
     windowsConsoleAdapter,
@@ -801,12 +806,11 @@ function bindProcessSignalCleanup(params: Readonly<{
     });
   };
 
-  params.processSignals.once('SIGINT', onSignal);
-  params.processSignals.once('SIGTERM', onSignal);
+  const signals = runnerTerminationSignals();
+  for (const signal of signals) params.processSignals.once(signal, onSignal);
 
   return () => {
-    params.processSignals.removeListener('SIGINT', onSignal);
-    params.processSignals.removeListener('SIGTERM', onSignal);
+    for (const signal of signals) params.processSignals.removeListener(signal, onSignal);
   };
 }
 
@@ -1110,6 +1114,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
       happyHomeDir: configuration.happyHomeDir,
       sessionId,
       expectedAttachmentInfo: existing.attachmentInfo,
+      ...(hostResolution.status === 'resolved' ? { adapter: hostResolution.adapter } : {}),
       readAttachmentInfo: opts.readTerminalHostAttachmentInfo ?? readTerminalAttachmentInfo,
       ...(opts.removeTerminalHostAttachmentInfo
         ? {
@@ -2131,6 +2136,16 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
       // text steers instead of deferring to turn end. No bridge -> unchanged refusal/defer behavior.
       const bridgeForInFlightModeApply = runtimeControlBridge;
       let arbiterForPromptCustody: ClaudeUnifiedInputArbiter<Mode> | null = null;
+      const captureInputState = hostResolution.adapter.captureInputState?.bind(hostResolution.adapter);
+      const interruptQueuedPrompt = pendingInputInterruptAndRunEnabled && captureInputState
+        ? (arbiter: ClaudeUnifiedInputArbiter<Mode>, localId: string) => interruptClaudeUnifiedQueuedPrompt({
+            localId,
+            readCurrentLocalId: arbiter.readPendingInputInterruptAndRunLocalId,
+            claim: arbiter.claimPendingInputInterruptAndRun,
+            captureInputState: () => captureInputState(activeHandle),
+            interruptTurn: () => hostResolution.adapter.interruptTurn(activeHandle),
+          })
+        : null;
       const steerWiring = createClaudeUnifiedInFlightSteerEvaluator<Mode>({
         hostAdapter: hostResolution.adapter,
         handle: activeHandle,
@@ -2161,11 +2176,26 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
       unregisterInFlightSteerAvailabilityRefresh =
         opts.registerInFlightSteerAvailabilityRefresh?.(steerWiring.refreshAvailability) ?? null;
       const arbiter = createClaudeUnifiedInputArbiter<Mode>({
-        injectPrompt: promptInjector.injectPrompt,
+        injectPrompt: async (batch, options) => {
+          // The provider can echo the prompt before the terminal write returns.
+          if (batch.origin.kind !== 'goal_control') recordPromptAcceptanceCorrelation(batch);
+          const result = await promptInjector.injectPrompt(batch, options);
+          if (result.status === 'deferred' || (result.status === 'failed' && result.duplicateRisk === 'none')) {
+            acceptedPromptTranscriptDiscovery.forgetRetiredPromptByBatch(batch);
+            promptAcceptanceCorrelationRecordedBatches.delete(batch);
+          }
+          return result;
+        },
         injectionRetryLimit: configuration.claudeUnifiedTerminalInjectionRetryLimit,
         injectionRetryBaseDelayMs: configuration.claudeUnifiedTerminalInjectionRetryBaseDelayMs,
         evaluateInFlightSteer: steerWiring.evaluateInFlightSteer,
-        interruptActiveTurn: () => hostResolution.adapter.interruptTurn(activeHandle),
+        interruptQueuedPrompt: interruptQueuedPrompt ? async (localId) => {
+          if (!arbiterForPromptCustody) return;
+          const result = await interruptQueuedPrompt(arbiterForPromptCustody, localId);
+          if (!result.ok && result.status !== 'stale_state') {
+            logger.warnFile('[unified]: Send Now could not interrupt the active Claude turn', { status: result.status });
+          }
+        } : undefined,
         onSteerAcceptanceArmed: steerWiring.onSteerAcceptanceArmed,
         isCanonicalTurnActive: opts.isCanonicalTurnActive,
         resolvePromptDeliveryState: opts.resolvePromptDeliveryState,
@@ -2205,9 +2235,6 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
             return;
           }
           return await notifyTerminalInjectionFailure('[unified]: failed to surface Claude unified terminal injection failure (non-fatal)');
-        },
-        onProviderAcceptancePending: (batch, _acceptance, observedAtMs) => {
-          recordPromptAcceptanceCorrelation(batch, observedAtMs);
         },
         onPromptInjected: async (batch, acceptance) => {
           steerWiring.observeInjectedPrompt(batch, acceptance);
@@ -2280,18 +2307,11 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
       }
       arbiterForPromptCustody = arbiter;
       if (
-        pendingInputInterruptAndRunEnabled
+        interruptQueuedPrompt
         && opts.registerPendingInputInterruptAndRunRuntimeControl
-        && hostResolution.adapter.captureInputState
       ) {
         const unregister = opts.registerPendingInputInterruptAndRunRuntimeControl(async (request) => {
-          const result = await interruptClaudeUnifiedQueuedPrompt({
-            localId: request.localId,
-            readCurrentLocalId: arbiter.readPendingInputInterruptAndRunLocalId,
-            claim: arbiter.claimPendingInputInterruptAndRun,
-            captureInputState: () => hostResolution.adapter.captureInputState!(activeHandle),
-            interruptTurn: () => hostResolution.adapter.interruptTurn(activeHandle),
-          });
+          const result = await interruptQueuedPrompt(arbiter, request.localId);
           return {
             ...result,
             sessionId: request.sessionId,
@@ -2370,13 +2390,11 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
       const promptAcceptanceCorrelationRecordedBatches = new WeakSet<object>();
       const recordPromptAcceptanceCorrelation = (
         batch: ClaudeUnifiedPromptBatch<Mode>,
-        acceptedAtMs?: number | undefined,
       ): void => {
         if (promptAcceptanceCorrelationRecordedBatches.has(batch)) return;
         promptAcceptanceCorrelationRecordedBatches.add(batch);
         acceptedPromptTranscriptDiscovery.recordAcceptedPrompt({
           message: batch.message,
-          ...(acceptedAtMs === undefined ? {} : { acceptedAtMs }),
           deliveryIdentity: {
             localIds: batch.userMessageLocalIds ?? [],
             userMessageSeq: batch.maxUserMessageSeq ?? null,
@@ -2466,6 +2484,7 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
             completionQuiescenceMs:
               opts.lifecycleCompletionQuiescenceMs ?? configuration.claudeLocalTurnCompletionQuiescenceMs,
             onThinkingChange: opts.onThinkingChange,
+            isCanonicalTurnActive: opts.isCanonicalTurnActive,
             onReady: async () => {
               await observeMetadataApplySafeBoundary();
               await opts.onReady?.();
@@ -2497,15 +2516,19 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
               await observeMetadataApplySafeBoundary();
               await opts.onPromptTurnTerminal?.(event);
             },
-            ...(dialogChoiceScreenProbe
+            ...(dialogChoiceScreenProbe || captureInputState
               ? {
                   turnStallScreenProbe: {
                     quietMs: opts.dialogTurnStallScreenProbeQuietMs
                       ?? DEFAULT_DIALOG_TURN_STALL_SCREEN_PROBE_QUIET_MS,
                     maxAttempts: opts.dialogTurnStallScreenProbeMaxAttempts
                       ?? DEFAULT_DIALOG_TURN_STALL_SCREEN_PROBE_MAX_ATTEMPTS,
-                    onStalled: async () => resolveDialogProbeOutcome(await dialogChoiceScreenProbe?.probe()),
-                    onStarvation: () => {
+                    capture: captureInputState ? () => captureInputState(activeHandle) : undefined,
+                    onRewoundPrompt: ownComposerTextLog.relinquish,
+                    onStalled: async (screen) => resolveDialogProbeOutcome(await (screen
+                      ? dialogChoiceScreenProbe?.evaluateScreenState(screen)
+                      : dialogChoiceScreenProbe?.probe())),
+                    onStarvation: dialogChoiceScreenProbe ? () => {
                       // Mid-turn stall budget exhausted with the turn still active and the last probe
                       // unable to clear the screen (e.g. an API-retry loop that never reaches
                       // turn-terminal, incident cmr3dpuka). Emit a one-shot escalation so the residual
@@ -2522,8 +2545,12 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
                       logger.warnFile('[unified]: mid-turn stall dialog probe budget exhausted with the turn still active', {
                         attempts,
                       });
-                    },
+                    } : undefined,
                   },
+                }
+              : {}),
+            ...(dialogChoiceScreenProbe
+              ? {
                   turnEndScreenProbe: {
                     delaysMs: opts.dialogTurnEndScreenProbeDelaysMs
                       ?? DEFAULT_DIALOG_TURN_END_SCREEN_PROBE_DELAYS_MS,
@@ -2551,17 +2578,16 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
             },
           })
         : undefined;
-      const forwardVisibleTranscriptMessage = async (
-        message: RawJSONLines,
-        handler: ((message: RawJSONLines) => void | Promise<void>) | undefined,
-      ): Promise<void> => {
+      const prepareHistoricalMessages = opts.prepareHistoricalMessages;
+      const shouldForwardVisibleTranscriptMessage = (message: RawJSONLines): boolean => {
+        if (isClaudeInternalUserTextMessage(message)) return false;
         if (acceptedPromptTranscriptDiscovery.consumeAcceptedPromptTranscriptEcho(message)) {
           opts.onTranscriptMessageSuppressed?.(message);
-          return;
+          return false;
         }
-        await handler?.(message);
+        return true;
       };
-      const transcriptBridge = opts.runtimeActivityAdapter || opts.onMessage || opts.onEffectiveModel || opts.onHistoricalMessage || opts.onSessionFound || lifecycleBridge
+      const transcriptBridge = opts.runtimeActivityAdapter || opts.onMessage || opts.onEffectiveModel || opts.prepareHistoricalMessages || opts.onSessionFound || lifecycleBridge
         ? createClaudeUnifiedTranscriptBridge({
             sessionId: opts.sessionId ?? null,
             transcriptPath: opts.transcriptPath,
@@ -2569,13 +2595,16 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
             claudeConfigDir: resolveClaudeConfigDirOverride(process.env),
             onEffectiveModel: opts.onEffectiveModel,
             onMessage: opts.onMessage
-              ? (message) => forwardVisibleTranscriptMessage(message, opts.onMessage)
+              ? async (message) => {
+                  if (shouldForwardVisibleTranscriptMessage(message)) await opts.onMessage?.(message);
+                }
               : undefined,
-            onHistoricalMessage: opts.onHistoricalMessage || opts.onMessage
-              ? (message) => forwardVisibleTranscriptMessage(
-                  message,
-                  opts.onHistoricalMessage ?? opts.onMessage,
-                )
+            prepareHistoricalMessages: prepareHistoricalMessages
+              ? (messages) => prepareHistoricalMessages((function* () {
+                  for (const message of messages) {
+                    if (shouldForwardVisibleTranscriptMessage(message)) yield message;
+                  }
+                })())
               : undefined,
             onTranscriptMessage: (message) => {
               if (!confirmPromptAcceptedFromTranscript([message])) {
@@ -2603,7 +2632,9 @@ export async function runClaudeUnifiedTerminalSession<Mode extends EnhancedMode 
               // feeds the centralized goal source; never reaches the visible transcript.
               opts.onRawTranscriptValue?.(value, observation);
             },
-            proveAcceptedMainTranscript: (value) => confirmPromptAcceptedFromTranscript([value]),
+            onMainTranscriptForPromptAcceptance: (value) => {
+              confirmPromptAcceptedFromTranscript([value]);
+            },
             onSubagentFileCollectorChanged: opts.onSubagentFileCollectorChanged,
             onSessionFound: opts.onSessionFound,
             validateSessionStart: (sessionInfo) => {

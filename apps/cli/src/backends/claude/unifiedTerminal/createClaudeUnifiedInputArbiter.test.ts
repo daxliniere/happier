@@ -77,14 +77,14 @@ describe('createClaudeUnifiedInputArbiter', () => {
       status: 'injected' as const, at: 10_000, bytesWritten: batch.message.length,
     }));
     const onProviderAcceptancePending = vi.fn();
-    const interruptActiveTurn = vi.fn(async () => {});
+    const interruptQueuedPrompt = vi.fn(async () => {});
     const arbiter = createClaudeUnifiedInputArbiter({
       quietPeriodMs: 0,
       injectPrompt,
       evaluateInFlightSteer: wiring.evaluateInFlightSteer,
       isCanonicalTurnActive: () => false,
       onProviderAcceptancePending,
-      interruptActiveTurn,
+      interruptQueuedPrompt,
     });
     try {
       arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
@@ -102,7 +102,7 @@ describe('createClaudeUnifiedInputArbiter', () => {
       expect(onProviderAcceptancePending).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         acceptedAs: 'in_flight_steer',
       }), expect.any(Number));
-      expect(interruptActiveTurn).not.toHaveBeenCalled();
+      expect(interruptQueuedPrompt).not.toHaveBeenCalled();
     } finally {
       await arbiter.dispose();
       wiring.dispose();
@@ -254,17 +254,16 @@ describe('createClaudeUnifiedInputArbiter', () => {
     await arbiter.dispose();
   });
 
-  it('fails closed when prompt-only acceptance matches multiple terminal-custody rows', async () => {
+  it.each([false, true])('waits for exact consumption before submitting an identical steer (terminal custody: %s)', async (inTerminalCustody) => {
+    const injectedLocalIds: string[] = [];
     const acceptedLocalIds: string[] = [];
     const arbiter = createClaudeUnifiedInputArbiter({
       quietPeriodMs: 0,
       evaluateInFlightSteer: vi.fn(async () => ({ steer: true as const })),
-      injectPrompt: vi.fn(async (batch) => ({
-        status: 'injected' as const,
-        at: 10_000,
-        bytesWritten: batch.message.length,
-        inFlightSteer: true,
-      })),
+      injectPrompt: async (batch) => {
+        injectedLocalIds.push(...(batch.userMessageLocalIds ?? []));
+        return { status: 'injected', at: 10_000, bytesWritten: batch.message.length, inFlightSteer: true };
+      },
       onPromptAccepted: (batch) => {
         acceptedLocalIds.push(...(batch.userMessageLocalIds ?? []));
       },
@@ -272,29 +271,32 @@ describe('createClaudeUnifiedInputArbiter', () => {
     arbiter.observeLifecycle({ type: 'turn_state', state: 'running', observedAtMs: 10_000 });
 
     const first = {
-      message: 'identical accepted steer',
+      message: 'identical accepted steer\n\tindented detail',
       origin: { kind: 'ui_pending' as const },
       pendingProviderAction: 'steer' as const,
       userMessageLocalIds: ['first-local'],
     };
     const second = {
       ...first,
+      message: 'identical accepted steer\r\n    indented detail',
       userMessageLocalIds: ['second-local'],
     };
-    await arbiter.enqueueUiMessage(first);
-    await arbiter.drainWhenSafe();
-    await arbiter.observePromptCustodyByTerminal(first);
-    await arbiter.enqueueUiMessage(second);
-    await arbiter.drainWhenSafe();
-    await arbiter.observePromptCustodyByTerminal(second);
-
-    await expect(arbiter.confirmPromptAcceptedByProviderIf(
-      (batch) => batch.message === 'identical accepted steer',
-    )).resolves.toBe(false);
-    expect(acceptedLocalIds).toEqual([]);
-    expect(arbiter.snapshot()).toMatchObject({ terminalCustodyCount: 2 });
-
-    await arbiter.dispose();
+    try {
+      await arbiter.enqueueUiMessage(first);
+      await arbiter.drainWhenSafe();
+      if (inTerminalCustody) await arbiter.observePromptCustodyByTerminal(first);
+      await arbiter.enqueueUiMessage(second);
+      await arbiter.drainWhenSafe();
+      expect(injectedLocalIds).toEqual(['first-local']);
+      await expect(arbiter.confirmPromptAcceptedByProviderIf((batch) => batch === first, 'prompt_submit')).resolves.toBe(false);
+      await expect(arbiter.confirmPromptAcceptedByProviderIf((batch) => batch === first)).resolves.toBe(true);
+      await vi.waitFor(() => expect(injectedLocalIds).toEqual(['first-local', 'second-local']));
+      await arbiter.drainWhenSafe();
+      await expect(arbiter.confirmPromptAcceptedByProviderIf((batch) => batch === second)).resolves.toBe(true);
+      expect(acceptedLocalIds).toEqual(['first-local', 'second-local']);
+    } finally {
+      arbiter.dispose();
+    }
   });
 
   it('closes the pump snapshot-to-wait race with the arbiter state version', async () => {
@@ -684,6 +686,74 @@ describe('createClaudeUnifiedInputArbiter', () => {
       (batch) => batch.userMessageLocalIds?.includes('head-local') === true,
     )).resolves.toBe(true);
     expect(arbiter.snapshot().terminalCustodyCount).toBe(0);
+  });
+
+  it('queues Send Now in Claude before requesting an interrupt for that exact input', async () => {
+    const terminalWrites: string[] = [];
+    const acceptedLocalIds: string[] = [];
+    const arbiter = createClaudeUnifiedInputArbiter({
+      nowMs: () => 10_000,
+      quietPeriodMs: 0,
+      evaluateInFlightSteer: async () => ({ steer: true }),
+      injectPrompt: async (batch, options) => {
+        terminalWrites.push(options?.inFlightSteer ? 'native queue' : 'new turn');
+        return { status: 'injected', at: 10_000, bytesWritten: batch.message.length };
+      },
+      interruptQueuedPrompt: async (localId) => {
+        terminalWrites.push(`Escape for ${localId}`);
+      },
+      onPromptAccepted: async batch => { acceptedLocalIds.push(...(batch.userMessageLocalIds ?? [])); },
+    });
+    try {
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'running', observedAtMs: 10_000 });
+      arbiter.observeLifecycle({ type: 'output', observedAtMs: 10_000 });
+      const selected = {
+        message: 'follow-up while Claude is running',
+        origin: { kind: 'ui_pending' as const },
+        pendingProviderAction: 'interrupt_and_send' as const,
+        userMessageLocalIds: ['send-now'],
+      };
+      await arbiter.enqueueUiMessage(selected);
+      await arbiter.drainWhenSafe();
+      expect(terminalWrites).toEqual(['native queue']);
+      await arbiter.observePromptCustodyByTerminal(selected);
+      expect(terminalWrites).toEqual(['native queue', 'Escape for send-now']);
+      expect(acceptedLocalIds).toEqual([]);
+      await arbiter.confirmPromptAcceptedByProviderIf(batch => batch === selected);
+      expect(acceptedLocalIds).toEqual(['send-now']);
+    } finally {
+      await arbiter.dispose();
+    }
+  });
+
+  it('retains a Send Now input until idle when the host cannot interrupt native custody', async () => {
+    const injectPrompt = vi.fn(async () => ({ status: 'injected' as const, at: 10_000, bytesWritten: 9 }));
+    const onInjectionFailure = vi.fn();
+    const arbiter = createClaudeUnifiedInputArbiter({
+      quietPeriodMs: 0,
+      injectPrompt,
+      evaluateInFlightSteer: async () => ({ steer: true }),
+      onInjectionFailure,
+    });
+    try {
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'running' });
+      arbiter.observeLifecycle({ type: 'output' });
+      await arbiter.enqueueUiMessage({
+        message: 'follow-up',
+        origin: { kind: 'ui_pending' },
+        pendingProviderAction: 'interrupt_and_send',
+        userMessageLocalIds: ['send-now'],
+      });
+      await arbiter.drainWhenSafe();
+      expect(injectPrompt).not.toHaveBeenCalled();
+      expect(onInjectionFailure).not.toHaveBeenCalled();
+
+      arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
+      await arbiter.drainWhenSafe();
+      expect(injectPrompt).toHaveBeenCalledTimes(1);
+    } finally {
+      await arbiter.dispose();
+    }
   });
 
   it('does not expose interrupt-and-run for non-head, non-singleton, accepted, or ended-turn custody', async () => {

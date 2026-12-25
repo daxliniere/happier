@@ -1,3 +1,4 @@
+import { appendArgvOptions } from '@/cli/commands/shared/argvFlags';
 import type { EnhancedMode } from '@/backends/claude/loop';
 import {
     buildClaudeEffortCliArgs,
@@ -177,6 +178,12 @@ function parseAdvancedOptions(
         diagnostics.push({ code: 'invalid_advanced_options_json', option: 'claudeRemoteAdvancedOptionsJson' });
         return null;
     }
+}
+
+/** Carry the session model into a legacy local launch without changing reusable provider args. */
+export function withClaudeSessionModelArgs(args: string[] | undefined, modelId: string | undefined): string[] | undefined {
+    if (!modelId || parseClaudeSdkFlagOverridesFromArgs(args).model) return args;
+    return appendArgvOptions(args ?? [], ['--model', modelId]);
 }
 
 export function resolveClaudeTerminalCliOptions(params: Readonly<{

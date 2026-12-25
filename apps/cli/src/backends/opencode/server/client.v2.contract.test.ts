@@ -30,8 +30,8 @@ function stubReleasedV2Server(
     if (url.pathname === '/api/health' || url.pathname === '/global/health' || url.pathname === '/mcp') {
       return new Response('{}', { status: 404 });
     }
-    return handle(call, url) ?? (url.pathname === '/api/integration'
-      ? Response.json({ data: [] }) : new Response(null, { status: 204 }));
+    return handle(call, url) ?? (url.pathname === '/api/plugin'
+      ? Response.json({ data: [{ id: 'models-dev' }] }) : new Response(null, { status: 204 }));
   }));
   return { calls };
 }
@@ -72,7 +72,11 @@ describe('OpenCodeServerRuntimeClient released V2 contract', () => {
     ['/api/provider', {}], ['/api/model', {}],
     ['/api/provider', { data: [{}] }], ['/api/model', { data: [{}] }],
   ])('rejects malformed %s inventory (%j) instead of observing an empty inventory', async (malformedPath, payload) => {
-    stubReleasedV2Server((call) => Response.json(call.path === malformedPath ? payload : { data: [] }));
+    stubReleasedV2Server((call) => {
+      if (call.path === malformedPath) return Response.json(payload);
+      if (call.path === '/api/provider' || call.path === '/api/model') return Response.json({ data: [] });
+      return undefined;
+    });
     const client = await makeReleasedV2Client();
     await expect(client.providersList()).rejects.toThrow(/provider inventory/i);
   });
@@ -115,9 +119,46 @@ describe('OpenCodeServerRuntimeClient released V2 contract', () => {
   });
 
   it('accepts an explicitly empty provider and model inventory', async () => {
-    stubReleasedV2Server(() => Response.json({ data: [] }));
+    stubReleasedV2Server((call) => call.path === '/api/plugin' ? undefined : Response.json({ data: [] }));
     const client = await makeReleasedV2Client();
     await expect(client.providersList()).resolves.toEqual([]);
+  });
+
+  it('reads the complete V2 model inventory after cold workspace activation', async () => {
+    let pluginReads = 0;
+    const models = [{ providerID: 'demo', id: 'early' }, { providerID: 'demo', id: 'configured' }];
+    stubReleasedV2Server((call) => {
+      if (call.path === '/api/plugin') return Response.json({ data: ++pluginReads >= 2 ? [{ id: 'models-dev' }] : [] });
+      if (call.path === '/api/provider') return Response.json({ data: [{ id: 'demo' }] });
+      if (call.path === '/api/model') return Response.json({ data: pluginReads >= 2 ? models : models.slice(0, 1) });
+      return undefined;
+    });
+    const client = await makeReleasedV2Client();
+    try {
+      await expect(client.providersList()).resolves.toEqual([{
+        id: 'demo',
+        models: { early: models[0], configured: models[1] },
+      }]);
+    } finally {
+      await client.dispose();
+    }
+  });
+
+  it('retries workspace activation after a failed V2 model inventory read', async () => {
+    let available = false;
+    stubReleasedV2Server((call) => {
+      if (call.path === '/api/plugin' && !available) return new Response(null, { status: 503 });
+      if (call.path === '/api/provider' || call.path === '/api/model') return Response.json({ data: [] });
+      return undefined;
+    });
+    const client = await makeReleasedV2Client();
+    try {
+      await expect(client.providersList()).rejects.toThrow('503');
+      available = true;
+      await expect(client.providersList()).resolves.toEqual([]);
+    } finally {
+      await client.dispose();
+    }
   });
 
   it('drives the released session lifecycle with released routes, payloads and envelopes', async () => {
@@ -242,6 +283,29 @@ describe('OpenCodeServerRuntimeClient released V2 contract', () => {
     await client.dispose();
   });
 
+  it('reads one released V2 assistant message by session and message ID', async () => {
+    const { calls } = stubReleasedV2Server((call) => {
+      if (call.path === '/api/session/ses_1/message/msg_a1') {
+        return Response.json({ data: {
+          id: 'msg_a1', type: 'assistant', time: { created: 3, completed: 4 },
+          agent: 'build', model: { providerID: 'openai', id: 'gpt-5' }, content: [],
+        } });
+      }
+      return undefined;
+    });
+    const client = await makeReleasedV2Client();
+    try {
+      await expect(client.sessionMessageGet({ sessionId: 'ses_1', messageId: 'msg_a1' })).resolves.toMatchObject({
+        info: { id: 'msg_a1', role: 'assistant', sessionID: 'ses_1', model: { providerID: 'openai', modelID: 'gpt-5' } },
+      });
+      expect(calls.filter((call) => call.path.includes('/message'))).toEqual([
+        { path: '/api/session/ses_1/message/msg_a1', method: 'GET', search: '' },
+      ]);
+    } finally {
+      await client.dispose();
+    }
+  });
+
   it.each(['steer', 'queue'] as const)('preserves native agent attachments with %s delivery', async (delivery) => {
     const { calls } = stubReleasedV2Server(() => undefined);
     const client = await makeReleasedV2Client();
@@ -282,10 +346,10 @@ describe('OpenCodeServerRuntimeClient released V2 contract', () => {
       }
       if (url.pathname === '/command' && generation === 'v1') return Response.json(commands);
       if (url.pathname === '/skill' && generation === 'v1') return Response.json(skills);
-      if (url.pathname === '/api/integration' && generation === 'v2') {
+      if (url.pathname === '/api/plugin' && generation === 'v2') {
         expect(url.searchParams.get('location[directory]')).toBe('/repo');
         ready = true;
-        return Response.json({ location: { directory: '/repo' }, data: [] });
+        return Response.json({ location: { directory: '/repo' }, data: [{ id: 'models-dev' }] });
       }
       if (url.pathname === '/api/command' && generation === 'v2') return Response.json({ data: ready ? commands : [] });
       if (url.pathname === '/api/skill' && generation === 'v2') return Response.json({ data: ready ? skills : [] });
@@ -308,7 +372,7 @@ describe('OpenCodeServerRuntimeClient released V2 contract', () => {
   });
 
   it('does not publish an empty catalog when V2 native readiness fails', async () => {
-    const { calls } = stubReleasedV2Server((call) => call.path === '/api/integration'
+    const { calls } = stubReleasedV2Server((call) => call.path === '/api/plugin'
       ? new Response(null, { status: 503 }) : Response.json({ data: [] }));
     const client = await makeReleasedV2Client();
     try {
@@ -482,6 +546,43 @@ describe('OpenCodeServerRuntimeClient released V2 contract', () => {
       expect(observation.signal?.aborted).toBe(true);
       expect(await outcome).toMatchObject({ name: 'AbortError' });
     } finally {
+      await client.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('enforces the control timeout while reading a native message response body', async () => {
+    const observation: { signal: AbortSignal | null } = { signal: null };
+    let cancelResponse: () => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/api/info') return Response.json({ version: '2.0.15', pid: 1, urls: [], paths: { tmp: '/tmp' } });
+      if (path === '/api/session/ses_1/message/msg_a1') {
+        observation.signal = init?.signal ?? null;
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            cancelResponse = () => controller.error(new DOMException('Request aborted', 'AbortError'));
+            observation.signal?.addEventListener('abort', cancelResponse, { once: true });
+          },
+        });
+        return new Response(body, { headers: { 'content-type': 'application/json' } });
+      }
+      return new Response(null, { status: 404 });
+    }));
+    const client = await makeReleasedV2Client({ HAPPIER_OPENCODE_SERVER_HTTP_TIMEOUT_MS: '1000' });
+    vi.useFakeTimers();
+    const outcome = client.sessionMessageGet({ sessionId: 'ses_1', messageId: 'msg_a1' })
+      .then(() => null, (error: unknown) => error);
+    try {
+      await vi.advanceTimersByTimeAsync(1001);
+      expect(observation.signal?.aborted).toBe(true);
+      expect(await outcome).toMatchObject({ message: expect.stringContaining('timed out after 1000ms') });
+    } finally {
+      if (!observation.signal?.aborted) {
+        observation.signal?.removeEventListener('abort', cancelResponse);
+        cancelResponse();
+      }
+      await outcome;
       await client.dispose();
       vi.useRealTimers();
     }

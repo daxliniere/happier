@@ -30,6 +30,12 @@ import {
   type AgentId,
 } from '@happier-dev/agents';
 
+import { buildConnectedServiceCredentialSpawnErrorResult } from '@/daemon/connectedServices/diagnostics/buildConnectedServiceDiagnosticSpawnErrorResult';
+import {
+  admitConnectedServiceAuthForSpawn,
+  type ConnectedServiceSpawnAdmission,
+} from '@/daemon/connectedServices/resolveConnectedServiceAuthForSpawn';
+import { isConnectedServiceUxDiagnosticSpawnErrorDetail } from '@happier-dev/protocol';
 import { isAuthenticationError } from '@/api/client/httpStatusError';
 import {
   checkTargetConnectedServicesReady,
@@ -135,8 +141,14 @@ export type SessionAgentTransitionCoordinatorDeps = Readonly<{
   localAgentNativeResumeRecordStore?: LocalAgentNativeResumeRecordStore;
   /** This Account's settings, for the shared vendor-resume eligibility gates. */
   readAccountSettings?: () => Record<string, unknown> | null;
-  /** The connected-account lookup used to judge the target's account before the source is stopped. */
+  /** The connected-account lookup used to judge the target's default account before the source is stopped. */
   createConnectedServicesApi?: ConnectedServicesProfilesApiFactory;
+  connectedServiceAdmission?: Pick<Parameters<typeof admitConnectedServiceAuthForSpawn>[0],
+    'api' | 'credentialRefreshService' | 'accountUsageStore' | 'runtimeQuotaSnapshots' | 'quotaFreshnessMs'> & Readonly<{
+      createAuthGroupSwitchCoordinator?: (sessionId: string) => NonNullable<
+        Parameters<typeof admitConnectedServiceAuthForSpawn>[0]['authGroupSwitchCoordinator']
+      >;
+    }>;
 }>;
 
 // Result arms are built ONLY through the effect-stage handle threaded down the
@@ -238,65 +250,28 @@ function buildDividerContent(params: Readonly<{
   };
 }
 
-/**
- * Moves the Session's connected-service auth binding onto the target Agent.
- *
- * The projector cleared the source's binding, its `updatedAt` and the
- * materialized credential home that carried it, because all three name a
- * `serviceId` the SOURCE Agent's catalog declares. What replaces them is
- * resolved by the SAME owner a new Session uses — the account's stored
- * per-Agent connected-services default — so the transition never becomes a
- * second place where a Session's binding is decided.
- *
- * A target with no configured default resolves to `null`, which is the honest
- * result: the Session continues on the target's native CLI auth, exactly as a
- * Session created for that Agent would.
- *
- * A fresh identity is minted whenever a binding is written, for the same reason
- * fork mints one: the materialized home is per-binding, and an existing-Session
- * spawn that carries connected bindings without an identity is refused outright
- * by the daemon (`missing_identity_and_resume_state`).
- *
- * This runs after the confirmed stop, so a failure here must never fail the
- * transition: settings that cannot be read or are malformed degrade to native
- * rather than stranding a Session whose source is already gone.
- */
-async function applyTargetConnectedServiceBinding(params: Readonly<{
+async function resolveTargetConnectedServiceBinding(params: Readonly<{
   credentials: Credentials;
-  targetAgentId: AgentId;
   backendTarget: BackendTargetRefV1;
-  targetMetadata: Record<string, unknown>;
   /** The account the user chose for the target before the switch; stronger than any default. */
   explicitConnectedServices?: ConnectedServiceBindingsV1;
-}>): Promise<void> {
-  if (params.explicitConnectedServices) {
-    // An explicit choice is literal. It never falls back to the account default, because the
-    // user picked this account precisely because the default was not the one they wanted
-    // (for example an expired login). A choice of native on every service writes no binding.
-    const hasConnectedBinding = Object.values(params.explicitConnectedServices.bindingsByServiceId)
-      .some((binding) => binding.source === 'connected');
-    if (!hasConnectedBinding) return;
-    params.targetMetadata.connectedServices = params.explicitConnectedServices;
-    params.targetMetadata.connectedServicesUpdatedAt = Date.now();
-    params.targetMetadata.connectedServiceMaterializationIdentityV1 =
-      createConnectedServiceMaterializationIdentity();
-    return;
-  }
-  const resolved = await resolveSessionAgentSpawnConnectedServicesDefaults({
-    credentials: params.credentials,
-    backendTarget: params.backendTarget,
-  }).catch((error: unknown) => {
-    logger.debug('[AGENT TRANSITION] Target connected-service default unavailable', {
-      agentId: params.targetAgentId,
-      message: error instanceof Error ? error.message : String(error),
-    });
-    return null;
-  });
-  if (!resolved) return;
-  params.targetMetadata.connectedServices = resolved.connectedServices;
-  params.targetMetadata.connectedServicesUpdatedAt = resolved.connectedServicesUpdatedAt;
-  params.targetMetadata.connectedServiceMaterializationIdentityV1 =
-    createConnectedServiceMaterializationIdentity();
+}>) {
+  // An explicit choice is literal. It never falls back to the account default, because the
+  // user picked this account precisely because the default was not the one they wanted
+  // (for example an expired login). A choice of native on every service writes no binding.
+  const resolved = params.explicitConnectedServices
+    ? {
+        connectedServices: params.explicitConnectedServices,
+        connectedServicesUpdatedAt: Date.now(),
+      }
+    : await resolveSessionAgentSpawnConnectedServicesDefaults(params);
+
+  if (!resolved || !Object.values(resolved.connectedServices.bindingsByServiceId)
+    .some(binding => binding.source === 'connected')) return null;
+  return {
+    ...resolved,
+    connectedServiceMaterializationIdentityV1: createConnectedServiceMaterializationIdentity(),
+  };
 }
 
 /**
@@ -331,6 +306,8 @@ async function admitInputAndActivateTarget(params: Readonly<{
   /** The committed target current view — the permission fallback and resume basis. */
   targetMetadata: Record<string, unknown>;
   firstLaunchAgentId?: AgentId;
+  allowFirstLaunchCredentialRecovery?: boolean;
+  admittedAuth?: Parameters<typeof runFirstTransitionLaunch>[2];
   /** Proof that the target current view is committed; the source of every arm here. */
   committed: SessionAgentTransitionCurrentViewCommitted;
 }>): Promise<SessionAgentTransitionResultV1> {
@@ -420,7 +397,8 @@ async function admitInputAndActivateTarget(params: Readonly<{
           localId,
           metadataVersion: committedSession.metadataVersion,
           pendingVersion: committedSession.pendingVersion,
-        }, launch)
+          allowCredentialRecovery: params.allowFirstLaunchCredentialRecovery,
+        }, launch, params.admittedAuth)
       : await launch();
     if (!resumed.ok) {
       logger.debug('[AGENT TRANSITION] Target activation failed', { code: resumed.code, message: resumed.message });
@@ -694,15 +672,63 @@ export async function runSessionAgentTransition(params: Readonly<{
     request.selection.connectedServices
     && !isExplicitConnectedServicesChoiceSupported(targetAgentId, request.selection.connectedServices)
   ) return effects.rejected('connected_account_unsupported');
-  // Judge the target's account while the source is still untouched: a spawn refused after the stop
-  // leaves the Session committed to an Agent that can never start.
-  const targetAccount = await checkTargetConnectedServicesReady({
+  const targetBinding = await resolveTargetConnectedServiceBinding({
     credentials: params.credentials,
-    targetBackendTarget,
+    backendTarget: targetBackendTarget,
     explicitConnectedServices: request.selection.connectedServices,
-    ...(params.deps?.createConnectedServicesApi ? { deps: { createApi: params.deps.createConnectedServicesApi } } : {}),
+  }).catch((error: unknown) => {
+    logger.debug('[AGENT TRANSITION] Target connected-service default unavailable', {
+      agentId: targetAgentId,
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return null;
   });
-  if (!targetAccount.ready) return effects.rejected('connected_account_unsupported');
+  if (targetBinding && !request.selection.connectedServices) {
+    // Judge the account default while the source is still untouched: a spawn refused after the stop
+    // leaves the Session committed to an Agent that can never start. An explicit choice goes through
+    // the full spawn admission below instead.
+    const defaultAccount = await checkTargetConnectedServicesReady({
+      credentials: params.credentials,
+      targetBackendTarget,
+      explicitConnectedServices: targetBinding.connectedServices,
+      ...(params.deps?.createConnectedServicesApi ? { deps: { createApi: params.deps.createConnectedServicesApi } } : {}),
+    });
+    if (!defaultAccount.ready) return effects.rejected('connected_account_unsupported');
+  }
+  let admittedAuth: ConnectedServiceSpawnAdmission | null = null;
+  if (targetBinding && request.selection.connectedServices) {
+    const admission = params.deps?.connectedServiceAdmission;
+    if (!admission) return effects.rejected('connected_account_unavailable');
+    try {
+      admittedAuth = await admitConnectedServiceAuthForSpawn({
+        ...admission,
+        authGroupSwitchCoordinator: admission.createAuthGroupSwitchCoordinator?.(request.sessionId),
+        sessionId: request.sessionId,
+        agentId: targetAgentId,
+        credentials: params.credentials,
+        connectedServicesBindingsRaw: targetBinding.connectedServices,
+      });
+    } catch (error) {
+      const detail = buildConnectedServiceCredentialSpawnErrorResult({ agentId: targetAgentId, error })?.errorDetail;
+      return effects.rejected('connected_account_unavailable',
+        isConnectedServiceUxDiagnosticSpawnErrorDetail(detail) ? detail.uxDiagnostic : undefined);
+    }
+  }
+  const returnPlan = targetBackendTarget.kind === 'configuredAcpBackend' ? null : await resolveAgentNativeReturnPlan({
+    store: localAgentNativeResumeRecordStore,
+    sessionId: request.sessionId,
+    targetAgentId,
+    sourceMetadata: metadata,
+    accountSettings,
+    ...(request.selection.connectedServices ? {
+      selectedProfilesByServiceId: Object.fromEntries(
+        Array.from(admittedAuth?.recordsByServiceId ?? [], ([serviceId, record]) => [serviceId, record.profileId]),
+      ),
+    } : {}),
+  });
+  const nativeReturn = returnPlan?.record;
+  const materializationIdentity = (request.selection.connectedServices ? nativeReturn?.auth?.materializationIdentity : null)
+    ?? targetBinding?.connectedServiceMaterializationIdentityV1;
   const configuredBackend = targetBackendTarget.kind === 'configuredAcpBackend' && accountSettings
     ? resolveConfiguredAcpBackendFromAccountSettings(accountSettings, targetBackendTarget.backendId) : null;
   if (configuredBackend && accountSettings) {
@@ -866,21 +892,6 @@ export async function runSessionAgentTransition(params: Readonly<{
   // inversion is a stated risk spot — choosing a narrower context bound and only
   // then discovering that native return is unavailable omits history the fresh
   // target needs, and nothing in the result would say so.
-  // A record names a conversation but not the connected account that produced it, and each
-  // connected account keeps its own provider home. When the owner chose the account explicitly
-  // the record cannot be confirmed to belong to it, so it is ignored: the target starts fresh and
-  // receives the full replay rather than resuming a conversation it may not be able to see.
-  const returnPlan = targetBackendTarget.kind === 'configuredAcpBackend'
-    ? null
-    : await resolveAgentNativeReturnPlan({
-      store: localAgentNativeResumeRecordStore,
-      sessionId: request.sessionId,
-      targetAgentId,
-      sourceMetadata: stoppedMetadata,
-      accountSettings: readAccountSettings(),
-    });
-  const nativeReturn = request.selection.connectedServices ? null : returnPlan?.record;
-
   // Bounded context through the existing Replay owner. The transcript head is
   // read AFTER the confirmed stop, so a late source row remains canonical
   // history even when it missed this brief.
@@ -991,13 +1002,9 @@ export async function runSessionAgentTransition(params: Readonly<{
     } else {
       delete targetMetadata.replaySeedV1;
     }
-    await applyTargetConnectedServiceBinding({
-      credentials: params.credentials,
-      targetAgentId,
-      backendTarget: targetBackendTarget,
-      targetMetadata,
-      explicitConnectedServices: request.selection.connectedServices,
-    });
+    if (targetBinding) {
+      Object.assign(targetMetadata, targetBinding, { connectedServiceMaterializationIdentityV1: materializationIdentity });
+    }
     const outcome = await commitSessionAgentTransitionCutover({
       token: params.credentials.token,
       sessionId: request.sessionId,
@@ -1077,6 +1084,11 @@ export async function runSessionAgentTransition(params: Readonly<{
     sanitizedMeta,
     targetMetadata,
     committed: stopped.cutoverCommitted(),
-    ...(returnPlan?.noNativeReturnRecord ? { firstLaunchAgentId: targetAgentId } : {}),
+    ...(returnPlan?.noNativeReturnRecord || admittedAuth ? { firstLaunchAgentId: targetAgentId } : {}),
+    allowFirstLaunchCredentialRecovery: returnPlan?.noNativeReturnRecord === true,
+    ...(admittedAuth && materializationIdentity ? { admittedAuth: {
+      materializationId: materializationIdentity.id,
+      credentials: admittedAuth,
+    } } : {}),
   });
 }

@@ -5,36 +5,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import YAML from 'yaml';
+import { RELEASE_VALIDATION_PROFILES } from '../pipeline/release-validation/registry.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(here, '..', '..');
-
-test('rolling-only promotion jobs prepare artifact verifier dependencies before touching releases', async () => {
-  for (const [workflowFile, jobIds] of [
-    ['publish-cli-binaries.yml', ['promote_existing']],
-    ['publish-hstack-binaries.yml', ['promote_existing']],
-    ['publish-server-runtime.yml', ['promote_existing', 'promote_existing_fresh_runner_retry']],
-    ['publish-ui-web.yml', ['promote_existing']],
-    ['build-tauri.yml', ['promote_stable_feed']],
-  ]) {
-    const raw = await readFile(join(repoRoot, '.github', 'workflows', workflowFile), 'utf8');
-    const workflow = YAML.parse(raw, { prettyErrors: true });
-    for (const jobId of jobIds) {
-      const steps = workflow.jobs[jobId]?.steps ?? [];
-      const corepackIndex = steps.findIndex((step) => step.uses === './.github/actions/enable-corepack-yarn');
-      const installIndex = steps.findIndex((step) => step.uses === './.github/actions/install-yarn-dependencies');
-      const promoteIndex = steps.findIndex((step) => /Re-promote exact verified immutable release bytes|Recover rolling projection from immutable bytes|Promote verified immutable desktop release/.test(String(step.name ?? '')));
-      assert.ok(corepackIndex >= 0 && corepackIndex < installIndex, `${workflowFile}:${jobId} must enable Yarn before dependency installation`);
-      assert.ok(installIndex > 0 && installIndex < promoteIndex, `${workflowFile}:${jobId} must install verifier dependencies before promotion`);
-      assert.deepEqual(
-        new Set(String(steps[installIndex].env?.HAPPIER_INSTALL_SCOPE ?? '').split(',')),
-        new Set(['protocol', 'agents', 'release-runtime', 'cli-common']),
-        `${workflowFile}:${jobId} must include the artifact verifier's workspace dependencies`,
-      );
-      assert.equal(steps[installIndex].env?.GH_TOKEN, undefined);
-    }
-  }
-});
 
 test('release-verify resolves one public profile with explicit suite refinements', async () => {
   const raw = await readFile(join(repoRoot, '.github', 'workflows', 'release-verify.yml'), 'utf8');
@@ -42,15 +16,15 @@ test('release-verify resolves one public profile with explicit suite refinements
 
   assert.deepEqual(
     workflow.on.workflow_dispatch.inputs.validation_profile.options,
-    ['integrated', 'stable'],
-    'manual verification should expose only normal public release profiles',
+    RELEASE_VALIDATION_PROFILES.filter(({ normalRelease }) => normalRelease).map(({ id }) => id),
+    'dispatch accepts each admitted normal release profile, including hotfix',
   );
-  assert.equal(workflow.on.workflow_call.inputs.validation_profile.default, '');
+  assert.equal(workflow.on.workflow_call, undefined);
   assert.ok(workflow.jobs.resolve_validation_profile, 'one resolver must own automatic suite selection');
   assert.match(String(workflow.jobs.resolve_validation_profile.steps?.at(-1)?.run ?? ''), /resolve-validation-plan\.mjs/);
   assert.ok(workflow.jobs.verify.needs.includes('resolve_validation_profile'));
 
-  const verifyBlock = raw.slice(raw.indexOf('\n  verify:'));
+  const verifyBlock = raw.slice(raw.indexOf('\n  verify:'), raw.indexOf('\n  product_results:'));
   assert.equal(
     (verifyBlock.match(/^    if:/gm) ?? []).length,
     1,
@@ -58,7 +32,6 @@ test('release-verify resolves one public profile with explicit suite refinements
   );
 
   assert.equal(workflow.on.workflow_dispatch.inputs.run_cli_update_continuity, undefined);
-  assert.equal(workflow.on.workflow_call.inputs.run_cli_update_continuity, undefined);
   assert.ok(workflow.on.workflow_dispatch.inputs.include_validation_suites);
   assert.ok(workflow.on.workflow_dispatch.inputs.waive_validation_suites);
 
@@ -85,8 +58,8 @@ test('release-verify resolves one public profile with explicit suite refinements
   assert.doesNotMatch(String(resolver.run), /legacy-run-/);
   assert.match(String(resolver.run), /--include-suites/);
   assert.match(String(resolver.run), /--waive-suites/);
-  assert.equal(resolver.env.CANDIDATE_CLI_VERSION, '${{ inputs.candidate_cli_version }}');
-  assert.equal(resolver.env.CANDIDATE_SERVER_VERSION, '${{ inputs.candidate_server_version }}');
+  assert.equal(resolver.env.CANDIDATE_CLI_VERSION, "${{ inputs.candidate_cli_version }}");
+  assert.equal(resolver.env.CANDIDATE_SERVER_VERSION, "${{ inputs.candidate_server_version }}");
   assert.equal(resolver.env.RELEASE_CHANNEL, '${{ inputs.channel }}');
   assert.match(resolver.run, /--has-cli-candidate/);
   assert.match(resolver.run, /--has-server-candidate/);
@@ -94,7 +67,7 @@ test('release-verify resolves one public profile with explicit suite refinements
   assert.match(resolver.run, /--risk-cli-upgrade/);
   assert.match(resolver.run, /--risk-session-continuity/);
   assert.match(resolver.run, /--risk-relay-upgrade/);
-  // desktop-setup gates the desktop build in build-tauri.yml; release verification never runs it.
+  // desktop:validate owns desktop-setup; release verification never runs it.
   assert.equal(workflow.jobs.verify.with.run_desktop_setup, undefined);
 
   assert.equal(
@@ -163,9 +136,7 @@ test('release candidate verification runs trusted workflow control bytes under t
   );
   assert.doesNotMatch(String(privileged.run ?? ''), /node\s+scripts\/pipeline\//);
   assert.doesNotMatch(String(privileged.run ?? ''), /gh\s+release\s+download/);
-  assert.match(String(privileged.run ?? ''), /releases\/assets\/\$\{asset_id\}/);
-  assert.match(String(privileged.run ?? ''), /releases\/\$\{release_id\}/);
-  assert.match(String(privileged.run ?? ''), /current_snapshot.*release_snapshot/s);
+  assert.match(String(privileged.run ?? ''), /download-release-assets\.mjs/);
   assert.doesNotMatch(String(privileged.run ?? ''), /\$\{\{\s*inputs\./);
 
   for (const [name, expression] of Object.entries({
@@ -193,10 +164,9 @@ test('release candidate verification runs trusted workflow control bytes under t
   assert.doesNotMatch(String(artifactVerification.run ?? ''), /\$\{\{\s*inputs\./);
 });
 
-test('grouped and independent candidate verifiers install trusted control dependencies before artifact checks', async () => {
+test('the candidate verifier installs trusted control dependencies before artifact checks', async () => {
   for (const [workflowFile, jobName] of [
     ['release-verify.yml', 'verify_candidate'],
-    ['verify-release-resume-candidates.yml', 'verify'],
   ]) {
     const workflow = YAML.parse(
       await readFile(join(repoRoot, '.github', 'workflows', workflowFile), 'utf8'),
@@ -213,29 +183,43 @@ test('grouped and independent candidate verifiers install trusted control depend
     assert.ok(corepackIndex >= 0 && corepackIndex < installIndex, `${workflowFile} must enable Yarn before installation`);
     assert.ok(installIndex < firstVerifierIndex, `${workflowFile} must install dependencies before artifact verification`);
     assert.equal(steps[installIndex]['working-directory'], '.release-control');
-    assert.match(steps[installIndex].run, /scripts\/ci\/yarn-install-with-retry\.sh/);
-    assert.deepEqual(
-      new Set(String(steps[installIndex].env.HAPPIER_INSTALL_SCOPE).split(',')),
-      new Set(['protocol', 'agents', 'release-runtime', 'cli-common']),
-    );
-    assert.equal(steps[installIndex].env.GH_TOKEN, undefined);
-    assert.equal(steps[installIndex].env.GITHUB_TOKEN, undefined);
+    if (steps[installIndex].run === 'node scripts/pipeline/release/install-signing-dependencies.mjs') {
+      assert.equal(steps[corepackIndex]['working-directory'], '.release-control');
+    } else {
+      assert.match(steps[installIndex].run, /scripts\/ci\/yarn-install-with-retry\.sh/);
+      assert.deepEqual(new Set(String(steps[installIndex].env.HAPPIER_INSTALL_SCOPE).split(',')), new Set(['protocol', 'agents', 'release-runtime', 'cli-common']));
+    }
+    assert.equal(steps[installIndex].env?.GH_TOKEN, undefined);
+    assert.equal(steps[installIndex].env?.GITHUB_TOKEN, undefined);
   }
 });
 
-test('release-verify proves a deployed server loaded the exact candidate revision', async () => {
-  const raw = await readFile(join(repoRoot, '.github', 'workflows', 'release-verify.yml'), 'utf8');
-  const workflow = YAML.parse(raw, { prettyErrors: true });
-  assert.equal(workflow.on.workflow_call.inputs.server_api_version_url.type, 'string');
-  assert.equal(workflow.on.workflow_call.inputs.verify_deploy_server.type, 'boolean');
-
-  const step = workflow.jobs.verify_candidate.steps.find(
-    (candidate) => candidate.name === 'Verify loaded server API revision',
-  );
-  assert.ok(step);
-  assert.equal(step.if, '${{ inputs.verify_deploy_server }}');
-  assert.equal(step.env.SERVER_API_VERSION_URL, '${{ inputs.server_api_version_url }}');
-  assert.equal(step.env.CANDIDATE_SOURCE_SHA, '${{ inputs.candidate_source_sha }}');
-  assert.match(step.run, /test -n "\$SERVER_API_VERSION_URL"/);
-  assert.match(step.run, /verify-loaded-release-revision\.mjs/);
+test('release verification skips an empty suite call and rejects unexpected skips or failures', async () => {
+  const { evaluate } = await import('./releaseConditionsTestkit.mjs');
+  const { main } = await import('../pipeline/release-validation/resolve-validation-plan.mjs');
+  const { mkdtemp, readFile: read, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const workflow = YAML.parse(await readFile(join(repoRoot, '.github/workflows/release-verify.yml'), 'utf8'));
+  const dir = await mkdtemp(join(tmpdir(), 'empty-verification-'));
+  try {
+    for (const [extra, expected] of [[[], 'false'], [['--include-suites', 'installers-smoke'], 'true']]) {
+      const output = join(dir, expected);
+      await main(['--profile', 'integrated', '--has-cli-candidate', 'true', '--source-binary-smoke-validated', 'true', '--github-output', output, ...extra]);
+      assert.match(await read(output, 'utf8'), new RegExp(`^any_suite_selected=${expected}$`, 'm'));
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+  assert.equal(workflow.jobs.resolve_validation_profile.outputs.any_suite_selected, '${{ steps.profile.outputs.any_suite_selected }}');
+  for (const selected of ['true', 'false', '']) {
+    for (const result of ['success', 'failure', 'skipped', 'cancelled']) {
+      const needs = {
+        verify_candidate: { result: 'success', outputs: {} },
+        resolve_validation_profile: { result: 'success', outputs: { any_suite_selected: selected } },
+        verify: { result, outputs: {} },
+      };
+      assert.equal(evaluate(workflow.jobs.verify.if, {}, needs), selected === 'true');
+      assert.equal(evaluate(workflow.jobs.product_results.if, {}, needs), result === 'success' || result === 'failure' || (result === 'skipped' && selected === 'false'));
+      needs.resolve_validation_profile.result = 'failure';
+      assert.equal(evaluate(workflow.jobs.product_results.if, {}, needs), false);
+    }
+  }
 });

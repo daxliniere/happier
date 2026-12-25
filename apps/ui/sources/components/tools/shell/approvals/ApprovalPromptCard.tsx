@@ -87,33 +87,32 @@ export const ApprovalPromptCard = React.memo(function ApprovalPromptCard(props: 
                     </View>
                 )}
             >
-            <View style={styles.header}>
-                <View style={styles.icon}>
-                    <Icon name="shield-check" size={16} color={theme.colors.state.neutral.foreground} />
+                <View style={styles.header}>
+                    <View style={styles.icon}>
+                        <Icon name="shield-check" size={16} color={theme.colors.state.neutral.foreground} />
+                    </View>
+                    <View style={styles.headerText}>
+                        <Text style={styles.title} numberOfLines={1}>{title}</Text>
+                        <Text style={styles.subtitle} numberOfLines={2}>{props.approval.summary || t('approvals.untitled')}</Text>
+                    </View>
+                    {canOpenToolRoute ? (
+                        <Pressable
+                            testID="approval-prompt-view-tool"
+                            onPress={onViewTool}
+                            accessibilityRole="button"
+                            accessibilityLabel={t('toolView.open')}
+                            style={({ pressed }) => [styles.viewButton, pressed && styles.viewButtonPressed]}
+                        >
+                            <Icon name="arrow-square-out" size={16} color={theme.colors.text.secondary} />
+                        </Pressable>
+                    ) : null}
                 </View>
-                <View style={styles.headerText}>
-                    <Text style={styles.title} numberOfLines={1}>{title}</Text>
-                    <Text style={styles.subtitle} numberOfLines={2}>{props.approval.summary || t('approvals.untitled')}</Text>
-                </View>
-                {canOpenToolRoute ? (
-                    <Pressable
-                        testID="approval-prompt-view-tool"
-                        onPress={onViewTool}
-                        accessibilityRole="button"
-                        accessibilityLabel={t('toolView.open')}
-                        style={({ pressed }) => [styles.viewButton, pressed && styles.viewButtonPressed]}
-                    >
-                        <Icon name="arrow-square-out" size={16} color={theme.colors.text.secondary} />
-                    </Pressable>
+
+                {previewSummary ? (
+                    <View style={styles.preview}>
+                        <Text style={styles.previewText}>{previewSummary}</Text>
+                    </View>
                 ) : null}
-            </View>
-
-            {previewSummary ? (
-                <View style={styles.preview}>
-                    <Text style={styles.previewText}>{previewSummary}</Text>
-                </View>
-            ) : null}
-
             </PromptCardLayout>
         </View>
     );

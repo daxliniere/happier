@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createDbMocks, installDbModuleMock } from "../../api/testkit/dbMocks";
+import { createDbMocks, createDbTransactionMock, installDbModuleMock } from "../../api/testkit/dbMocks";
 
 const resolveSessionPendingOwnerAccess = vi.fn(async () => ({ ok: true as const }));
 vi.mock("@/app/session/pending/resolveSessionPendingAccess", () => ({
@@ -16,7 +16,6 @@ const dbMocks = createDbMocks({
     session: ["findUnique"],
     sessionPendingMessage: ["findFirst", "count"],
 } as const);
-installDbModuleMock({ db: dbMocks.db });
 
 const txSessionFindUnique = vi.fn();
 const txSessionFindUniqueOrThrow = vi.fn();
@@ -45,12 +44,8 @@ const tx = {
     },
 };
 
-const inTx = vi.fn(async (run: (txArg: typeof tx) => Promise<unknown>) => await run(tx));
-vi.mock("@/storage/inTx", () => ({
-    inTx,
-    isTransactionAcquisitionUnavailableError: () => false,
-    isTransactionDeadlineExceededError: () => false,
-}));
+const dbTransaction = createDbTransactionMock(() => tx);
+installDbModuleMock({ db: dbTransaction.wrapDb(dbMocks.db) });
 
 let materializeNextPendingMessage: typeof import("./materializeNextPendingMessage").materializeNextPendingMessage;
 
@@ -58,9 +53,10 @@ const trustedPublisherFence = {
     accountId: "u1",
     machineId: "machine-1",
     sessionId: "s1",
-    committedFence: new Date("2026-07-13T12:00:00.000Z"),
+    publisherGeneration: 1n,
 } as const;
 
+const lastActiveAt = new Date("2026-07-13T12:00:00.000Z");
 const sessionRow = (overrides: Record<string, unknown> = {}) => ({
     encryptionMode: "e2ee",
     pendingCount: 1,
@@ -68,7 +64,9 @@ const sessionRow = (overrides: Record<string, unknown> = {}) => ({
     pendingVersion: 9,
     active: true,
     archivedAt: null,
-    lastActiveAt: trustedPublisherFence.committedFence,
+    lastActiveAt,
+    publisherGeneration: trustedPublisherFence.publisherGeneration,
+    publisherGenerationLastActiveAt: lastActiveAt,
     runtimeActivityState: "idle",
     runtimeActivityActiveCount: 0,
     runtimeActivityObservedAt: 1_000n,
@@ -87,7 +85,9 @@ function installSessionFindUniqueResponses(): void {
                 accountId: trustedPublisherFence.accountId,
                 active: true,
                 archivedAt: null,
-                lastActiveAt: trustedPublisherFence.committedFence,
+                lastActiveAt,
+                publisherGeneration: trustedPublisherFence.publisherGeneration,
+                publisherGenerationLastActiveAt: lastActiveAt,
             }
     ));
 }
@@ -146,7 +146,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
 
         expect(resolveSessionPendingOwnerAccess).not.toHaveBeenCalled();
         expect(txSessionPendingMessageFindFirst).toHaveBeenCalledTimes(2);
-        expect(inTx).toHaveBeenCalledTimes(1);
+        expect(dbTransaction.transaction).toHaveBeenCalledTimes(1);
         expect(result).toEqual({
             ok: true,
             didMaterialize: false,
@@ -229,14 +229,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
     });
 
     it("requires the exact idle revision for a current publisher before claiming ordinary work", async () => {
-        const committedFence = new Date("2026-07-13T12:00:00.000Z");
-        const idle = sessionRow({ lastActiveAt: committedFence });
-        const authority = {
-            accountId: "u1",
-            machineId: "machine-1",
-            sessionId: "s1",
-            committedFence,
-        };
+        const idle = sessionRow();
         selectedSessionRow = idle;
         txSessionPendingMessageFindFirst.mockResolvedValue(null);
         txSessionPendingMessageFindMany.mockResolvedValue([pendingRow("enqueue")]);
@@ -250,7 +243,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             sessionId: "s1",
             deliveryTiming: "after_runtime_idle",
             expectedRuntimeActivityRevision: 11,
-            trustedPublisherFence: authority,
+            trustedPublisherFence,
         });
         expect(stale).toMatchObject({
             ok: true,
@@ -282,7 +275,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             sessionId: "s1",
             deliveryTiming: "after_runtime_idle",
             expectedRuntimeActivityRevision: 12,
-            trustedPublisherFence: authority,
+            trustedPublisherFence,
         });
 
         expect(exact).toMatchObject({ ok: true, didMaterialize: false });
@@ -325,7 +318,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
     });
 
     it("does not start a second materialization transaction after an unexpected transaction failure", async () => {
-        inTx.mockRejectedValueOnce({ code: "P2002" });
+        dbTransaction.transaction.mockRejectedValueOnce({ code: "P2002" });
 
         const result = await materializeNextPendingMessage({
             actorUserId: "u1",
@@ -333,7 +326,7 @@ describe("materializeNextPendingMessage current Pending owner", () => {
             trustedPublisherFence,
         });
 
-        expect(inTx).toHaveBeenCalledTimes(1);
+        expect(dbTransaction.transaction).toHaveBeenCalledTimes(1);
         expect(result).toEqual({
             ok: false,
             error: "internal",

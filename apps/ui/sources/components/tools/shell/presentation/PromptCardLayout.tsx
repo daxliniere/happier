@@ -8,12 +8,15 @@ export function PromptCardLayout(props: Readonly<{
     maxHeightPx?: number;
     bodyTestID: string;
 }>) {
+    if (props.maxHeightPx === undefined) {
+        return <>{props.children}{props.footer}</>;
+    }
+
     return (
         <View style={{ maxHeight: props.maxHeightPx, minHeight: 0 }}>
             <ScrollView
                 testID={props.bodyTestID}
                 style={{ flexGrow: 0, flexShrink: 1, minHeight: 0 }}
-                scrollEnabled={typeof props.maxHeightPx === 'number'}
                 nestedScrollEnabled
                 keyboardShouldPersistTaps="handled"
             >

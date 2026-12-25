@@ -160,7 +160,10 @@ export type RuntimeAuthRecoverySchedulerDeps = Readonly<{
     source: 'scheduler_retry';
     interruptedOriginId?: string;
   }>) => Promise<unknown>;
-  continueAfterUsageLimitReset?: (intent: RuntimeAuthRecoveryIntent, readiness?: 'provider_ready') => Promise<unknown>;
+  continueAfterUsageLimitReset?: (
+    intent: RuntimeAuthRecoveryIntent,
+    options?: Readonly<{ probeBeforeReset: true }>,
+  ) => Promise<unknown>;
   gate?: (input: Readonly<{ sessionId: string; intent: RuntimeAuthRecoveryIntent }>) => DurableRecoveryGateResult;
   recordDiagnostic?: (event: RuntimeAuthRecoveryDiagnostic) => void;
   durableStore?: DurableRecoveryStore<RuntimeAuthRecoveryIntent>;
@@ -1390,22 +1393,21 @@ export class RuntimeAuthRecoveryScheduler {
       recover: async (intent, context) => {
         try {
           const resetAtMs = intent.classification.resetsAtMs;
-          const quotaObserved = context.reason === 'quota_observed';
           const dueUsageLimit = intent.classification.kind === 'usage_limit'
-            && (quotaObserved || intent.lastError === USAGE_LIMIT_CONTINUATION_PROOF_WAIT_ERROR || (intent.groupId === null
+            && (intent.lastError === USAGE_LIMIT_CONTINUATION_PROOF_WAIT_ERROR || (intent.groupId === null
               && typeof resetAtMs === 'number' && Number.isFinite(resetAtMs)
               && resetAtMs <= deps.nowMs()));
           const awaitingContinuation = dueUsageLimit && Boolean(deps.continueAfterUsageLimitReset)
             && intent.lastError === USAGE_LIMIT_CONTINUATION_PROOF_WAIT_ERROR;
+          const probeBeforeReset = !dueUsageLimit && intent.groupId === null && context.reason === 'quota_observed';
           // An elapsed profile limit needs a provider retry, not another evaluation
           // of the historic failure as an action-required credential problem.
-          const result = dueUsageLimit && deps.continueAfterUsageLimitReset
+          const result = (dueUsageLimit || probeBeforeReset) && deps.continueAfterUsageLimitReset
             ? awaitingContinuation
               // Pending already owns this turn. Refresh the bounded proof wait without
               // replaying admission or attaching again while that turn is in flight.
               ? { ok: true, status: 'continuation_enqueued' }
-              : quotaObserved ? await deps.continueAfterUsageLimitReset(intent, 'provider_ready')
-                : await deps.continueAfterUsageLimitReset(intent)
+              : await deps.continueAfterUsageLimitReset(intent, probeBeforeReset ? { probeBeforeReset: true } : undefined)
             : await deps.recover({
               sessionId: intent.sessionId,
               switchesThisTurn: intent.switchesThisTurn,
@@ -1417,6 +1419,15 @@ export class RuntimeAuthRecoveryScheduler {
               interruptedOriginId: intent.attemptId ?? buildRecoveryKeyForIntent(intent),
             });
           const continuationResult = readSwitchAttemptResult(result);
+          if (probeBeforeReset && continuationResult?.status === 'not_ready') {
+            return {
+              status: 'wait',
+              nextRetryAtMs: intent.nextRetryAtMs ?? resetAtMs ?? undefined,
+              lastError: intent.lastError,
+              intent: { ...intent, attemptCount: Math.max(0, intent.attemptCount - 1) },
+              exhaustOnMaxAttempt: false,
+            };
+          }
           if (continuationResult?.status === 'continuation_cancelled') {
             const reason = readString(continuationResult.reason) ?? 'usage_limit_continuation_cancelled';
             return { status: 'terminal', lastError: reason,
@@ -1936,22 +1947,29 @@ export class RuntimeAuthRecoveryScheduler {
     return cancelled[0] ?? null;
   }
 
-  async wakeForQuotaRecovery(input: Readonly<{
-    recoveryKey: string;
-    attemptId: string;
-    providerAccountId: string;
+  async wakeMatchingQuotaRecoveries(input: Readonly<{
+    providerAccountId: string | null;
     providerOrganizationId: string | null;
+    fetchedAtMs: number;
+    matchesSource: (classification: ConnectedServiceRuntimeFailureClassification) => boolean;
+    matchesProfile?: (classification: ConnectedServiceRuntimeFailureClassification) => boolean;
+    matchesAllowance: (providerLimitId: string | null) => boolean;
   }>): Promise<void> {
-    await this.scheduler.wakeByKey({
-      recoveryKey: input.recoveryKey,
+    await this.scheduler.wakeMatching({
       reason: 'quota_observed',
-      expectedCurrent: (intent) => intent.attemptId === input.attemptId
-        && intent.status === 'waiting' && intent.classification.kind === 'usage_limit'
-        && (!intent.classification.sourceProviderAccountId
-          || intent.classification.sourceProviderAccountId === input.providerAccountId)
-        && (!intent.classification.sourceProviderOrganizationId
-          || intent.classification.sourceProviderOrganizationId === input.providerOrganizationId)
-        && intent.resumePromptMode !== 'off',
+      matches: (intent) => {
+        const source = intent.classification;
+        const sourceOrganizationId = source.sourceProviderOrganizationId ?? null;
+        if (intent.status !== 'waiting' || !intent.attemptId || source.kind !== 'usage_limit'
+          || intent.resumePromptMode === 'off' || input.fetchedAtMs <= intent.armedAtMs
+          || !input.matchesAllowance(source.providerLimitId ?? null)) return false;
+        if (intent.groupId === null) return Boolean(this.deps.continueAfterUsageLimitReset && input.matchesProfile?.(source));
+        return input.providerAccountId !== null && source.sourceProviderAccountId === input.providerAccountId
+          && sourceOrganizationId === input.providerOrganizationId
+          && (source.quotaScope !== 'organization' || sourceOrganizationId !== null)
+          && input.matchesSource(source);
+      },
+      isSameAttempt: (observed, current) => observed.attemptId === current.attemptId,
     });
   }
 

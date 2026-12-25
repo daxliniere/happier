@@ -16,10 +16,12 @@ import {
   SessionRunnerRespawnDescriptorV1Schema,
 } from '../processSupervision/sessionRunnerRespawnDescriptor';
 import type { SpawnSessionOptions } from '@/rpc/handlers/registerSessionHandlers';
+import { readNonBlankDirectory } from '@/agent/runtime/resolveRequestedSessionDirectory';
 import { resolveSessionRuntimeSnapshot } from './runtimeSnapshot/resolveSessionRuntimeSnapshot';
 
 import type { TrackedSession } from '../types';
 import { findAllHappyProcesses, findHappyProcessByPid, indicatesDaemonStartedSessionCommand, type HappyProcessInfo } from '../doctor';
+import { isPidAliveBySignal } from '../processRunState';
 import { adoptSessionsFromMarkers, isOwnedLiveDaemonSessionProcessCommand } from '../reattach';
 import {
   clearSessionMarkerConnectedServiceRestartIntent,
@@ -73,7 +75,7 @@ function extractBackendTargetFromCommand(command: string): SpawnSessionOptions['
 function buildRecoveredSpawnOptions(
   processInfo: Readonly<{ command: string; cwd?: string; environmentVariables?: Record<string, string> }>,
 ): SpawnSessionOptions | undefined {
-  const directory = typeof processInfo.cwd === 'string' ? processInfo.cwd.trim() : '';
+  const directory = readNonBlankDirectory(processInfo.cwd);
   const backendTarget = extractBackendTargetFromCommand(processInfo.command);
   if (!directory || !backendTarget) {
     return undefined;
@@ -366,6 +368,7 @@ function buildReattachResult(params: Readonly<{
   recoveredLiveSessionIds: ReadonlySet<string>;
   disconnectedTerminalHostCandidates?: ReadonlyArray<DisconnectedTerminalHostCandidate>;
   unresolvedTerminalHostSessionIds?: ReadonlyArray<string>;
+  unverifiedTerminalHostSessionIds: ReadonlyArray<string>;
 }>): ReattachTrackedSessionsFromMarkersResult {
   const orphanedDeadDaemonSessions = Array.from(
     new Map(
@@ -374,6 +377,10 @@ function buildReattachResult(params: Readonly<{
         .map((session) => [`${session.sessionId}\u0000${session.activeTurnId ?? ''}`, session] as const),
     ).values(),
   );
+  const unresolvedTerminalHostSessionIds = new Set([
+    ...(params.unresolvedTerminalHostSessionIds ?? []),
+    ...params.unverifiedTerminalHostSessionIds.filter((sessionId) => !params.recoveredLiveSessionIds.has(sessionId)),
+  ]);
   return {
     orphanedDeadDaemonSessions,
     ...(params.recoveredLiveSessionIds.size > 0
@@ -382,8 +389,8 @@ function buildReattachResult(params: Readonly<{
     ...(params.disconnectedTerminalHostCandidates?.length
       ? { disconnectedTerminalHostCandidates: params.disconnectedTerminalHostCandidates }
       : {}),
-    ...(params.unresolvedTerminalHostSessionIds?.length
-      ? { unresolvedTerminalHostSessionIds: Array.from(new Set(params.unresolvedTerminalHostSessionIds)) }
+    ...(unresolvedTerminalHostSessionIds.size > 0
+      ? { unresolvedTerminalHostSessionIds: Array.from(unresolvedTerminalHostSessionIds) }
       : {}),
     connectedServiceRestartIntents: [],
   };
@@ -404,6 +411,7 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
   const orphanedDeadDaemonSessions: OrphanedDeadDaemonSession[] = [];
   const disconnectedTerminalHostCandidates: DisconnectedTerminalHostCandidate[] = [];
   const unresolvedTerminalHostSessionIds: string[] = [];
+  const unverifiedTerminalHostSessionIds: string[] = [];
   // On daemon restart, reattach to still-running sessions via disk markers (stack-scoped by HAPPIER_HOME_DIR).
   try {
     const markers = await listSessionMarkers();
@@ -412,10 +420,10 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
     });
     const aliveMarkers = [];
     for (const marker of markers) {
-      try {
-        process.kill(marker.pid, 0);
-        aliveMarkers.push(marker);
-      } catch {
+      let probeFailed = false;
+      const mayBeAlive = isPidAliveBySignal(marker.pid, () => { probeFailed = true; });
+      if (mayBeAlive) aliveMarkers.push(marker);
+      if (!mayBeAlive || probeFailed) {
         const sessionId = normalizeSessionId(marker.happySessionId);
         const markerAgentId = normalizeMarkerAgentId(marker.respawn?.backendTarget?.kind === 'builtInAgent'
           ? marker.respawn.backendTarget.agentId
@@ -426,6 +434,11 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
         const attachmentState = marker.startedBy === 'daemon' && sessionId
           ? await readTerminalAttachmentState({ happyHomeDir: marker.happyHomeDir, sessionId })
           : { status: 'absent' as const };
+        if (probeFailed) {
+          // Resume stays fenced unless the normal adoption path recovers a live runner.
+          if (attachmentState.status !== 'absent') unverifiedTerminalHostSessionIds.push(sessionId);
+          continue;
+        }
         if (
           attachmentState.status === 'unreadable'
           || (attachmentState.status === 'present' && attachmentState.info.version !== 2)
@@ -571,6 +584,7 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
       recoveredLiveSessionIds,
       disconnectedTerminalHostCandidates,
       unresolvedTerminalHostSessionIds,
+      unverifiedTerminalHostSessionIds,
     });
   } catch (e) {
     logger.debug('[DAEMON RUN] Failed to reattach sessions from disk markers', e);
@@ -588,5 +602,6 @@ export async function reattachTrackedSessionsFromMarkers(params: Readonly<{
     recoveredLiveSessionIds,
     disconnectedTerminalHostCandidates,
     unresolvedTerminalHostSessionIds,
+    unverifiedTerminalHostSessionIds,
   });
 }

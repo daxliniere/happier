@@ -14,7 +14,7 @@ function executable(path, source) {
   chmodSync(path, 0o755);
 }
 
-test('the local release command delegates all privileged execution to the hosted release workflow', () => {
+test('the default release command preserves the standard hosted dispatch intent', () => {
   const root = mkdtempSync(join(tmpdir(), 'hosted-release-authority-'));
   const bin = join(root, 'bin');
   const log = join(root, 'commands.log');
@@ -53,9 +53,9 @@ exit 0
       [
         'scripts/pipeline/run.mjs',
         'release',
-        '--confirm', 'release dev to preview',
+        '--confirm', 'release dev to main',
         '--repository', 'happier-dev/happier',
-        '--deploy-environment', 'preview',
+        '--deploy-environment', 'production',
         '--deploy-targets', 'server,server_runner',
         '--source-sha', AUTHORIZED_DEV_SHA,
         '--workflow-control-sha', AUTHORIZED_DEV_SHA,
@@ -77,7 +77,7 @@ exit 0
     );
     const commands = readFileSync(log, 'utf8');
     assert.match(commands, /gh workflow run release\.yml/);
-    assert.match(commands, /-f environment=preview/);
+    assert.match(commands, /-f environment=production/);
     assert.match(commands, /-f deploy_targets=server,server_runner/);
     assert.doesNotMatch(commands, /-f checks_profile=/, 'the hosted workflow must resolve checks from the public profile itself');
     assert.match(commands, /-f validation_profile=stable/);
@@ -88,10 +88,9 @@ exit 0
     assert.doesNotMatch(commands, /-f release_message=/);
     assert.match(output, /release profile=stable/);
     assert.match(output, /hosted release workflow/i);
-    assert.doesNotMatch(commands, /publish-server-runtime|promote-deploy-branch|release upload/);
 
     writeFileSync(log, '');
-    execFileSync(
+    const retired = spawnSync(
       process.execPath,
       [
         'scripts/pipeline/run.mjs',
@@ -111,11 +110,9 @@ exit 0
         encoding: 'utf8',
       },
     );
-    const combinedCommands = readFileSync(log, 'utf8');
-    assert.match(combinedCommands, /gh workflow run release\.yml/);
-    assert.match(combinedCommands, /-f environment=preview-and-production/);
-    assert.match(combinedCommands, /-f confirm=release dev to preview and main/);
-    assert.doesNotMatch(combinedCommands, /-f qualified_v4_activation_approval=/);
+    assert.notEqual(retired.status, 0);
+    assert.match(retired.stderr, /no longer receives updates/);
+    assert.equal(readFileSync(log, 'utf8'), '', 'retired combined release must not dispatch GitHub work');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -141,9 +138,9 @@ test('the local release command rejects malformed resume run identities before e
         [
           'scripts/pipeline/run.mjs',
           'release',
-          '--confirm', 'release dev to preview',
+          '--confirm', 'release dev to main',
           '--repository', 'happier-dev/happier',
-          '--deploy-environment', 'preview',
+          '--deploy-environment', 'production',
           '--deploy-targets', 'server',
           '--release-notes-id', '2026-08-09.1',
           ...resumeRunIdArgs,
@@ -194,9 +191,9 @@ exit 2
       [
         'scripts/pipeline/run.mjs',
         'release',
-        '--confirm', 'release dev to preview',
+        '--confirm', 'release dev to main',
         '--repository', 'happier-dev/happier',
-        '--deploy-environment', 'preview',
+        '--deploy-environment', 'production',
         '--deploy-targets', 'server',
         '--source-sha', AUTHORIZED_DEV_SHA,
         '--release-notes-id', '2026-08-09.1',
@@ -262,9 +259,9 @@ exit 0
         [
           'scripts/pipeline/run.mjs',
           'release',
-          '--confirm', 'release dev to preview',
+          '--confirm', 'release dev to main',
           '--repository', 'happier-dev/happier',
-          '--deploy-environment', 'preview',
+          '--deploy-environment', 'production',
           '--deploy-targets', 'server',
           '--allow-dirty', 'true',
           option, value,
@@ -301,9 +298,9 @@ test('the local release command rejects the removed bump option before any relea
       [
         'scripts/pipeline/run.mjs',
         'release',
-        '--confirm', 'release dev to preview',
+        '--confirm', 'release dev to main',
         '--repository', 'happier-dev/happier',
-        '--deploy-environment', 'preview',
+        '--deploy-environment', 'production',
         '--deploy-targets', 'server',
         '--bump', 'patch',
       ],
@@ -335,6 +332,7 @@ test('detached local dispatch consumes the complete target-owned dry-run transpo
   executable(join(bin, 'git'), `#!/bin/sh
 set -eu
 if [ "$1" = rev-parse ] && [ "$2" = --is-inside-work-tree ]; then printf 'true\\n'; exit 0; fi
+if [ "$1" = rev-parse ] && [ "$2" = --is-shallow-repository ]; then printf 'false\\n'; exit 0; fi
 if [ "$1" = status ] || [ "$1" = diff ]; then exit 0; fi
 if [ "$1" = rev-parse ] && [ "$2" = --abbrev-ref ]; then printf 'HEAD\\n'; exit 0; fi
 if [ "$1" = ls-remote ]; then printf '%s\\t%s\\n' "\${HAPPIER_TEST_SOURCE_SHA}" "$3"; exit 0; fi
@@ -349,12 +347,10 @@ fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH ?? ''}`, HAPPIER_TEST_SOURCE_SHA: DEV_SOURCE_SHA };
   try {
     for (const [environment, confirm, sourceBranch] of [
-      ['preview', 'release dev to preview', 'dev'],
       ['production', 'release preview to main', 'preview'],
       ['production', 'reset main from preview', 'preview'],
       ['production', 'release dev to main', 'dev'],
       ['production', 'reset main from dev', 'dev'],
-      ['preview-and-production', 'release dev to preview and main', 'dev'],
     ]) {
       const args = ['scripts/pipeline/run.mjs', 'release', '--confirm', confirm,
         '--repository', 'happier-dev/happier', '--deploy-environment', environment,
@@ -372,7 +368,7 @@ fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2
       assert.equal(plan.hostedDispatch.ref, 'dev');
       assert.equal(plan.hostedDispatch.inputs.workflow_control_sha, WORKFLOW_CONTROL_SHA);
       assert.equal(plan.hostedDispatch.inputs.hmaint_attempt_id, 'attempt_3');
-      assert.equal(plan.hostedDispatch.inputs.validation_profile, environment === 'preview' ? 'integrated' : 'stable');
+      assert.equal(plan.hostedDispatch.inputs.validation_profile, 'stable');
       assert.equal(plan.hostedDispatch.inputs.authorized_promotion_source_sha, DEV_SOURCE_SHA);
       const grantArgs = [...args, '--release-profile', 'integrated',
         '--include-validation-suites', 'binary-smoke', '--waive-validation-suites', 'docker-release-assets',];
@@ -398,7 +394,7 @@ fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2
         assert.match(refusedReplay.stderr, /approved release intent/i);
         assert.equal(refusedReplay.stdout, '');
       }
-      if (environment === 'preview-and-production') {
+      if (confirm === 'release dev to main') {
         const resumeArgs = [...replayArgs, '--resume-run-id', '124', '--attempt-id', 'attempt_4',
           '--workflow-control-sha', 'b'.repeat(40), '--ci-run-id', '789'];
         const resumed = spawnSync(process.execPath, resumeArgs, { cwd: repoRoot, env, encoding: 'utf8' });
@@ -417,7 +413,7 @@ fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2
         assert.match(resumedDrift.stderr, /approved release intent/i);
         assert.equal(resumedDrift.stdout, '');
       }
-      if (environment === 'preview') {
+      if (confirm === 'release dev to main') {
         const approvedPath = join(root, 'approved-intent.json');
         const approved = structuredClone(plan);
         approved.hostedDispatch.inputs.ci_run_id = '455';
@@ -431,7 +427,7 @@ fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2
           ['control', ['--workflow-control-sha', 'b'.repeat(40)]],
           ['hosted approval', ['--force-deploy', 'false']],
           ['notes', ['--release-notes-id', 'changed-notes']],
-          ['profile', ['--release-profile', 'stable']],
+          ['profile', ['--release-profile', 'integrated']],
         ]) {
           const refused = spawnSync(process.execPath, [...finalArgs, ...changedArgs], { cwd: repoRoot, env, encoding: 'utf8' });
           assert.equal(refused.status, 1, `${label} grant drift must refuse`);
@@ -454,12 +450,22 @@ fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify(process.argv.slice(2
       ]);
     }
     const changed = spawnSync(process.execPath, ['scripts/pipeline/run.mjs', 'release',
-      '--confirm', 'release dev to preview', '--repository', 'happier-dev/happier',
-      '--deploy-environment', 'preview', '--source-sha', DEV_SOURCE_SHA,
+      '--confirm', 'release dev to main', '--repository', 'happier-dev/happier',
+      '--deploy-environment', 'production', '--source-sha', DEV_SOURCE_SHA,
       '--release-notes-id', '2026-11-01.1', '--allow-dirty', 'true'], {
       cwd: repoRoot, env: { ...env, HAPPIER_TEST_SOURCE_SHA: PREVIEW_SOURCE_SHA }, encoding: 'utf8',
     });
     assert.equal(changed.status, 1, 'changed approved source must refuse before dispatch');
     assert.match(changed.stderr, /(?:did not match|not an ancestor|does not match)/i);
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('bare local resume opens the operation checkpoint before applying a release intent', () => {
+  const operationId = 'rel_missing_dev_resume_fixture';
+  const darwin = 'data:text/javascript,Object.defineProperty(process,"platform",{value:"darwin"})';
+  const result = spawnSync(process.execPath, [
+    '--import', darwin, 'scripts/pipeline/run.mjs', 'release', '--resume', operationId,
+  ], { cwd: repoRoot, encoding: 'utf8' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /ENOENT.+release-operations\/rel_missing_dev_resume_fixture\/release-status\.json/u);
 });

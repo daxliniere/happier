@@ -208,6 +208,13 @@ export function useSessionListRowInteractions({
     // The active drag snapshot is held in a ref for the hot resolve path so the
     // resolver never depends on React state timing.
     const activeDragSnapshotRef = React.useRef<SessionListDragSnapshot | null>(null);
+    type GeometryRefresh = {
+        snapshot: SessionListDragSnapshot;
+        running: boolean;
+        pending: boolean;
+        includeSource: boolean;
+    };
+    const geometryRefreshRef = React.useRef<GeometryRefresh | null>(null);
     const lastResolvedEventRef = React.useRef<UseSessionInlineDragResolveDropResultEvent | null>(null);
     // Measurement replies and scroll events must use the latest resolver, just
     // as pointer events do, without introducing list-wide React state.
@@ -360,13 +367,6 @@ export function useSessionListRowInteractions({
     // One re-measure pass runs at a time per drag. Notifications that arrive
     // while it measures (native measurement is async; autoscroll recycles cells
     // every few frames) collapse into a single trailing pass.
-    type GeometryRefresh = {
-        snapshot: SessionListDragSnapshot;
-        running: boolean;
-        pending: boolean;
-        includeSource: boolean;
-    };
-    const geometryRefreshRef = React.useRef<GeometryRefresh | null>(null);
     const runGeometryRefresh = React.useCallback(async (state: GeometryRefresh) => {
         if (geometryRefreshRef.current !== state || activeDragSnapshotRef.current !== state.snapshot) return;
         state.pending = false;

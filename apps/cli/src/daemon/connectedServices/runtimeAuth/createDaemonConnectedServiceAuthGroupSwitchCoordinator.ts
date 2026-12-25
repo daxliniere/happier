@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util';
+
 import type { ConnectedServiceProfileHealth } from '@/cloud/connectedServices/resolveConnectedServiceCredentials';
 import {
   ConnectedServiceIdSchema,
@@ -160,6 +162,13 @@ async function loadConnectedServiceAuthGroupWithRetry(input: Readonly<{
       await input.sleepMs(input.baseDelayMs * (attempt + 1));
     }
   }
+}
+
+/** Whether every field a replay would write is already stored; loaded state may carry extra derived fields. */
+function isRecordedMemberState(existing: object | null, next: object): boolean {
+  if (!existing) return false;
+  const recorded = existing as Readonly<Record<string, unknown>>;
+  return Object.entries(next).every(([key, value]) => isDeepStrictEqual(recorded[key] ?? null, value ?? null));
 }
 
 export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: Readonly<{
@@ -504,11 +513,6 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
       // restart the member's limiter cooldown and block the very account it is waiting for.
       const observedAtMs = input.replayedFailureObservedAtMs ?? params.nowMs();
       for (let attempt = 0; attempt < 2; attempt += 1) {
-        // Already recorded, or newer evidence exists: the replay has nothing to add.
-        if (
-          input.replayedFailureObservedAtMs !== undefined
-          && (existingState?.lastObservedAtMs ?? -1) >= observedAtMs
-        ) return;
         try {
           const nextMemberState = buildObservedFailureMemberRuntimeState({
             existing: existingState,
@@ -527,6 +531,12 @@ export function createDaemonConnectedServiceAuthGroupSwitchCoordinator(params: R
             planType: input.planType,
             observedAtMs,
           });
+          // Already recorded: the replay has nothing to add. Newer evidence alone does not prove that,
+          // because an independent later failure can follow a limiter write that never landed.
+          if (
+            input.replayedFailureObservedAtMs !== undefined
+            && isRecordedMemberState(existingState, nextMemberState)
+          ) return;
           if (
             nextMemberState.autoDisabledReason === 'model_not_entitled'
             && params.api.updateConnectedServiceAuthGroupMember

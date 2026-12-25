@@ -5,7 +5,7 @@ export type UsageLimitRecoveryTimingInput = Readonly<{
   occurredAtMs: number | null | undefined;
   resetAtMs: number | null | undefined;
   retryAfterMs: number | null | undefined;
-  windows?: readonly Readonly<{ remainingPct?: number | null; resetAtMs?: number | null }>[];
+  windows?: readonly Readonly<{ remainingPct?: number | null; resetAtMs?: number | null; status?: string }>[];
 }>;
 
 export type UsageLimitRecoveryTiming = Readonly<{
@@ -18,13 +18,16 @@ function normalizeNonNegativeInteger(value: number | null | undefined): number |
 }
 
 export function deriveUsageLimitRecoveryTiming(input: UsageLimitRecoveryTimingInput): UsageLimitRecoveryTiming {
-  const blockingResets = (input.windows ?? [])
-    .filter((window) => typeof window.remainingPct === 'number' && window.remainingPct <= 0)
-    .map((window) => normalizeNonNegativeInteger(window.resetAtMs));
-  if (blockingResets.some((reset) => reset === null)) return { resetAtMs: null, nextCheckAtMs: null };
-  const resets = [normalizeNonNegativeInteger(input.resetAtMs), ...blockingResets]
-    .filter((value): value is number => value !== null);
-  const resetAtMs = resets.length > 0 ? Math.max(...resets) : null;
+  let resetAtMs = normalizeNonNegativeInteger(input.resetAtMs);
+  for (const window of input.windows ?? []) {
+    const status = window.status?.toLowerCase();
+    const exhausted = (typeof window.remainingPct === 'number' && window.remainingPct <= 0)
+      || status === 'exhausted' || status === 'limited' || status === 'rate_limited';
+    if (!exhausted) continue;
+    const windowResetAtMs = normalizeNonNegativeInteger(window.resetAtMs);
+    if (windowResetAtMs === null) return { resetAtMs: null, nextCheckAtMs: null };
+    resetAtMs = resetAtMs === null ? windowResetAtMs : Math.max(resetAtMs, windowResetAtMs);
+  }
   if (resetAtMs !== null) {
     return { resetAtMs, nextCheckAtMs: resetAtMs };
   }

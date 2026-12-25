@@ -3,32 +3,27 @@ import { isSessionHappierToolsEnabled } from '../mcpServers/sessionSelectionV1.j
 import { hasSessionTitleInMetadata } from '../sessionMetadata/sessionTitle.js';
 import {
   isCodingPromptResponseOptionsEnabled,
+  resolveCodingPromptBehaviorV1,
   resolveCodingPromptSessionTitleInstructionModeV1,
 } from './codingPromptBehaviorV1.js';
 
-export const HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_INITIAL_V1 = trimIdent(`
-  # Session title
+import {
+  HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_INITIAL_V1,
+  HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_ONGOING_V1,
+} from './sessionTitleInstructionsV1.js';
 
-  At the start of the session (before you respond to the first user message), you MUST call the change_title tool once to set a short, descriptive session title based on the user's message.
-
-  This title-change tool call is always allowed and does not require asking the user for permission.
-
-  The tool may be exposed under different names depending on the provider. Prefer "mcp__happier__change_title" when available; otherwise use an equivalent alias (for example: change_title).
-`);
-
-export const HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_ONGOING_V1 = trimIdent(`
-  ${HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_INITIAL_V1}
-
-  Call the title tool again if the task changes significantly.
-`);
+export {
+  HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_INITIAL_V1,
+  HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_ONGOING_V1,
+  HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_V1,
+  isHappierSessionTitleInstructionEchoV1,
+} from './sessionTitleInstructionsV1.js';
 
 export const HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_VERSION_ONLY_V1 = trimIdent(`
   # Session title
 
   Keep the existing session title unchanged. If this task produces a new build version, you may update only the existing version token in the title; preserve every other character exactly. Do not rename or rewrite the title.
 `);
-
-export const HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_V1 = HAPPIER_BASE_SYSTEM_PROMPT_SESSION_TITLE_ONGOING_V1;
 
 export const HAPPIER_BASE_SYSTEM_PROMPT_OPTIONS_V1 = trimIdent(`
   # Options
@@ -79,6 +74,18 @@ const HAPPIER_BASE_SYSTEM_PROMPT_SESSION_REFERENCES_V1 = trimIdent(`
   In message prose, make each resolved session reference a Markdown link: [Actual session title](/session/ACTUAL_HAPPIER_SESSION_ID). Use the exact returned Happier id, not the provider id or peer name. Escape Markdown characters in the title. If an owning server id is needed, append ?serverId= with its URL-encoded value. In reply options, use the resolved title as plain text so selecting an option still sends the intended answer.
 `);
 
+export const HAPPIER_BASE_SYSTEM_PROMPT_DIAGRAMS_V1 = trimIdent(`
+  # Diagrams
+
+  A \`mermaid\` code block in your Markdown reply renders as a diagram in Happier. Use one when a structure you changed or explained (architecture, data flow, before and after) is clearer as a diagram than as prose; otherwise answer in prose.
+`);
+
+export const HAPPIER_BASE_SYSTEM_PROMPT_PLAN_STEPS_V1 = trimIdent(`
+  # Plan steps
+
+  When you keep a plan or todo list for work with several distinct steps, Happier shows it to the user. Write the steps before you start, keep exactly one step in progress, mark each step complete as soon as it is done, and keep step titles stable when you update the list.
+`);
+
 export function buildHappierBaseSystemPromptV1(args?: Readonly<{
   settings?: Record<string, unknown> | null | undefined;
   sessionTitleToolAvailable?: boolean;
@@ -97,6 +104,9 @@ export function buildHappierBaseSystemPromptV1(args?: Readonly<{
   if (isCodingPromptResponseOptionsEnabled(args?.settings)) {
     blocks.push(HAPPIER_BASE_SYSTEM_PROMPT_OPTIONS_V1);
   }
+  const behavior = resolveCodingPromptBehaviorV1(args?.settings);
+  if (behavior.planStepsGuidance) blocks.push(HAPPIER_BASE_SYSTEM_PROMPT_PLAN_STEPS_V1);
+  if (behavior.visualSuggestions) blocks.push(HAPPIER_BASE_SYSTEM_PROMPT_DIAGRAMS_V1);
   blocks.push(
     HAPPIER_BASE_SYSTEM_PROMPT_ATTACHMENTS_V1,
     HAPPIER_BASE_SYSTEM_PROMPT_LINKED_WORKSPACE_FILES_V1,

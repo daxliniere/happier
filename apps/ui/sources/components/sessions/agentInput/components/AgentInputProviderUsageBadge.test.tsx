@@ -102,6 +102,31 @@ function viewModel(): ConnectedServiceQuotaGaugeViewModel {
 }
 
 describe('AgentInputProviderUsageBadge', () => {
+    it('ticks only the visible quota details and keeps one timer for two deadlines', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1_700_000_000_000);
+        try {
+            const vm = viewModel();
+            const resetAtMs = Date.now() + 10_000;
+            const screen = await renderScreen(<AgentInputProviderUsageBadge viewModel={{
+                ...vm,
+                allMeterRows: [
+                    { ...vm.allMeterRows[0]!, remainingPct: 0, resetAtMs },
+                    { ...vm.allMeterRows[0]!, meterId: 'second', remainingPct: 0, resetAtMs },
+                ],
+            }} />);
+            const closedTimers = vi.getTimerCount();
+            act(() => screen.findByTestId('agent-input-provider-usage-badge')?.props.onPress?.());
+            const firstLabel = screen.getTextContent();
+            const openTimers = vi.getTimerCount();
+            await act(async () => { vi.advanceTimersByTime(2_000); });
+            expect(screen.getTextContent()).not.toBe(firstLabel);
+            expect(openTimers - closedTimers).toBe(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('keeps unmeasured usage details without drawing a fabricated empty percentage bar', async () => {
         const vm = computeConnectedServiceQuotaGaugeViewModel({
             snapshot: { v: 1, serviceId: 'openai-codex', profileId: 'work', fetchedAt: 1_000, staleAfterMs: 60_000,
@@ -141,8 +166,11 @@ describe('AgentInputProviderUsageBadge', () => {
         expect(progress[0].props.r).toBeGreaterThan(progress[1].props.r);
         expect(progress[0].props.cx).toBe(progress[1].props.cx);
         expect(progress[0].props.cy).toBe(progress[1].props.cy);
-        expect(progress[0].props.strokeDashoffset / (2 * Math.PI * progress[0].props.r)).toBeCloseTo(0.82);
-        expect(progress[1].props.strokeDashoffset / (2 * Math.PI * progress[1].props.r)).toBeCloseTo(0.30);
+        for (const [index, remainingFraction] of [0.18, 0.70].entries()) {
+            const circumference = 2 * Math.PI * progress[index].props.r;
+            // Remaining arcs end at 12 o'clock: the offset skips the used share.
+            expect(1 + progress[index].props.strokeDashoffset / circumference).toBeCloseTo(remainingFraction);
+        }
         const imageLabels = screen.findAll((node) => typeof node.type === 'string' && node.props.accessibilityRole === 'image')
             .map((node) => node.props.accessibilityLabel);
         expect(imageLabels).toHaveLength(1);
@@ -153,6 +181,17 @@ describe('AgentInputProviderUsageBadge', () => {
         expect(aggregate).toContain('Daily 70% left');
         act(() => { screen.findByTestId('agent-input-provider-usage-badge')?.props.onPress?.(); });
         expect(screen.findByTestId('agent-input-provider-usage-meter:daily')).toBeTruthy();
+    });
+
+    it('keeps the gauge size steady on hover and shrinks it only while pressed', async () => {
+        const screen = await renderScreen(<AgentInputProviderUsageBadge viewModel={viewModel()} />);
+        const style = screen.findByTestId('agent-input-provider-usage-badge')?.props.style;
+        const resolve = (state: { pressed: boolean; hovered?: boolean }) => {
+            const resolved = typeof style === 'function' ? style(state) : style;
+            return Object.assign({}, ...[resolved].flat(Infinity).filter(Boolean)) as Record<string, unknown>;
+        };
+        expect(resolve({ pressed: false, hovered: true }).transform).toBeUndefined();
+        expect(resolve({ pressed: true, hovered: true }).transform).toEqual([{ scale: 0.96 }]);
     });
 
     it('keeps meter labels off by default and shows them when enabled', async () => {
@@ -184,7 +223,7 @@ describe('AgentInputProviderUsageBadge', () => {
             const arcs = screen.findAll(node => String(node.type) === 'Circle' && typeof node.props.strokeDashoffset === 'number');
             expect(arcs).toHaveLength(1);
             const circumference = 2 * Math.PI * arcs[0].props.r;
-            expect(1 - arcs[0].props.strokeDashoffset / circumference).toBeCloseTo(remainingPct / 100);
+            expect(1 + arcs[0].props.strokeDashoffset / circumference).toBeCloseTo(remainingPct / 100);
             expect(screen.findByTestId('agent-input-provider-usage-value')?.props.children).toBe(String(remainingPct));
         };
         expectRemainingFill();

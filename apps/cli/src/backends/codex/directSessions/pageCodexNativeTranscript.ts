@@ -9,7 +9,6 @@ import { projectCodexRolloutActions } from '../rollout/projectCodexRolloutAction
 import { mapCodexProjectedEventsToDirectMessages } from './mapCodexRolloutLineToDirectMessages';
 import { measureDirectTranscriptItemBytes } from './codexDirectTranscriptProjection';
 import { readCodexRolloutItemDates } from './readCodexRolloutItemDates';
-import { readCodexNativeHistoryTimestamps } from './readCodexNativeHistoryTimestamps';
 import { lazySchema } from '@happier-dev/protocol';
 
 const TailSchema = lazySchema(() => z.object({ position: z.string().nullable(), anchor: z.string().nullable(), fingerprint: z.string().nullable() }));
@@ -34,7 +33,7 @@ export function decodeCodexNativeTranscriptCursor(raw: string | undefined): Nati
 }
 function encode(cursor: NativeCursor): string { return Buffer.from(JSON.stringify(cursor)).toString('base64url'); }
 function identity(entry: Entry): string {
-  if (typeof entry.item.id !== 'string' || !entry.item.id) throw new Error('Codex native history item omitted its identity');
+  if (typeof entry.item.id !== 'string' || !entry.item.id) throw new DirectSessionsProviderUnavailableError('Codex native history item omitted its identity');
   return JSON.stringify([entry.turnId, entry.item.id]);
 }
 function fingerprint(entry: Entry): string { return createHash('sha256').update(JSON.stringify(entry)).digest('hex'); }
@@ -58,7 +57,7 @@ export async function pageCodexNativeTranscript(params: Readonly<{
   try {
     const decoded = decodeCodexNativeTranscriptCursor(params.cursor);
     if (params.cursor && (!decoded || decoded.home !== params.home || decoded.threadId !== params.remoteSessionId
-      || decoded.direction !== params.direction)) throw new Error('Codex native transcript cursor no longer matches its source');
+      || decoded.direction !== params.direction)) throw new DirectSessionsProviderUnavailableError('Codex native transcript cursor no longer matches its source');
     const state: NativeCursor = decoded ?? { v: 1, kind: 'codexNativeHistory', threadId: params.remoteSessionId,
       home: params.home, direction: params.direction, position: null, limit: params.tailOnly ? 1 : params.maxItems,
       skip: 0, offset: 0, pendingId: null, anchor: null, fingerprint: null,
@@ -72,14 +71,14 @@ export async function pageCodexNativeTranscript(params: Readonly<{
     // An exclusive forward frontier may legitimately be empty when caught up.
     if (page.data.length === 0 && ((params.hasLocalRollout && (!decoded || params.tailOnly))
       || (params.direction === 'older' && state.tail.anchor !== null))) {
-      throw new Error('Codex native history is empty but its source history cannot be confirmed');
+      throw new DirectSessionsProviderUnavailableError('Codex native history is empty but its source history cannot be confirmed');
     }
-    if (new Set(page.data.map(identity)).size !== page.data.length) throw new Error('Codex native history repeated an item');
-    if (page.nextCursor && page.nextCursor === state.position) throw new Error('Codex native history cursor did not advance');
-    if (page.nextCursor && page.data.length === 0) throw new Error('Codex native history continuation omitted its items');
+    if (new Set(page.data.map(identity)).size !== page.data.length) throw new DirectSessionsProviderUnavailableError('Codex native history repeated an item');
+    if (page.nextCursor && page.nextCursor === state.position) throw new DirectSessionsProviderUnavailableError('Codex native history cursor did not advance');
+    if (page.nextCursor && page.data.length === 0) throw new DirectSessionsProviderUnavailableError('Codex native history continuation omitted its items');
     if (!decoded || params.tailOnly) {
       const head = page.data[0];
-      if (head && !page.backwardsCursor) throw new Error('Codex native history omitted its reverse cursor');
+      if (head && !page.backwardsCursor) throw new DirectSessionsProviderUnavailableError('Codex native history omitted its reverse cursor');
       state.tail = { position: page.backwardsCursor, anchor: head ? identity(head) : null,
         fingerprint: head ? fingerprint(head) : null };
     }
@@ -88,14 +87,13 @@ export async function pageCodexNativeTranscript(params: Readonly<{
     if (params.tailOnly) return { items: [], nextCursor: tailCursor, tailCursor, hasMore: false, truncated: false };
 
     if (state.skip > page.data.length || (state.pendingId && (!page.data[state.skip]
-      || identity(page.data[state.skip]!) !== state.pendingId))) throw new Error('Codex native history changed during paging');
+      || identity(page.data[state.skip]!) !== state.pendingId))) throw new DirectSessionsProviderUnavailableError('Codex native history changed during paging');
     if (state.anchor && state.skip > 0) {
       const prior = page.data[state.skip - 1];
-      if (!prior || identity(prior) !== state.anchor) throw new Error('Codex native history replaced its tail');
+      if (!prior || identity(prior) !== state.anchor) throw new DirectSessionsProviderUnavailableError('Codex native history replaced its tail');
       // A previously partial live item may settle in place; emit its same stable ids again.
       if (params.direction === 'newer' && fingerprint(prior) !== state.fingerprint) { state.skip -= 1; state.offset = 0; }
     }
-    let rolloutDates: Map<string, number> | undefined;
     let indexedDates: Map<string, number> | undefined;
     const items: DirectTranscriptRawMessageV1[] = [];
     let bytes = 0;
@@ -109,22 +107,16 @@ export async function pageCodexNativeTranscript(params: Readonly<{
         createdAtMs: entry.startedAtMs ?? entry.completedAtMs ?? 0,
         idForIndex: action => `codex:native:${params.remoteSessionId}:${key}:${action}` });
       if (params.sqliteHome && messages.length > 0 && entry.startedAtMs === null && entry.completedAtMs === null) {
-        indexedDates ??= readCodexNativeHistoryTimestamps({ sqliteHome: params.sqliteHome,
-          threadId: params.remoteSessionId, items: page.data
-            .filter(candidate => candidate.startedAtMs === null && candidate.completedAtMs === null)
-            .map(candidate => ({ turnId: candidate.turnId, itemId: candidate.item.id as string })) });
-        if (!indexedDates.has(key) && !rolloutDates) {
-          const missing = page.data.filter(candidate => candidate.startedAtMs === null && candidate.completedAtMs === null)
-            .filter(candidate => !indexedDates!.has(identity(candidate)))
-            .map(candidate => ({ turnId: candidate.turnId, itemId: candidate.item.id as string }));
-          rolloutDates = await readCodexRolloutItemDates(params.home, params.remoteSessionId, params.sqliteHome, missing);
+        indexedDates ??= await readCodexRolloutItemDates(params.home, params.remoteSessionId, params.sqliteHome, page.data.slice(state.skip)
+          .filter(candidate => candidate.startedAtMs === null && candidate.completedAtMs === null)
+          .map(candidate => ({ turnId: candidate.turnId, itemId: candidate.item.id as string })));
+        const createdAtMs = indexedDates.get(key);
+        if (createdAtMs !== undefined) {
+          for (const message of messages) message.createdAtMs = createdAtMs;
         }
-        const createdAtMs = indexedDates.get(key) ?? rolloutDates?.get(key);
-        if (createdAtMs === undefined) throw new Error('Codex native history omitted the original message timestamp');
-        for (const message of messages) message.createdAtMs = createdAtMs;
       }
       if (params.direction === 'older') messages.reverse();
-      if (offset > messages.length) throw new Error('Codex native history changed its partial item');
+      if (offset > messages.length) throw new DirectSessionsProviderUnavailableError('Codex native history changed its partial item');
       for (; offset < messages.length; offset += 1) {
         const item = messages[offset]!;
         const size = measureDirectTranscriptItemBytes(item);
@@ -152,7 +144,7 @@ export async function pageCodexNativeTranscript(params: Readonly<{
       ...(params.direction === 'newer' && page.nextCursor ? { truncationReason: 'page_limit' as const } : {}) };
   } catch (error) {
     if (error instanceof DirectSessionsProviderUnavailableError) throw error;
-    throw new DirectSessionsProviderUnavailableError(error instanceof Error
-      ? `Codex history could not be read completely: ${error.message}` : 'Codex history could not be read completely');
+    // This error crosses the Direct RPC boundary. The app-server may include private content in its message.
+    throw new DirectSessionsProviderUnavailableError('Codex history could not be read completely');
   }
 }

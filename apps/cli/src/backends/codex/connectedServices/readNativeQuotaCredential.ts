@@ -3,7 +3,7 @@ import { readCodexNativeAuthCredentials } from '../cli/auth/readCodexEnvironment
 import { buildNativeProviderAccountUsageSourceProfileId } from '@/daemon/connectedServices/accountUsage/nativeSourceIdentity';
 import type { ConnectedServiceQuotaFetcher } from '@/daemon/connectedServices/quotas/types';
 
-export function createCodexNativeQuotaCredentialReader(env: NodeJS.ProcessEnv): NonNullable<ConnectedServiceQuotaFetcher['readNativeCredentialForUsage']> {
+export function createCodexNativeQuotaCredentialReader(env: NodeJS.ProcessEnv): NonNullable<ConnectedServiceQuotaFetcher['readRequestedNativeCredentialForUsage']> {
   return async ({ snapshot, now, signal }) => {
     if (snapshot.providerId !== 'codex' || snapshot.recordKey.subjectKind !== 'account') return null;
     const native = await readCodexNativeAuthCredentials({ env, signal });

@@ -17,6 +17,7 @@ import {
     type StructuredInputCatalogReaders,
 } from '@/agent/runtime/prompt/resolveStructuredInputProviderContext';
 import { buildSessionReferenceBlockV1 } from '@/agent/runtime/prompt/sessionReferenceBlock';
+import { makeHappierAuthoredPromptTextInertForSession } from '@/agent/runtime/prompt/happierAuthoredPromptText';
 import { logger } from '@/ui/logger';
 
 /**
@@ -93,7 +94,7 @@ export type ResolvedProviderPromptForDispatch = Readonly<{
     settleReplaySeedOnProviderAcceptance: () => Promise<ReplaySeedSettlementResultV1>;
 }>;
 
-export async function resolveProviderPromptForDispatch(params: Readonly<{
+type ProviderPromptDispatchParameters = Readonly<{
     session: ProviderPromptDispatchSession;
     userText: string;
     allowSeed: boolean;
@@ -103,23 +104,43 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
     meta?: unknown;
     catalogs?: StructuredInputCatalogReaders;
     providerContext?: string;
-}>): Promise<ResolvedProviderPromptForDispatch> {
+}>;
+
+type ReplaySeedReadOptions = Pick<ProviderPromptDispatchParameters, 'nowMs' | 'refreshMetadataBeforeRead'>;
+
+export async function resolveProviderPromptForDispatch(
+    params: ProviderPromptDispatchParameters,
+): Promise<ResolvedProviderPromptForDispatch> {
+    const finalize = await prepareProviderPromptForDispatch(params);
+    return await finalize(params);
+}
+
+/** Resolve and validate input context ahead of admission. Read the replay seed at admission time. */
+export async function prepareProviderPromptForDispatch(
+    params: Omit<ProviderPromptDispatchParameters, keyof ReplaySeedReadOptions>,
+): Promise<(options: ReplaySeedReadOptions) => Promise<ResolvedProviderPromptForDispatch>> {
     // Built from the INBOUND metadata, before resolution strips `mentions[]`. It is a text
     // projection, so it reaches every backend family and both directions (send and steer)
     // without a single signature change (D-21a) — including the backends whose prompt call
     // takes only a string.
-    const sessionReferenceBlock = buildSessionReferenceBlockV1(params.meta);
+    // Every block Happier adds around the user's own text (a relayed agent message, Session
+    // references, provider context) keeps quoted slash commands inert for an agent that runs them
+    // anywhere in a prompt; the user's typed text keeps its exact bytes.
+    const inert = (text: string | null | undefined): string | null => (
+        text ? makeHappierAuthoredPromptTextInertForSession(text, params.session.getMetadataSnapshot()) : null
+    );
+    const sessionReferenceBlock = inert(buildSessionReferenceBlockV1(params.meta));
     // Keep slash-prefixed input in its existing provider-command position. This
     // controls layout only; the provider's existing command owner decides dispatch.
     const preserveCommandSyntax = params.userText.trimStart().startsWith('/');
-    const senderContext = renderSessionMessageProvenanceContextV1(
+    const senderContext = inert(renderSessionMessageProvenanceContextV1(
         params.meta, preserveCommandSyntax ? undefined : params.userText,
-    );
+    ));
     const messagePrompt = [
         senderContext && !preserveCommandSyntax ? senderContext : params.userText,
         sessionReferenceBlock,
         preserveCommandSyntax ? senderContext : null,
-        params.providerContext,
+        inert(params.providerContext),
     ].filter((block): block is string => Boolean(block)).join('\n\n');
     const framingChars = messagePrompt.length - params.userText.length;
 
@@ -152,6 +173,14 @@ export async function resolveProviderPromptForDispatch(params: Readonly<{
         }
     }
 
+    return (options) => finalizeProviderPrompt({ ...params, ...options, messagePrompt, framingChars, meta });
+}
+
+async function finalizeProviderPrompt(params: ProviderPromptDispatchParameters & Readonly<{
+    messagePrompt: string;
+    framingChars: number;
+}>): Promise<ResolvedProviderPromptForDispatch> {
+    const { messagePrompt, framingChars, meta } = params;
     const seedResolution = await resolveProviderPromptWithReplaySeed({
         session: params.session,
         userText: params.userText,

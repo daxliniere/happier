@@ -392,6 +392,42 @@ describe('ApiSessionClient message commit queue', () => {
     }
   });
 
+  it('keeps distinct Claude inferences and replaces repeated observations of the same inference', async () => {
+    vi.resetModules();
+    const stored = new Map<string, UsageReportV1>();
+    sessionSocketStub = createApiSessionSocketStub({
+      connected: true,
+      emit: (event, args) => {
+        if (event !== 'usage-report') return;
+        const report = args[0] as UsageReportV1;
+        stored.set(JSON.stringify([report.sessionId, report.key]), report);
+      },
+      emitWithAck: async (_event, payload) => ({
+        ok: true, id: 'message', seq: 1, localId: (payload as { localId?: string })?.localId ?? 'local', didWrite: true,
+      }),
+    });
+    userSocketStub = createApiSessionSocketStub({ connected: true, emitWithAckResult: { ok: true } });
+    const { ApiSessionClient } = await import('./sessionClient');
+    const client = new ApiSessionClient('tok', createPlainSessionFixture({ id: 'usage-session' }));
+    const message = (uuid: string, inferenceId: string, output: number) => ({
+      type: 'assistant' as const,
+      uuid,
+      message: { id: inferenceId, model: 'claude-opus-4-5', content: [], usage: { input_tokens: 10, output_tokens: output } },
+    });
+
+    try {
+      client.sendClaudeSessionMessage(message('first-row', 'first-inference', 3));
+      await client.sendClaudeSessionMessageCommittedExact(message('updated-row', 'first-inference', 7));
+      await client.sendClaudeSessionMessageCommittedExact(message('second-row', 'second-inference', 5));
+      await client.sendClaudeSessionMessageCommittedExact(message('duplicate-row', 'second-inference', 5));
+
+      expect(stored.size).toBe(2);
+      expect([...stored.values()].map(({ tokens }) => tokens.total).sort((a, b) => a - b)).toEqual([15, 17]);
+    } finally {
+      await client.close();
+    }
+  });
+
   it('redacts usage report errors before logging', async () => {
     vi.resetModules();
     supervisorStartCount = 0;
@@ -720,7 +756,7 @@ describe('ApiSessionClient message commit queue', () => {
     ]);
   });
 
-  it('commits recovered Claude history through the durable transcript-observation outbox', async () => {
+  it('admits recovered Claude history before the relay confirms delivery', async () => {
     vi.resetModules();
     supervisorStartCount = 0;
     const firstAck = createDeferred<unknown>();
@@ -775,25 +811,17 @@ describe('ApiSessionClient message commit queue', () => {
       message: { role: 'assistant', content: [{ type: 'text', text: 'caught up' }] },
     };
 
-    let commitResolved = false;
-    const observation = {
-      createdAt: 1_754_301_600_000,
-      updatedAt: 1_754_301_600_000,
-      provenance: { kind: 'non_dependent' as const, source: 'history' as const },
-    };
-    const commit = Promise.resolve().then(() => client.sendClaudeSessionMessageCommitted(message, observation)).then((result) => {
-      commitResolved = true;
-      return result;
-    });
+    const observedAt = 1_754_301_600_000;
+    const commit = client.sendRecoveredClaudeTranscriptMessages([{ message, observedAt }]);
+    await expect(commit).resolves.toBe(true);
     await expect.poll(() => messagePayloads.length).toBe(1);
 
-    expect(commitResolved).toBe(false);
     expect(messagePayloads[0]).toEqual(expect.objectContaining({
       localId: 'claude-jsonl:main:assistant:claude-assistant-1',
       messageRole: 'agent',
-      createdAt: observation.createdAt,
-      updatedAt: observation.updatedAt,
-      provenance: observation.provenance,
+      createdAt: observedAt,
+      updatedAt: observedAt,
+      provenance: { kind: 'non_dependent', source: 'history' },
     }));
 
     firstAck.resolve({
@@ -804,15 +832,6 @@ describe('ApiSessionClient message commit queue', () => {
       localId: 'claude-jsonl:main:assistant:claude-assistant-1',
       didWrite: true,
       ingestedAt: 1,
-    });
-    await expect(commit).resolves.toEqual({
-      persisted: true,
-      delivered: true,
-    });
-
-    await expect(client.sendClaudeSessionMessageCommitted(message, observation)).resolves.toEqual({
-      persisted: true,
-      delivered: true,
     });
     await client.close();
     vi.unstubAllGlobals();

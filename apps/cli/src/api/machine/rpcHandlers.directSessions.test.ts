@@ -1,4 +1,4 @@
-import { appendFile, mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,19 +6,24 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
+import { accountSettingsParse } from '@happier-dev/protocol';
 import { writeFakeCodexAppServerThreadListScript } from '@/backends/codex/appServer/testkit/fakeCodexAppServer';
-import type { SpawnSessionOptions, SpawnSessionResult } from '@/rpc/handlers/registerSessionHandlers';
-import type { RpcHandlerRegistrar } from '@/api/rpc/types';
+import { resetActiveAccountSettingsSnapshotForTests, setActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
+import { withTempDir } from '@/testkit/fs/tempDir';
+import type { SpawnSessionOptions, SpawnSessionResult, SpawnSessionRunnerAcceptanceHooks } from '@/rpc/handlers/registerSessionHandlers';
+import type { RpcHandlerMap, RpcHandlerRegistrar } from '@/api/rpc/types';
 
 const readCredentialsMock = vi.fn();
 const fetchSessionByIdMock = vi.fn();
 const commitSessionStoredMessageMock = vi.fn();
 const updateSessionMetadataWithRetryMock = vi.fn();
 
+const historyState = vi.hoisted(() => ({ serverDir: '/tmp/happier-test-active-server', homeDir: '/tmp/happier-test-home' }));
+
 vi.mock('@/configuration', () => ({
   configuration: {
-    activeServerDir: '/tmp/happier-test-active-server',
-    happyHomeDir: '/tmp/happier-test-home',
+    get activeServerDir() { return historyState.serverDir; },
+    get happyHomeDir() { return historyState.homeDir; },
     daemonStateFile: '/tmp/happier-test-home/daemon.state.json',
     logsDir: '/tmp',
     isDaemonProcess: false,
@@ -61,7 +66,114 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.unstubAllEnvs();
+    historyState.homeDir = '/tmp/happier-test-home';
   });
+
+  it('previews shortening, rejects a stale approval and snoozes local logs without deleting them', () =>
+    withTempDir('happier-direct-claude-history-', async configDir => {
+      vi.stubEnv('HAPPIER_CLAUDE_CONFIG_DIR', configDir);
+      historyState.serverDir = configDir;
+      const now = Date.now();
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+      const dayMs = 86_400_000;
+      const project = join(configDir, 'projects', 'project');
+      const log = join(project, 'session.jsonl');
+      const settingsPath = join(configDir, 'settings.json');
+      try {
+        await mkdir(project, { recursive: true });
+        await writeFile(log, '{"type":"user"}\n');
+        await utimes(log, new Date(now), new Date(now - 20 * dayMs));
+        const activityMs = (await stat(log)).mtimeMs;
+        await writeFile(settingsPath, '{"cleanupPeriodDays":30}');
+        setActiveAccountSettingsSnapshot({
+          source: 'network', settings: accountSettingsParse({ claudeSessionRetentionV1: null }),
+          settingsVersion: 1, loadedAtMs: 0, settingsSecretsReadKeys: [],
+        });
+        const handlers: RpcHandlerMap = new Map();
+        const publishKeptDueAtMs = vi.fn(async (_dueAtMs: number | null) => {});
+        registerMachineDirectSessionsRpcHandlers({ rpcHandlerManager: {
+          registerHandler: (name, handler) => { handlers.set(name, handler); },
+        }, publishKeptDueAtMs });
+        const run = handlers.get(RPC_METHODS.DAEMON_LOCAL_HISTORY)!;
+        const target = { providerId: 'claude', source: { kind: 'claudeConfig' } };
+        const items = [{ remoteSessionId: 'session', projectId: 'project' }];
+        expect(await run({ ...target, operation: 'retention.preview', days: 14 })).toMatchObject({
+          ok: true, preview: { currentDays: 30, affectedCount: 1, shortening: true },
+        });
+        await writeFile(settingsPath, '{"cleanupPeriodDays":40}');
+        expect(await run({ ...target, operation: 'retention.set', days: 14, expectedCurrentDays: 30 }))
+          .toEqual({ ok: false, errorCode: 'retention_changed' });
+        expect(await run({ ...target, operation: 'retention.set', days: 14, expectedCurrentDays: 40 }))
+          .toMatchObject({ ok: true, retention: { currentDays: 14 } });
+        expect(await run({ ...target, operation: 'keep', items })).toMatchObject({ ok: true, changed: 1, due: [] });
+        const { mtimeMs } = await stat(log);
+        expect(mtimeMs).toBeGreaterThan(now - 1000);
+        const keptPath = join(configDir, 'daemon', 'agent-sessions-kept.json');
+        if (process.platform !== 'win32') expect((await stat(keptPath)).mode & 0o777).toBe(0o600);
+        expect(JSON.parse(await readFile(keptPath, 'utf8'))).toEqual([expect.objectContaining({
+          agentId: 'claude', sourceKey: expect.any(String), remoteSessionId: 'session',
+          activityMs, keptMs: now, touchedMtimeMs: mtimeMs,
+        })]);
+        expect(publishKeptDueAtMs).toHaveBeenLastCalledWith(mtimeMs + 7 * dayMs);
+        const legacyRetention = handlers.get(RPC_METHODS.DAEMON_DIRECT_SESSION_RETENTION)!;
+        expect(await legacyRetention({ ...target, operation: 'write', days: 15 })).toMatchObject({
+          ok: true, retention: { currentDays: 15 },
+        });
+        expect(publishKeptDueAtMs).toHaveBeenLastCalledWith(mtimeMs + 8 * dayMs);
+        clock.mockReturnValue(now + 8 * dayMs);
+        expect(await run({ ...target, operation: 'due.list' })).toMatchObject({
+          ok: true, due: [{ ...items[0], activityMs, leavesAt: mtimeMs + 15 * dayMs }],
+        });
+        expect(await run({ ...target, operation: 'letGo', items })).toMatchObject({ ok: true, changed: 1, due: [], keptDueAtMs: null });
+        expect((await stat(log)).mtimeMs).toBe(mtimeMs);
+        expect(publishKeptDueAtMs).toHaveBeenLastCalledWith(null);
+        expect(await readFile(log, 'utf8')).toBe('{"type":"user"}\n');
+        expect(await run({ ...target, operation: 'keep', items })).toMatchObject({ ok: true, changed: 1 });
+        await appendFile(log, '{"type":"assistant"}\n');
+        expect(await run({ ...target, operation: 'due.list' })).toMatchObject({ ok: true, due: [], keptDueAtMs: null });
+        expect(JSON.parse(await readFile(keptPath, 'utf8'))).toEqual([]);
+        expect(await run({ ...target, operation: 'keep', items: [{ remoteSessionId: '../outside' }] }))
+          .toEqual({ ok: false, errorCode: 'invalid_request' });
+      } finally {
+        clock.mockRestore();
+        resetActiveAccountSettingsSnapshotForTests();
+        vi.unstubAllEnvs();
+        historyState.serverDir = '/tmp/happier-test-active-server';
+      }
+    }));
+
+  it('writes Never only to the selected machine Claude config when its legacy policy is unmanaged', () =>
+    withTempDir('happier-direct-claude-retention-', async configDir => {
+      vi.stubEnv('HAPPIER_CLAUDE_CONFIG_DIR', configDir);
+      const path = join(configDir, 'settings.json');
+      await writeFile(path, '{"theme":"dark","cleanupPeriodDays":30}\n');
+      const handlers: RpcHandlerMap = new Map();
+      registerMachineDirectSessionsRpcHandlers({
+        rpcHandlerManager: {
+          registerHandler: (name, handler) => { handlers.set(name, handler); },
+        },
+      });
+      const retain = handlers.get(RPC_METHODS.DAEMON_DIRECT_SESSION_RETENTION)!;
+      const req = { providerId: 'claude', source: { kind: 'claudeConfig' } };
+      const publish = (settings: Parameters<typeof accountSettingsParse>[0]) => setActiveAccountSettingsSnapshot({
+        source: 'network', settings: accountSettingsParse(settings), settingsVersion: 1, loadedAtMs: 0, settingsSecretsReadKeys: [],
+      });
+      try {
+        publish({ claudeSessionRetentionV1: { mode: 'days', days: 30 } });
+        expect(await retain({ ...req, operation: 'write', days: 'never' }))
+          .toMatchObject({ ok: true, retention: { currentDays: 30, writable: false, blockedReason: 'accountPolicy' } });
+        expect(await retain({ ...req, operation: 'write', days: 0 })).toEqual({ ok: false, errorCode: 'invalid_request' });
+        expect(await readFile(path, 'utf8')).toBe('{"theme":"dark","cleanupPeriodDays":30}\n');
+        publish({ claudeSessionRetentionV1: null });
+        expect(await retain({ ...req, operation: 'read' })).toMatchObject({ ok: true, retention: { currentDays: 30, writable: true } });
+        expect(await retain({ ...req, operation: 'write', days: 'never' }))
+          .toMatchObject({ ok: true, retention: { currentDays: 36500, never: true } });
+        expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ theme: 'dark', cleanupPeriodDays: 36500 });
+      } finally {
+        resetActiveAccountSettingsSnapshotForTests();
+        vi.unstubAllEnvs();
+      }
+    }));
 
   it('takes over a direct claude session using provider cwd and config dir', async () => {
     const root = await mkdtemp(join(tmpdir(), 'happier-directSessions-rpc-takeover-'));
@@ -157,6 +269,98 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
         environmentVariables: { CLAUDE_CONFIG_DIR: resolvedConfigDir },
       }),
     );
+  });
+
+  it.skipIf(process.platform === 'win32')('returns a workspace selection error before takeover and uses the selected directory on retry', async () => {
+    await withTempDir('happier-direct-claude-workspace-', async (directory) => {
+      readCredentialsMock.mockResolvedValue({
+        token: 'token-direct',
+        encryption: { type: 'legacy', secret: new Uint8Array([1, 2, 3]) },
+      });
+      fetchSessionByIdMock.mockResolvedValue({
+        id: 'sess_happy_direct',
+        metadataVersion: 1,
+        encryptionMode: 'plain',
+        metadata: JSON.stringify({
+          path: 'C:\\Users\\me\\work',
+          machineId: 'm1',
+          flavor: 'claude',
+          claudeSessionId: 'sess-claude-direct',
+          directSessionV1: {
+            v: 1,
+            providerId: 'claude',
+            machineId: 'm1',
+            remoteSessionId: 'sess-claude-direct',
+            source: { kind: 'claudeConfig' },
+            linkedAtMs: 1,
+          },
+        }),
+      });
+      const spawnSession = vi.fn(async (_options: SpawnSessionOptions): Promise<SpawnSessionResult> => ({
+        type: 'success',
+        sessionId: 'sess_happy_direct',
+      }));
+      const stopSession = vi.fn(async () => true);
+      const handlers: RpcHandlerMap = new Map();
+      registerWithActionOperations({
+        rpcHandlerManager: { registerHandler: (method, handler) => { handlers.set(method, handler); } },
+        spawnSession,
+        stopSession,
+      });
+      const takeover = handlers.get(RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER)!;
+      const request = { machineId: 'm1', sessionId: 'sess_happy_direct' };
+
+      expect(await takeover(request)).toMatchObject({
+        ok: false,
+        errorDetail: { kind: 'workspace_path_platform_mismatch' },
+      });
+      expect(spawnSession).not.toHaveBeenCalled();
+      expect(stopSession).not.toHaveBeenCalled();
+
+      expect(await takeover({ ...request, workspaceDirectory: directory })).toEqual({ ok: true });
+      expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+        directory,
+        existingSessionId: request.sessionId,
+        resume: 'sess-claude-direct',
+        attachMetadataIdentityPolicy: 'replace_with_runtime_identity',
+      }));
+
+      historyState.homeDir = directory;
+      const markerDir = join(directory, 'tmp', 'daemon-sessions');
+      await mkdir(markerDir, { recursive: true });
+      await writeFile(join(markerDir, `pid-${process.pid}.json`), JSON.stringify({
+        pid: process.pid,
+        happySessionId: request.sessionId,
+        happyHomeDir: directory,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        flavor: 'claude',
+        metadata: { flavor: 'claude', claudeSessionId: 'sess-claude-direct' },
+      }));
+      spawnSession.mockClear();
+      expect(await takeover(request)).toEqual({ ok: true });
+      expect(spawnSession).not.toHaveBeenCalled();
+
+      // The daemon, which knows the live runner's workspace, refused adoption.
+      spawnSession.mockResolvedValueOnce({ type: 'error', errorCode: 'INVALID_REQUEST', errorMessage: 'Runner uses a different workspace' });
+      expect(await takeover({ ...request, workspaceDirectory: directory })).toMatchObject({ ok: false });
+      expect(spawnSession).toHaveBeenCalledWith(expect.objectContaining({
+        directory, existingSessionId: request.sessionId, approvedNewDirectoryCreation: false,
+      }));
+      expect(stopSession).not.toHaveBeenCalled();
+
+      const linkedSession = await fetchSessionByIdMock();
+      fetchSessionByIdMock.mockResolvedValue({
+        ...linkedSession,
+        metadata: JSON.stringify({ ...JSON.parse(linkedSession.metadata), path: directory }),
+      });
+      expect(await takeover({ ...request, workspaceDirectory: directory + '/' })).toEqual({ ok: true });
+      const differentDirectory = join(directory, 'elsewhere');
+      await mkdir(differentDirectory);
+      expect(await takeover({ ...request, workspaceDirectory: differentDirectory })).toMatchObject({
+        ok: false, errorCode: 'invalid_request',
+      });
+    });
   });
 
   it('takes over a direct pi session using header cwd and the configured agent dir', async () => {
@@ -339,7 +543,7 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     }
   });
 
-  it('converts a direct session to persisted mode by importing transcript, then respawning before flipping persisted metadata', async () => {
+  it.each(['launch', 'adoption'] as const)('imports transcript before runner %s and flips persisted metadata afterwards', async (disposition) => {
     const root = await mkdtemp(join(tmpdir(), 'happier-directSessions-rpc-persist-'));
     const configDir = join(root, '.claude');
     const sessionFile = join(configDir, 'projects', 'proj-persist', 'sess-claude-persist.jsonl');
@@ -410,10 +614,14 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
       metadata: updater(metadata),
     }));
 
-    const spawnSession = vi.fn(async (_options: SpawnSessionOptions): Promise<SpawnSessionResult> => ({
-      type: 'success',
-      sessionId: 'sess_happy_persist',
-    }));
+    const spawnSession = vi.fn(async (
+      _options: SpawnSessionOptions,
+      hooks?: SpawnSessionRunnerAcceptanceHooks,
+    ): Promise<SpawnSessionResult> => {
+      if (disposition === 'launch') await hooks?.onBeforeRunnerLaunchAccepted();
+      else await hooks?.onBeforeExistingRunnerAccepted?.();
+      return { type: 'success', sessionId: 'sess_happy_persist' };
+    });
     const stopSession = vi.fn(async () => true);
     const registered = new Map<string, (params: any) => Promise<any>>();
     const rpcHandlerManager = {
@@ -448,12 +656,9 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
         resume: 'sess-claude-persist',
         approvedNewDirectoryCreation: true,
       }),
+      expect.any(Object),
     );
-    expect(spawnSession).toHaveBeenCalledWith(
-      expect.not.objectContaining({
-        transcriptStorage: 'direct',
-      }),
-    );
+    expect(spawnSession.mock.calls[0]?.[0].transcriptStorage).toBe('persisted');
     const metadataUpdateArgs = updateSessionMetadataWithRetryMock.mock.calls[0]?.[0];
     const updatedMetadata = metadataUpdateArgs?.updater?.(metadata);
     expect(updatedMetadata.directSessionV1).toBeUndefined();
@@ -466,7 +671,10 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     });
   });
 
-  it('does not remove direct-session metadata when persisted respawn fails after import', async () => {
+  it.each([
+    { targetConflict: false, expectedWrites: 2 },
+    ...(process.platform === 'win32' ? [] : [{ targetConflict: true, expectedWrites: 0 }]),
+  ])('keeps the direct link and commits $expectedWrites messages when spawn fails (workspace conflict: $targetConflict)', async ({ targetConflict, expectedWrites }) => {
     const root = await mkdtemp(join(tmpdir(), 'happier-directSessions-rpc-persist-fail-'));
     const configDir = join(root, '.claude');
     const sessionFile = join(configDir, 'projects', 'proj-persist', 'sess-claude-persist.jsonl');
@@ -481,8 +689,10 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     );
     vi.stubEnv('HAPPIER_CLAUDE_CONFIG_DIR', configDir);
 
+    const workspaceDirectory = join(root, 'selected');
+    await mkdir(workspaceDirectory);
     const metadata = {
-      path: '',
+      path: targetConflict ? 'C:\\Users\\me\\work' : '',
       machineId: 'm1',
       flavor: 'claude',
       claudeSessionId: 'sess-claude-persist',
@@ -513,11 +723,17 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
       createdAt: Date.now(),
     });
 
-    const spawnSession = vi.fn(async (_options: SpawnSessionOptions): Promise<SpawnSessionResult> => ({
-      type: 'error',
-      errorCode: 'UNEXPECTED',
-      errorMessage: 'persisted_spawn_failed',
-    }));
+    const spawnSession = vi.fn(async (
+      _options: SpawnSessionOptions,
+      hooks?: SpawnSessionRunnerAcceptanceHooks,
+    ): Promise<SpawnSessionResult> => {
+      if (!targetConflict) await hooks?.onBeforeRunnerLaunchAccepted();
+      return {
+        type: 'error',
+        errorCode: targetConflict ? 'INVALID_REQUEST' : 'UNEXPECTED',
+        errorMessage: 'persisted_spawn_failed',
+      };
+    });
     const stopSession = vi.fn(async () => true);
     const registered = new Map<string, (params: any) => Promise<any>>();
     const rpcHandlerManager = {
@@ -534,10 +750,11 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     const res = await handler!({
       machineId: 'm1',
       sessionId: 'sess_happy_persist',
+      ...(targetConflict ? { workspaceDirectory } : {}),
     });
 
     expect(res).toEqual({ ok: false, errorCode: 'internal_error', error: 'persisted_spawn_failed' });
-    expect(commitSessionStoredMessageMock).toHaveBeenCalledTimes(2);
+    expect(commitSessionStoredMessageMock).toHaveBeenCalledTimes(expectedWrites);
     expect(spawnSession).toHaveBeenCalledTimes(1);
     expect(updateSessionMetadataWithRetryMock).not.toHaveBeenCalled();
   });

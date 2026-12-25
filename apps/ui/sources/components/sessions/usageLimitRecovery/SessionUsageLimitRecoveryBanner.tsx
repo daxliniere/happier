@@ -5,47 +5,44 @@ import { t } from '@/text';
 import { isRuntimeActive, subscribeToRuntimeActiveChange } from '@/utils/runtime/isRuntimeActive';
 import { isTauriDesktop } from '@/utils/platform/tauri';
 import { isTauriMainWindowActivelyViewed } from '@/desktop/window/isTauriMainWindowActivelyViewed';
-import { subscribeToNowMs } from '@/hooks/time/nowMsClockStore';
+import { useDeadlineSeconds } from '@/hooks/time/useDeadlineSeconds';
+import { formatResetCountdown, type ResetCountdownFormatter } from '@/sync/domains/connectedServices/formatResetCountdown';
+import { QUOTA_RESET_COUNTDOWN_FORMATTER } from '@/components/settings/connectedServices/useLiveQuotaMeterLabel';
+import type { SessionUsageLimitRecoveryBannerPresentation } from './sessionUsageLimitRecoveryPresentation';
 
 function readViewed() { return isRuntimeActive() && (!isTauriDesktop() || isTauriMainWindowActivelyViewed()); }
 function useViewed() { return React.useSyncExternalStore(subscribeToRuntimeActiveChange, readViewed, readViewed); }
 
+const USAGE_LIMIT_WAIT_FORMATTER: ResetCountdownFormatter = {
+    ...QUOTA_RESET_COUNTDOWN_FORMATTER,
+    durationHoursMinutesSeconds: (params) => t('connectedServices.quota.duration.hoursMinutesSeconds', params),
+    durationMinutesSeconds: (params) => t('connectedServices.quota.duration.minutesSeconds', params),
+};
+
 type Props = React.ComponentProps<typeof SessionWarningActionBanner> & Readonly<{
     temporaryThrottle?: Readonly<{ nextCheckAtMs: number | null; attemptCount: number }>;
-    resetCountdown?: Readonly<{ deadlineMs: number; timeLabel: string }>;
+    quotaWait?: SessionUsageLimitRecoveryBannerPresentation['quotaWait'];
     surfaceFocused: boolean;
 }>;
 
 // The clock subscription belongs to this leaf; a tick never rerenders SessionView or its transcript.
-export function SessionUsageLimitRecoveryBanner({ temporaryThrottle, resetCountdown, surfaceFocused, ...props }: Props) {
+export function SessionUsageLimitRecoveryBanner({ temporaryThrottle, quotaWait, surfaceFocused, ...props }: Props) {
     const viewed = useViewed();
-    const deadline = temporaryThrottle?.nextCheckAtMs ?? resetCountdown?.deadlineMs ?? null;
-    const enabled = viewed && surfaceFocused && deadline !== null;
-    const readSeconds = React.useCallback(() => deadline === null ? 0 : Math.max(0, Math.ceil((deadline - nowServerMs()) / 1_000)), [deadline]);
-    const subscribe = React.useCallback((notify: () => void) => {
-        if (!enabled || readSeconds() === 0) return () => {};
-        const stop = subscribeToNowMs(1_000, () => {
-            notify();
-            if (readSeconds() === 0) stop();
-        });
-        return stop;
-    }, [enabled, readSeconds]);
-    const seconds = React.useSyncExternalStore(subscribe, readSeconds, readSeconds);
-    const attempt = (temporaryThrottle?.attemptCount ?? 0) + (deadline !== null ? 1 : 0);
-    const body = resetCountdown && seconds > 0 && resetCountdown.timeLabel
-        ? props.body?.replace(resetCountdown.timeLabel, `${resetCountdown.timeLabel} (${t('agentInput.providerUsage.duration.hoursMinutesSeconds', {
-            hours: Math.floor(seconds / 3_600),
-            minutes: Math.floor((seconds % 3_600) / 60),
-            seconds: seconds % 60,
-        })})`)
-        : props.body;
+    const overloadDeadline = temporaryThrottle?.nextCheckAtMs ?? null;
+    const deadline = overloadDeadline ?? quotaWait?.deadlineMs ?? null;
+    // Not adaptive: at the usage limit the wait counts down every second, not every minute.
+    const seconds = useDeadlineSeconds(deadline, viewed && surfaceFocused, nowServerMs, false);
+    const quotaDuration = quotaWait && seconds > 0
+        ? formatResetCountdown(0, seconds * 1_000, USAGE_LIMIT_WAIT_FORMATTER)
+        : null;
+    const attempt = (temporaryThrottle?.attemptCount ?? 0) + (overloadDeadline !== null ? 1 : 0);
     return <SessionWarningActionBanner
         {...props}
-        title={temporaryThrottle && deadline !== null && seconds > 0
+        title={overloadDeadline !== null && seconds > 0
             ? t('session.usageLimitRecovery.overloadCountdown', { seconds, attempt })
             : props.title}
-        body={temporaryThrottle && (deadline === null || seconds === 0) && attempt > 0
-            ? `${body ?? ''} · ${t('session.usageLimitRecovery.overloadAttempt', { attempt })}`
-            : body}
+        body={temporaryThrottle && (overloadDeadline === null || seconds === 0) && attempt > 0
+            ? `${props.body ?? ''} · ${t('session.usageLimitRecovery.overloadAttempt', { attempt })}`
+            : quotaDuration && quotaWait ? quotaWait.renderBody(quotaDuration) : props.body}
     />;
 }

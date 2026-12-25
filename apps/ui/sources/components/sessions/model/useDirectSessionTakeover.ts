@@ -1,5 +1,11 @@
 import * as React from 'react';
-import { DIRECT_SESSION_TAKEOVER_ACTION_IDS, type ActionOperationSnapshotV1 } from '@happier-dev/protocol';
+import {
+    DIRECT_SESSION_TAKEOVER_ACTION_IDS,
+    isWorkspacePathPlatformMismatchSpawnErrorDetail,
+    SPAWN_SESSION_ERROR_DETAIL_KINDS,
+    type ActionOperationSnapshotV1,
+    type DirectSessionTakeoverRequest,
+} from '@happier-dev/protocol';
 
 import { showDirectSessionTakeoverDialog } from '@/components/sessions/directSessions/takeover/showDirectSessionTakeoverDialog';
 import { Modal } from '@/modal';
@@ -7,14 +13,17 @@ import type { UseDirectSessionRuntimeResult } from '@/components/sessions/model/
 import { machineDirectSessionTakeover, machineDirectSessionTakeoverPersistStart } from '@/sync/ops/machineDirectSessions';
 import { resolvePreferredServerIdForSessionId } from '@/sync/runtime/orchestration/serverScopedRpc/resolvePreferredServerIdForSessionId';
 import { getActionOperation, cancelActionOperation } from '@/sync/ops/actionOperations';
-import { useActiveServerAccountScope } from '@/sync/domains/state/storage';
+import { storage, useActiveServerAccountScope } from '@/sync/domains/state/storage';
 import { actionOperationStore } from '@/sync/domains/actionOperations/actionOperationStore';
 import { isActionOperationCancellationRequested, selectActionOperationObservationForOperation, selectActionOperationObservation } from '@/sync/domains/actionOperations/actionOperationSelectors';
 import { useActionOperations } from '@/sync/domains/actionOperations/useActionOperations';
 import { reconcileActionOperationsOnce } from '@/sync/domains/actionOperations/actionOperationRuntime';
 import { randomUUID } from '@/platform/randomUUID';
+import { hasDerivedRetainedSessionLink } from '@/sync/domains/session/directSessions/retainedSessionLink';
+import { storeRetainedSessionLink } from '@/sync/ops/storeRetainedSessionLink';
 import { sync } from '@/sync/sync';
 import { t } from '@/text';
+import { selectSessionWorkspaceForResume } from './selectSessionWorkspaceForResume';
 
 type DirectTakeoverMode = 'direct' | 'persisted';
 
@@ -209,8 +218,19 @@ export function useDirectSessionTakeover(params: UseDirectSessionTakeoverParams)
         requestInFlightRef.current = true;
         setRequestInFlight(mode);
         try {
-            const latestStatus = await readLatestStatus();
+            let latestStatus = await readLatestStatus();
             if (!latestStatus || mountedOwnerRef.current !== owner || terminalRefreshingRef.current) return false;
+            const serverId = resolvePreferredServerIdForSessionId(params.sessionId);
+            if (latestStatus.machineOnline && hasDerivedRetainedSessionLink(storage.getState().sessions[params.sessionId]?.metadata)) {
+                await storeRetainedSessionLink(params.sessionId, serverId);
+                if (mountedOwnerRef.current !== owner || terminalRefreshingRef.current) return false;
+                latestStatus = await readLatestStatus();
+                const available = mode === 'persisted' ? latestStatus?.canTakeOverPersist : latestStatus?.canTakeOverDirect;
+                if (!latestStatus || !available || mountedOwnerRef.current !== owner || terminalRefreshingRef.current) {
+                    Modal.alert(t('common.error'), t('errors.failedToSwitchControl'));
+                    return false;
+                }
+            }
             if (!latestStatus.machineOnline) {
                 Modal.alert(t('common.error'), t('chatFooter.directSessionMachineOffline'));
                 return false;
@@ -227,9 +247,7 @@ export function useDirectSessionTakeover(params: UseDirectSessionTakeoverParams)
             }
             if (mountedOwnerRef.current !== owner || terminalRefreshingRef.current) return false;
             setImportStatusError(null);
-            const request = { machineId, sessionId: params.sessionId, ...(forceStop ? { forceStop: true } : {}) };
-            const serverId = resolvePreferredServerIdForSessionId(params.sessionId);
-            if (mode === 'persisted') {
+            const attemptPersistedTakeover = async (request: DirectSessionTakeoverRequest) => {
                 terminalHandledRef.current = null;
                 const requestId = randomUUID();
                 let result;
@@ -245,24 +263,51 @@ export function useDirectSessionTakeover(params: UseDirectSessionTakeoverParams)
                     if (!recovered) throw error;
                     result = { ok: true as const, operation: recovered };
                 }
-                if (mountedOwnerRef.current !== owner) return false;
+                if (mountedOwnerRef.current !== owner) return 'failed';
                 if (!result.ok) {
                     Modal.alert(t('common.error'), result.error === 'direct_session_import_requires_daemon_upgrade'
                         ? t('chatFooter.directImportRequiresDaemonUpgrade') : result.error);
-                    return false;
+                    return 'failed';
                 }
                 if (!result.operation) throw new Error(t('chatFooter.directImportStatusUnavailable'));
                 importAddressRef.current = { owner, machineId: result.operation.scope.machineId };
                 actionOperationStore.mergeFullSnapshot(result.operation);
                 const latest = actionOperationStore.getState().operationsById.get(result.operation.operationId) ?? result.operation;
                 operationRef.current = latest;
-                if (!isImportActive(latest)) return await refreshTerminalProjection(latest);
-                return await new Promise<boolean>((resolve) => { pendingImportRef.current = resolve; });
+                const ready = isImportActive(latest)
+                    ? await new Promise<boolean>((resolve) => { pendingImportRef.current = resolve; })
+                    : await refreshTerminalProjection(latest);
+                if (ready) return 'ready';
+                const settled = operationRef.current;
+                return settled?.operationId === latest.operationId
+                    && settled.error?.errorCode === SPAWN_SESSION_ERROR_DETAIL_KINDS.WORKSPACE_PATH_PLATFORM_MISMATCH
+                    ? 'workspace-mismatch' : 'failed';
+            };
+            let request: DirectSessionTakeoverRequest = { machineId, sessionId: params.sessionId, ...(forceStop ? { forceStop: true } : {}) };
+            for (const canChooseWorkspace of [true, false]) {
+                if (mode === 'persisted') {
+                    const outcome = await attemptPersistedTakeover(request);
+                    if (outcome !== 'workspace-mismatch') return outcome === 'ready';
+                    if (!canChooseWorkspace) return false;
+                } else {
+                    const result = await machineDirectSessionTakeover(request, { serverId });
+                    if (result.ok) {
+                        await Promise.all([readLatestStatus(), sync.refreshSessionMessages(params.sessionId)]);
+                        return true;
+                    }
+                    if (!canChooseWorkspace || !isWorkspacePathPlatformMismatchSpawnErrorDetail(result.errorDetail)) {
+                        Modal.alert(t('common.error'), result.error);
+                        return false;
+                    }
+                }
+                if (mountedOwnerRef.current !== owner) return false;
+                setRequestInFlight(null);
+                const workspaceDirectory = await selectSessionWorkspaceForResume(machineId, serverId);
+                if (!workspaceDirectory || mountedOwnerRef.current !== owner) return false;
+                request = { ...request, workspaceDirectory };
+                setRequestInFlight(mode);
             }
-            const result = await machineDirectSessionTakeover(request, { serverId });
-            if (!result.ok) { Modal.alert(t('common.error'), result.error); return false; }
-            await Promise.all([readLatestStatus(), sync.refreshSessionMessages(params.sessionId)]);
-            return true;
+            return false;
         } catch (error) {
             if (mountedOwnerRef.current !== owner) return false;
             if (mode === 'persisted') setImportStatusError(error instanceof Error ? error.message : t('errors.failedToSwitchControl'));

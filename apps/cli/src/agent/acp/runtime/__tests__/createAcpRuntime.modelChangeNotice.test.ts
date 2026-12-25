@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { buildDevinSessionModelsFromConfigOptions } from '@/backends/devin/acp/modelControls';
 import { createTestAcpRuntime as createAcpRuntime } from '@/testkit/backends/acpRuntime';
+import type { Metadata } from '@/api/types';
 import { MessageBuffer } from '@/ui/ink/messageBuffer';
 import { createApprovedPermissionHandler } from '@/testkit/backends/permissionHandler';
 import { createSessionClientWithMetadata } from '@/testkit/backends/sessionFixtures';
@@ -13,13 +14,18 @@ function createNoticeHarness(params: Readonly<{
   backend: FakeAcpRuntimeBackend;
   deriveSessionModelsFromConfigOptions?: typeof buildDevinSessionModelsFromConfigOptions;
   startupModelId?: string;
+  deferMetadata?: boolean;
 }>) {
   const { session, getMetadata } = createSessionClientWithMetadata({ initialMetadata: createTestMetadata() });
   const sendSessionEvent = vi.fn();
+  const deferredMetadata: Array<(metadata: Metadata) => Metadata> = [];
+  const updateMetadata = params.deferMetadata
+    ? (updater: (metadata: Metadata) => Metadata) => { deferredMetadata.push(updater); }
+    : session.updateMetadata;
   const runtime = createAcpRuntime({
     provider: params.provider,
     directory: '/tmp',
-    session: { ...session, getMetadataSnapshot: getMetadata, sendSessionEvent },
+    session: { ...session, updateMetadata, sendSessionEvent },
     messageBuffer: new MessageBuffer(),
     mcpServers: {},
     permissionHandler: createApprovedPermissionHandler(),
@@ -31,7 +37,10 @@ function createNoticeHarness(params: Readonly<{
     ...(params.startupModelId ? { startupOverrides: { model: { modelId: params.startupModelId } } } : {}),
   });
   const notices = () => sendSessionEvent.mock.calls.map(([event]) => event);
-  return { runtime, notices };
+  const flushMetadata = async () => {
+    for (const updater of deferredMetadata.splice(0)) await session.updateMetadata(updater);
+  };
+  return { runtime, notices, getMetadata, flushMetadata, updateMetadata: session.updateMetadata };
 }
 
 function devinConfigOptions(currentValue: string) {
@@ -78,9 +87,11 @@ describe('createAcpRuntime (model change notice)', () => {
     ]);
   });
 
-  it('labels current_model_update switches from the published model catalog', async () => {
+  it('uses the normalized live catalog for model updates before metadata catches up', async () => {
     const backend = createFakeAcpRuntimeBackend();
-    const { runtime, notices } = createNoticeHarness({ provider: 'codex', backend });
+    const { runtime, notices, flushMetadata, getMetadata } = createNoticeHarness({
+      provider: 'codex', backend, deferMetadata: true,
+    });
     await runtime.startOrLoad({ resumeId: null });
 
     backend.emit({
@@ -88,16 +99,112 @@ describe('createAcpRuntime (model change notice)', () => {
       name: 'session_models_state',
       payload: {
         currentModelId: 'model-a',
-        availableModels: [{ id: 'model-a', name: 'Model A' }, { id: 'model-b', name: 'Model B' }],
+        availableModels: [{ modelId: 'model-a', name: 'Model A' }, { modelId: 'model-b', name: 'Model B' }],
       },
     });
     backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'model-b' } });
     backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'model-unlisted' } });
 
+    expect(getMetadata().sessionModelsV1).toBeUndefined();
     expect(notices()).toEqual([
       { type: 'message', message: 'Model changed to Model B' },
       { type: 'message', message: 'Model changed to model-unlisted' },
     ]);
+    await flushMetadata();
+    expect(getMetadata().sessionModelsV1).toMatchObject({
+      currentModelId: 'model-unlisted',
+      availableModels: [{ id: 'model-a', name: 'Model A' }, { id: 'model-b', name: 'Model B' }],
+    });
+  });
+
+  it('retains a catalog seed published while a current-only observation is queued', async () => {
+    const backend = createFakeAcpRuntimeBackend();
+    const { runtime, notices, flushMetadata, getMetadata, updateMetadata } = createNoticeHarness({
+      provider: 'codex', backend, deferMetadata: true,
+    });
+    await runtime.startOrLoad({ resumeId: null });
+
+    backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'model-a' } });
+    const seed = {
+      v: 1 as const, provider: 'codex', updatedAt: 12, currentModelId: 'model-b',
+      availableModels: [{ id: 'model-b', name: 'Model B' }],
+    };
+    await updateMetadata((metadata) => ({ ...metadata, sessionModelsV1: seed, acpSessionModelsV1: seed }));
+    await flushMetadata();
+    expect(getMetadata().sessionModelsV1).toEqual({ ...seed, currentModelId: 'model-a' });
+    backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'model-b' } });
+    expect(notices()).toEqual([{ type: 'message', message: 'Model changed to Model B' }]);
+  });
+
+  it.each([
+    { requestedModels: [], firstModel: 'model-b', firstNotice: [], secondModel: 'model-a', secondName: 'Model A' },
+    { requestedModels: ['model-b'], firstModel: 'model-b', firstNotice: [], secondModel: 'model-a', secondName: 'Model A' },
+    { requestedModels: [], firstModel: 'model-c', firstNotice: ['Model C'], secondModel: 'model-b', secondName: 'Model B' },
+    {
+      requestedModels: ['model-c', 'model-b'],
+      firstModel: 'model-b',
+      firstNotice: ['Model B'],
+      secondModel: 'model-a',
+      secondName: 'Model A',
+    },
+  ])('handles readback of $firstModel after startup and requests $requestedModels', async ({
+    requestedModels, firstModel, firstNotice, secondModel, secondName,
+  }) => {
+    const models = [
+      { id: 'model-a', name: 'Model A' }, { id: 'model-b', name: 'Model B' }, { id: 'model-c', name: 'Model C' },
+    ];
+    const backend = createFakeAcpRuntimeBackend({
+      async startSession() {
+        backend.emit({ type: 'event', name: 'session_models_state', payload: { currentModelId: 'model-a', availableModels: models } });
+        return { sessionId: 'sess_main' };
+      },
+      async setSessionModel(_sessionId, modelId) {
+        backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: modelId, modelEvidence: 'request_ack' } });
+      },
+    });
+    const { runtime, notices } = createNoticeHarness({ provider: 'codex', backend, startupModelId: 'model-b' });
+    await runtime.startOrLoad({ resumeId: null });
+
+    for (const modelId of requestedModels) await runtime.setSessionModel(modelId);
+    expect(notices()).toEqual([]);
+    const observeModel = (currentModelId: string) =>
+      backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId } });
+    const changes = (names: string[]) => names.map((name) => ({ type: 'message', message: `Model changed to ${name}` }));
+    observeModel(firstModel);
+    expect(notices()).toEqual(changes(firstNotice));
+    observeModel(secondModel);
+    expect(notices()).toEqual(changes([...firstNotice, secondName]));
+  });
+
+  it.each(['model-a', 'model-b'])('keeps startup quiet when an effort acknowledgement echoes %s', async (cachedModel) => {
+    const models = [{ id: 'model-a', name: 'Model A' }, { id: 'model-b', name: 'Model B' }];
+    const backend = createFakeAcpRuntimeBackend({
+      async startSession() {
+        backend.emit({ type: 'event', name: 'session_models_state', payload: { currentModelId: 'model-a', availableModels: models } });
+        return { sessionId: 'sess_main' };
+      },
+      async setSessionModel(_sessionId, modelId) {
+        backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: modelId, modelEvidence: 'request_ack' } });
+      },
+      async setSessionConfigOption(_sessionId, configId) {
+        backend.emit({
+          type: 'event',
+          name: 'config_options_update',
+          payload: {
+            configOptions: [{ id: 'model', name: 'Model', type: 'select', currentValue: cachedModel,
+              options: models.map((model) => ({ value: model.id, name: model.name })) }],
+            modelEvidence: 'request_ack',
+            acknowledgedConfigId: configId,
+          },
+        });
+      },
+    });
+    const { runtime, notices } = createNoticeHarness({ provider: 'codex', backend, startupModelId: 'model-b' });
+    await runtime.startOrLoad({ resumeId: null });
+
+    await runtime.setSessionConfigOption('reasoning_effort', 'high');
+    backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'model-b' } });
+    expect(notices()).toEqual([]);
   });
 
   it('does not announce the provider default being replaced by the startup model, only later switches', async () => {
@@ -120,32 +227,51 @@ describe('createAcpRuntime (model change notice)', () => {
     await runtime.setSessionModel('model-a');
     expect(notices()).toEqual([{ type: 'message', message: 'Model changed to Model A' }]);
   });
-});
 
-describe('createAcpModelChangeNotifier', () => {
-  it('stays silent once for a switch its caller announces itself, then announces later switches', async () => {
-    const { createAcpModelChangeNotifier } = await import('@/agent/acp/runtime/modelChangeNotice');
-    const announced: string[] = [];
-    const notifier = createAcpModelChangeNotifier({ announce: (m) => announced.push(m), readPublishedCatalog: () => null });
-    notifier.observe('retired');
-    notifier.arm();
-    notifier.expectSilentSwitch('fresh');
-    notifier.observe('fresh');
-    expect(announced).toEqual([]);
-    notifier.observe('other');
-    notifier.observe('fresh');
-    expect(announced).toEqual(['Model changed to other', 'Model changed to fresh']);
+  const observeRetiredModel = (backend: FakeAcpRuntimeBackend) => backend.emit({
+    type: 'event',
+    name: 'session_models_state',
+    payload: {
+      currentModelId: 'retired',
+      availableModels: [{ id: 'fresh', name: 'Fresh' }, { id: 'other', name: 'Other' }],
+    },
   });
 
-  it('clears an expectation the caller abandons', async () => {
-    const { createAcpModelChangeNotifier } = await import('@/agent/acp/runtime/modelChangeNotice');
-    const announced: string[] = [];
-    const notifier = createAcpModelChangeNotifier({ announce: (m) => announced.push(m), readPublishedCatalog: () => null });
-    notifier.observe('a');
-    notifier.arm();
-    notifier.expectSilentSwitch('b');
-    notifier.expectSilentSwitch(null);
-    notifier.observe('b');
-    expect(announced).toEqual(['Model changed to b']);
+  it('announces a retired-model fallback once, then announces later switches', async () => {
+    let backend!: FakeAcpRuntimeBackend;
+    const observeModel = (currentModelId: string) =>
+      backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId } });
+    backend = createFakeAcpRuntimeBackend({
+      async setSessionModel(_sessionId, modelId) {
+        observeModel(modelId);
+      },
+    });
+    const { runtime, notices } = createNoticeHarness({ provider: 'codex', backend });
+    await runtime.startOrLoad({ resumeId: null });
+    observeRetiredModel(backend);
+    await runtime.sendPrompt('continue');
+
+    const fallbackNotice = { type: 'message', message: expect.stringMatching(/retired.*fresh/i) };
+    expect(notices()).toEqual([fallbackNotice]);
+    observeModel('other');
+    observeModel('fresh');
+    expect(notices()).toEqual([
+      fallbackNotice,
+      { type: 'message', message: 'Model changed to Other' },
+      { type: 'message', message: 'Model changed to Fresh' },
+    ]);
+  });
+
+  it('announces a later switch to the offered model when the fallback could not be applied', async () => {
+    const refuse = async () => { throw new Error('Refused'); };
+    const backend = createFakeAcpRuntimeBackend({ setSessionModel: refuse, setSessionConfigOption: refuse });
+    const { runtime, notices } = createNoticeHarness({ provider: 'codex', backend });
+    await runtime.startOrLoad({ resumeId: null });
+    observeRetiredModel(backend);
+    await runtime.sendPrompt('continue');
+
+    expect(notices()).toEqual([]);
+    backend.emit({ type: 'event', name: 'current_model_update', payload: { currentModelId: 'fresh' } });
+    expect(notices()).toEqual([{ type: 'message', message: 'Model changed to Fresh' }]);
   });
 });

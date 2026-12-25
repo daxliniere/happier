@@ -1,4 +1,5 @@
 import React from 'react';
+import { buildSessionListViewItemNodeId } from '@/sync/domains/session/listing/sessionListIndex';
 import { normalizeSessionListBackgroundWorkAttentionMode } from '@/sync/domains/session/listing/sessionListBackgroundWorkAttention';
 import {
     View,
@@ -57,9 +58,9 @@ import { SessionFolderScopeBreadcrumb } from './sessionFolderScopeBreadcrumb';
 import { DraggableSessionFolderHeaderFrame } from './DraggableSessionFolderHeaderFrame';
 import { ProjectGroupHeader } from './ProjectGroupHeader';
 import { SessionListHeaderFrame } from './SessionListHeaderFrame';
-import { normalizeUpdatedSessionAnimation } from './row/updatedSessionAnimation';
 import { resolveSessionListRowModelAdjacency } from './row/buildSessionListRowModels';
 import { SessionListRowModelBoundary } from './row/SessionListRowModelBoundary';
+import { buildSessionListRowPresentationSettings } from './row/sessionListRowPresentationSettings';
 import { useSessionListIdentityDisplay } from './SessionListIdentity';
 import type {
     SessionListRowPresentationSettings,
@@ -119,6 +120,7 @@ import { SessionListHeaderControls } from './SessionListHeaderControls';
 import { useSessionListSearchTextByKey } from './useSessionListSearchTextByKey';
 import { useSessionListTranscriptSearch } from './search/useSessionListTranscriptSearch';
 import { useSessionListHeaderFilterRetention } from './search/useSessionListHeaderFilterRetention';
+import { useSessionListRowLayout } from './sessionListRowDensity';
 import { useSessionListScrollRetention } from './scroll/useSessionListScrollRetention';
 import { buildSessionListRetentionKey } from './scroll/sessionListRetentionKey';
 import { useSessionListGoToProject } from './scroll/useSessionListGoToProject';
@@ -220,7 +222,6 @@ const EMPTY_SESSION_LIST_VIEW_ITEMS: ReadonlyArray<SessionListViewItem> = Object
 const EMPTY_SESSION_LIST_ROW_STORE_SCOPES: ReadonlyArray<{ sessionId: string; serverId?: string | null }> = Object.freeze([]);
 const EMPTY_SESSION_ROW_STORE_KEY_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 const EMPTY_REACHABLE_SESSION_DISPLAY_BY_KEY: Readonly<Record<string, never>> = Object.freeze({});
-const EMPTY_SESSION_TAGS_BY_KEY: Readonly<Record<string, readonly string[]>> = Object.freeze({});
 const SESSION_LIST_IDLE_MOVE_RESULT = Object.freeze({
     instruction: Object.freeze({ kind: 'idle' as const }),
     visual: Object.freeze({ kind: 'none' as const }),
@@ -381,30 +382,10 @@ function buildReachableDisplayRecord(displayByKey: ReadonlyMap<string, Readonly<
     return record;
 }
 
-function normalizeRowDensity(compact: boolean, compactMinimal: boolean): SessionListRowPresentationSettings['density'] {
-    if (compact && compactMinimal) return 'minimal';
-    return compact ? 'compact' : 'default';
-}
-
-function normalizeActiveColorMode(value: unknown): SessionListRowPresentationSettings['activeColorMode'] {
-    switch (value) {
-        case 'attentionOnly':
-        case 'allActive':
-            return value;
-        case 'activityAndAttention':
-        default:
-            return 'activityAndAttention';
-    }
-}
-
-function normalizeWorkingIndicatorMode(value: unknown): SessionListRowPresentationSettings['workingIndicatorMode'] {
-    return value === 'pulse' ? 'pulse' : 'spinner';
-}
-
 /**
  * FlashList recycling pools are keyed on this type. Session cell heights are
  * NOT uniform: last/single-in-group rows carry the inter-group bottom margin
- * (see SessionItem container styles) and density changes the base height, so
+ * (see SessionItem container styles), and density and text size change the base height, so
  * pooling all sessions under one type lets a recycled cell reuse a stale
  * height from a different group position — visible as a bottom gap/overlap
  * when sessions change groups. Keying the pool on the HEIGHT CLASS keeps
@@ -419,6 +400,7 @@ function resolveSessionListVirtualizedItemType(params: Readonly<{
     index: number;
     items: ReadonlyArray<SessionListViewItem>;
     density: SessionListRowPresentationSettings['density'];
+    rowHeight: number;
 }>): string {
     if (params.item.type !== 'session') {
         const headerKind = typeof params.item.headerKind === 'string' && params.item.headerKind.length > 0
@@ -428,7 +410,7 @@ function resolveSessionListVirtualizedItemType(params: Readonly<{
     }
     const adjacency = resolveSessionListRowModelAdjacency(params.items, params.index);
     const heightClass = adjacency.isLast || adjacency.isSingle ? 'tail' : 'body';
-    return `session:${params.density}:${heightClass}`;
+    return `session:${params.density}:${heightClass}:${params.rowHeight}`;
 }
 
 function stringArraysEqual(left: readonly string[], right: readonly string[]): boolean {
@@ -471,11 +453,13 @@ function resolveSessionTreeRowId(sessionKey: string | null): string | null {
 }
 
 const SessionsListHeader = React.memo(function SessionsListHeader(props: Readonly<{
+    /** While a query narrows the list, results start right under the field; the reminder returns with the full list. */
+    searching: boolean;
     children?: React.ReactNode;
 }>) {
     return (
         <View>
-            <RecoveryKeyReminderBanner />
+            {props.searching ? null : <RecoveryKeyReminderBanner />}
             {props.children}
         </View>
     );
@@ -819,6 +803,25 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         items: renderedListItems,
         listRef: virtualizedListRef,
     });
+    // A query change that changes which sessions show restarts the results at the top, directly under
+    // the search field. A keystroke that leaves the same results, and results that change on their own
+    // (live updates, late transcript matches), keep the reader's place.
+    const trimmedSearchQuery = searchQuery.trim();
+    const searchResultsSignature = React.useMemo(() => {
+        if (!trimmedSearchQuery) return '';
+        let signature = '';
+        for (const item of renderedListItems) {
+            if (item.type === 'session') signature += `${item.serverId ?? ''}:${item.session.id}\n`;
+        }
+        return signature;
+    }, [renderedListItems, trimmedSearchQuery]);
+    const previousSearchResultsRef = React.useRef({ query: trimmedSearchQuery, signature: searchResultsSignature });
+    React.useLayoutEffect(() => {
+        const previous = previousSearchResultsRef.current;
+        previousSearchResultsRef.current = { query: trimmedSearchQuery, signature: searchResultsSignature };
+        if (trimmedSearchQuery === previous.query || searchResultsSignature === previous.signature) return;
+        scrollToRetainedOffset({ offset: 0, animated: false });
+    }, [scrollToRetainedOffset, searchResultsSignature, trimmedSearchQuery]);
     const rowStoreScopesRaw = React.useMemo(() => renderedListItems
         .filter((item): item is SessionListSessionItem => item.type === 'session')
         .map((item) => ({
@@ -862,30 +865,38 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         () => buildPrioritySessionRowReasonCounts(renderedListItems),
         [renderedListItems],
     );
-    const [viewableSessionRowKeys, setViewableSessionRowKeys] = React.useState<ReadonlySet<string> | null>(null);
+    const [viewableRows, setViewableRows] = React.useState<Readonly<{
+        keys: ReadonlySet<string>;
+        scopes: readonly { serverId: string | null; sessionId: string }[];
+    }> | null>(null);
+    const viewableSessionRowKeys = viewableRows?.keys ?? null;
+    React.useEffect(() => {
+        if (!surfaceOwnership.dataActive || !viewableRows || viewableRows.scopes.length === 0) return;
+        return sync.registerSessionListViewportRows(viewableRows.scopes);
+    }, [surfaceOwnership.dataActive, viewableRows, selection.activeServerId]);
     const viewabilityConfigRef = React.useRef({ itemVisiblePercentThreshold: 1 });
     const handleViewableItemsChangedRef = React.useRef((info: { viewableItems: ViewToken[] }) => {
         const nextKeys = new Set<string>();
+        const scopes: { serverId: string | null; sessionId: string }[] = [];
         for (const token of info.viewableItems) {
             if (token.isViewable === false) continue;
             const item = token.item as SessionListViewItem | undefined;
             if (!item || item.type !== 'session') continue;
-            nextKeys.add(resolveSessionListRowStoreScopeKey({
-                sessionId: item.session.id,
-                serverId: item.serverId ?? null,
-            }));
+            const scope = { sessionId: item.session.id, serverId: item.serverId ?? null };
+            nextKeys.add(resolveSessionListRowStoreScopeKey(scope));
+            scopes.push(scope);
         }
-        setViewableSessionRowKeys((current) => {
-            if (stringSetsEqual(current, nextKeys)) return current;
+        setViewableRows((current) => {
+            if (stringSetsEqual(current?.keys ?? null, nextKeys)) return current;
             if (syncPerformanceTelemetry.isEnabled()) {
                 syncPerformanceTelemetry.count('ui.sessionsList.viewableRows.changed', {
                     changed: 1,
                     nextVisibleRows: nextKeys.size,
                     previousKnown: current === null ? 0 : 1,
-                    previousVisibleRows: current?.size ?? 0,
+                    previousVisibleRows: current?.keys.size ?? 0,
                 });
             }
-            return nextKeys;
+            return { keys: nextKeys, scopes };
         });
     });
     const viewableRowStoreScopes = React.useMemo(
@@ -928,44 +939,33 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         () => buildReachableDisplayRecord(reachableSessionDisplayByKey),
         [reachableSessionDisplayByKey],
     );
-    const rowPresentationSettings = React.useMemo<SessionListRowPresentationSettings>(() => {
-        const compact = Boolean(compactSessionView);
-        const compactMinimal = Boolean(compactSessionView && compactSessionViewMinimal);
-        return {
-            currentUserId,
-            density: normalizeRowDensity(compact, compactMinimal),
-            compact,
-            compactMinimal,
-            identityDisplay: sessionListIdentityDisplay,
-            mobileHiddenIcon: sessionListMobileHiddenIcon,
-            activeColorMode: normalizeActiveColorMode(sessionListActiveColorMode),
-            workingIndicatorMode: normalizeWorkingIndicatorMode(sessionListWorkingIndicatorStyle),
-            updatedSessionAnimation: normalizeUpdatedSessionAnimation(sessionListUpdatedSessionAnimation),
-            workingTextMode: 'static',
-            backgroundWorkAttentionMode,
-            statusColors: theme.colors.status,
-            hideInactiveSessions,
-            showServerBadge,
-            showPinnedServerBadge,
-            agentActivityCountEnabled: sessionListAgentActivityCountEnabled === true,
-            tagsEnabled: sessionTagsEnabled === true,
-            directDeleteEnabled: sessionListDirectDeleteEnabled === true,
-            sessionTagsByKey: sessionTagsV1 ?? EMPTY_SESSION_TAGS_BY_KEY,
-            allKnownTags,
-            pinnedSessionKeys: pinnedKeyList,
-            attentionStandingEnabled,
-            attentionStandingPolicy,
-            hasMultipleMachines,
-            reachableSessionDisplayByKey: reachableSessionDisplayByKeyRecord,
-            folderViewEnabled,
-            workspaceFaviconsEnabled: workspaceFaviconsEnabled !== false,
-            // Placeholders: SessionListRowModelBoundary overlays the live
-            // shared-clock values per row. Keeping them out of this memo's
-            // identity avoids re-creating the settings object on every tick.
-            relativeNowMs: 0,
-            runtimeNowMs: 0,
-        };
-    }, [
+    const rowPresentationSettings = React.useMemo<SessionListRowPresentationSettings>(() => buildSessionListRowPresentationSettings({
+        currentUserId,
+        compactSessionView,
+        compactSessionViewMinimal,
+        identityDisplay: sessionListIdentityDisplay,
+        mobileHiddenIcon: sessionListMobileHiddenIcon,
+        activeColorMode: sessionListActiveColorMode,
+        workingIndicatorStyle: sessionListWorkingIndicatorStyle,
+        updatedSessionAnimation: sessionListUpdatedSessionAnimation,
+        backgroundWorkAttentionMode,
+        statusColors: theme.colors.status,
+        hideInactiveSessions,
+        showServerBadge,
+        showPinnedServerBadge,
+        agentActivityCountEnabled: sessionListAgentActivityCountEnabled,
+        tagsEnabled: sessionTagsEnabled,
+        directDeleteEnabled: sessionListDirectDeleteEnabled,
+        sessionTagsByKey: sessionTagsV1,
+        allKnownTags,
+        pinnedSessionKeys: pinnedKeyList,
+        attentionStandingEnabled,
+        attentionStandingPolicy,
+        hasMultipleMachines,
+        reachableSessionDisplayByKey: reachableSessionDisplayByKeyRecord,
+        folderViewEnabled,
+        workspaceFaviconsEnabled,
+    }), [
         allKnownTags,
         attentionStandingEnabled,
         attentionStandingPolicy,
@@ -992,6 +992,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         theme.colors.status,
         workspaceFaviconsEnabled,
     ]);
+    const { rowHeight } = useSessionListRowLayout(rowPresentationSettings.density);
     const handleVirtualizedListLayout = React.useCallback((event: LayoutChangeEvent) => {
         handleTreeListLayout(event);
         scrollRetention.handleLayout(event);
@@ -1115,12 +1116,13 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         } as any);
     }, [rememberLastProjectSessionSelections, router]);
 
-    const handleCreateSessionFromFolder = React.useCallback((folder: { workspace?: unknown }) => {
+    const handleCreateSessionFromFolder = React.useCallback((folder: { folderId?: unknown; workspace?: unknown }) => {
         const workspace = folder.workspace;
         if (!workspace || typeof workspace !== 'object' || (workspace as { t?: unknown }).t !== 'workspaceScope') {
             return;
         }
         const scope = workspace as { serverId?: string | null; machineId: string; rootPath: string };
+        const folderId = typeof folder.folderId === 'string' ? folder.folderId.trim() : '';
         const draftId = resolveNewSessionDraftRouteIdentity({ routeDraftId: undefined }).draftId;
         router.push({
             pathname: '/new',
@@ -1129,6 +1131,10 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 machineId: scope.machineId,
                 directory: scope.rootPath,
                 targetServerId: scope.serverId,
+                targetFolderId: folderId || null,
+                targetFolderMachineId: folderId ? scope.machineId : null,
+                targetFolderRootPath: folderId ? scope.rootPath : null,
+                targetFolderServerId: folderId ? scope.serverId : null,
             }),
         } as any);
     }, [router]);
@@ -1866,6 +1872,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
 
     const listItemKeyExtractor = React.useCallback((item: SessionListViewItem, index: number) => {
         if (item.type === 'header') {
+            if (item.headerKind === 'project') return buildSessionListViewItemNodeId(item);
             const gk = String(item.groupKey ?? '').trim();
             const kind = String(item.headerKind ?? '').trim();
             const sid = String(item.serverId ?? '').trim();
@@ -2135,6 +2142,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         pinnedKeysSignature,
         reachableDisplaySignature,
         rowLabelsSignature,
+        rowHeight,
         sessionListActiveColorMode: rowPresentationSettings.activeColorMode,
         sessionListAgentActivityCountEnabled: rowPresentationSettings.agentActivityCountEnabled,
         sessionListDirectDeleteEnabled: rowPresentationSettings.directDeleteEnabled,
@@ -2174,6 +2182,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         pinnedKeysSignature,
         reachableDisplaySignature,
         rowLabelsSignature,
+        rowHeight,
         rowPresentationSettings.activeColorMode,
         rowPresentationSettings.agentActivityCountEnabled,
         rowPresentationSettings.directDeleteEnabled,
@@ -2291,10 +2300,12 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
     const virtualizedItemTypeContextRef = React.useRef<Readonly<{
         items: ReadonlyArray<SessionListViewItem>;
         density: SessionListRowPresentationSettings['density'];
-    }>>({ items: EMPTY_SESSION_LIST_VIEW_ITEMS, density: 'default' });
+        rowHeight: number;
+    }>>({ items: EMPTY_SESSION_LIST_VIEW_ITEMS, density: 'default', rowHeight });
     virtualizedItemTypeContextRef.current = {
         items: renderedListItems,
         density: rowPresentationSettings.density,
+        rowHeight,
     };
     const getVirtualizedItemType = React.useCallback((item: SessionListViewItem, index: number) => {
         const context = virtualizedItemTypeContextRef.current;
@@ -2303,12 +2314,13 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             index,
             items: context.items,
             density: context.density,
+            rowHeight: context.rowHeight,
         });
     }, []);
 
     const renderVirtualizedHeader = React.useCallback(() => (
-        <SessionsListHeader>
-            <NewSessionDraftsSection density={rowPresentationSettings.density} />
+        <SessionsListHeader searching={searchQuery.trim().length > 0}>
+            <NewSessionDraftsSection density={rowPresentationSettings.density} searchQuery={searchQuery} />
             <SessionFolderScopeBreadcrumb
                 breadcrumbs={folderBreadcrumbs}
                 onClear={handleClearSessionFolderFocus}
@@ -2316,7 +2328,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 rootTitle={folderBreadcrumbRootTitle}
             />
         </SessionsListHeader>
-    ), [folderBreadcrumbRootTitle, folderBreadcrumbs, handleClearSessionFolderFocus, handleSelectSessionFolderBreadcrumb, rowPresentationSettings.density]);
+    ), [folderBreadcrumbRootTitle, folderBreadcrumbs, handleClearSessionFolderFocus, handleSelectSessionFolderBreadcrumb, rowPresentationSettings.density, searchQuery]);
 
     const renderVirtualizedFooter = React.useCallback(() => {
         return (
@@ -2349,7 +2361,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         maxWidth: layout.maxWidth,
     }), [safeArea.bottom]);
 
-    // Keep one list type while filtering: changing engines here remounts the focused header.
+    // Keep one list type while filtering: changing engines here remounts every mounted row.
     const virtualizedListContent = (
         <SessionListVirtualizedList
             ref={virtualizedListRef as never}

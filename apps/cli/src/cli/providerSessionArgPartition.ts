@@ -9,6 +9,7 @@
  */
 import chalk from 'chalk';
 
+import { appendArgvPositionals, type ArgvOptionValueCount } from '@/cli/commands/shared/argvFlags';
 import { isPermissionMode, type PermissionMode } from '@/api/types';
 import { parsePermissionModeAlias as parsePermissionModeAliasShared } from '@happier-dev/agents';
 import { SESSION_PERMISSION_INTENT_INPUTS } from '@happier-dev/protocol';
@@ -30,6 +31,7 @@ export interface ProviderSessionArgPartitionResult {
   readonly startingMode?: 'local' | 'remote' | string;
   readonly directory?: string;
   readonly providerArgs: string[];
+  readonly providerPositionalIndices: readonly number[];
   readonly helpRequested: boolean;
   readonly versionRequested: boolean;
   readonly versionFlag?: string;
@@ -38,6 +40,12 @@ export interface ProviderSessionArgPartitionResult {
 export interface ProviderSessionArgPartitionOptions {
   readonly args: readonly string[];
   readonly providerSubcommand?: string | null;
+  readonly providerOptionValueCount?: ArgvOptionValueCount;
+  /** Already claimed by root dispatch. Keep them in place until provider option roles are known. */
+  readonly omittedArgIndices?: ReadonlySet<number>;
+  /** Preserve session targets across flags removed by the tmux launcher. */
+  readonly sessionTargetWrapperIndices?: ReadonlySet<number>;
+  readonly separateProviderPositionals?: boolean;
   readonly directoryFlags?: readonly string[];
   readonly forwardModelFlag?: boolean;
   readonly forwardResumeFlag?: boolean;
@@ -73,6 +81,16 @@ function readRequiredValue(args: readonly string[], index: number, label: string
   return value;
 }
 
+function readSessionControlTimestamp(args: readonly string[], index: number, flag: string): number {
+  const raw = readRequiredValue(args, index, `${flag} (expected: unix ms timestamp)`);
+  const parsed = Number(raw);
+  // Persisted session controls use zero before the first explicit update.
+  if (!raw.trim() || !Number.isFinite(parsed) || parsed < 0) {
+    fail(`Invalid ${flag} value: ${raw}. Expected a non-negative number (unix ms)`);
+  }
+  return Math.floor(parsed);
+}
+
 function isNumericOptionValue(value: string | undefined): boolean {
   return typeof value === 'string' && /^-?\d+$/.test(value.trim());
 }
@@ -84,10 +102,9 @@ function readOptionalValue(args: readonly string[], index: number): string | und
 }
 
 export function partitionProviderSessionArgs(options: ProviderSessionArgPartitionOptions): ProviderSessionArgPartitionResult {
-  const args = [...options.args];
-  if (options.providerSubcommand && args[0] === options.providerSubcommand) {
-    args.shift();
-  }
+  const { args, omittedArgIndices } = options;
+  const firstIndex = args.findIndex((_, index) => !omittedArgIndices?.has(index));
+  const commandIndex = args[firstIndex] === options.providerSubcommand ? firstIndex : -1;
 
   let startedBy: 'daemon' | 'terminal' | undefined;
   let refreshSettings = false;
@@ -108,11 +125,18 @@ export function partitionProviderSessionArgs(options: ProviderSessionArgPartitio
   let versionRequested = false;
   let versionFlag: string | undefined;
   const providerArgs: string[] = [];
+  const providerPositionalIndices: number[] = [];
   const directoryFlags = new Set(options.directoryFlags ?? []);
   const versionFlags = new Set(options.versionFlags ?? ['-v', '--version']);
 
   for (let i = 0; i < args.length; i += 1) {
+    if (i === commandIndex || omittedArgIndices?.has(i)) continue;
     const arg = args[i];
+
+    if (arg === '--') {
+      providerArgs.push(...args.slice(i));
+      break;
+    }
 
     if (arg === '-h' || arg === '--help') {
       helpRequested = true;
@@ -219,12 +243,7 @@ export function partitionProviderSessionArgs(options: ProviderSessionArgPartitio
       continue;
     }
     if (arg === '--permission-mode-updated-at') {
-      const raw = readRequiredValue(args, i, '--permission-mode-updated-at (expected: unix ms timestamp)');
-      const parsedAt = Number(raw);
-      if (!Number.isFinite(parsedAt) || parsedAt <= 0) {
-        fail(`Invalid --permission-mode-updated-at value: ${raw}. Expected a positive number (unix ms)`);
-      }
-      permissionModeUpdatedAt = Math.floor(parsedAt);
+      permissionModeUpdatedAt = readSessionControlTimestamp(args, i, arg);
       i += 1;
       continue;
     }
@@ -237,12 +256,7 @@ export function partitionProviderSessionArgs(options: ProviderSessionArgPartitio
       continue;
     }
     if (arg === '--agent-mode-updated-at') {
-      const raw = readRequiredValue(args, i, '--agent-mode-updated-at (expected: unix ms timestamp)');
-      const parsedAt = Number(raw);
-      if (!Number.isFinite(parsedAt) || parsedAt <= 0) {
-        fail(`Invalid --agent-mode-updated-at value: ${raw}. Expected a positive number (unix ms)`);
-      }
-      agentModeUpdatedAt = Math.floor(parsedAt);
+      agentModeUpdatedAt = readSessionControlTimestamp(args, i, arg);
       i += 1;
       continue;
     }
@@ -258,12 +272,7 @@ export function partitionProviderSessionArgs(options: ProviderSessionArgPartitio
       continue;
     }
     if (arg === '--model-updated-at') {
-      const raw = readRequiredValue(args, i, '--model-updated-at (expected: unix ms timestamp)');
-      const parsedAt = Number(raw);
-      if (!Number.isFinite(parsedAt) || parsedAt <= 0) {
-        fail(`Invalid --model-updated-at value: ${raw}. Expected a positive number (unix ms)`);
-      }
-      modelUpdatedAt = Math.floor(parsedAt);
+      modelUpdatedAt = readSessionControlTimestamp(args, i, arg);
       i += 1;
       continue;
     }
@@ -273,26 +282,20 @@ export function partitionProviderSessionArgs(options: ProviderSessionArgPartitio
       }
       continue;
     }
-    if (arg === '--existing-session') {
-      const value = readOptionalValue(args, i);
-      if (value) {
-        existingSessionId = value;
-        i += 1;
-      }
-      continue;
-    }
-    if (arg === '--resume' || arg === '-r') {
-      const value = readOptionalValue(args, i);
-      if (options.forwardResumeFlag) {
-        providerArgs.push(arg);
-      }
-      if (value) {
-        resume = value;
+    if (arg === '--existing-session' || arg === '--resume' || arg === '-r') {
+      let valueAfter = i;
+      while (options.sessionTargetWrapperIndices?.has(valueAfter + 1)) valueAfter += 1;
+      const value = readOptionalValue(args, valueAfter);
+      if (arg === '--existing-session') {
+        existingSessionId = value ?? existingSessionId;
+      } else {
+        resume = value ?? resume;
         if (options.forwardResumeFlag) {
-          providerArgs.push(value);
+          providerArgs.push(arg);
+          if (value) providerArgs.push(value);
         }
-        i += 1;
       }
+      if (value) i = valueAfter + 1;
       continue;
     }
     if (arg === '--yolo') {
@@ -311,7 +314,16 @@ export function partitionProviderSessionArgs(options: ProviderSessionArgPartitio
       continue;
     }
 
+    if (!arg.startsWith('-')) {
+      providerPositionalIndices.push(i);
+      if (!options.separateProviderPositionals) providerArgs.push(arg);
+      continue;
+    }
+
     providerArgs.push(arg);
+    const valueCount = options.providerOptionValueCount?.(args, i) ?? 0;
+    providerArgs.push(...args.slice(i + 1, i + 1 + valueCount));
+    i += valueCount;
   }
 
   if (connectedServicesAuthRaw !== undefined && connectedServicesAuthJsonRaw !== undefined) {
@@ -337,6 +349,9 @@ export function partitionProviderSessionArgs(options: ProviderSessionArgPartitio
     helpRequested,
     versionRequested,
     ...(versionFlag ? { versionFlag } : {}),
-    providerArgs,
+    providerArgs: options.separateProviderPositionals
+      ? appendArgvPositionals(providerArgs, providerPositionalIndices.map((index) => args[index]))
+      : providerArgs,
+    providerPositionalIndices,
   };
 }

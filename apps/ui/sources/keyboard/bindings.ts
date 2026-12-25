@@ -14,7 +14,6 @@ export const browserShortcutConflicts: readonly Readonly<{
 }>[] = [
     { binding: 'Mod+N', platforms: ['web'], reason: 'browser-reserved' },
     { binding: 'Mod+Shift+N', platforms: ['web'], reason: 'browser-reserved' },
-    { binding: 'Mod+K', platforms: ['web'], reason: 'browser-reserved' },
     { binding: 'Mod+T', platforms: ['web'], reason: 'browser-reserved' },
     { binding: 'Mod+W', platforms: ['web'], reason: 'browser-reserved' },
     { binding: 'Ctrl+Tab', platforms: ['web'], reason: 'browser-reserved' },
@@ -295,4 +294,34 @@ export function formatKeybindingCaptureEvent(
     parts.push(keyToken);
 
     return parts.join('+');
+}
+
+type MouseModifierEvent = Readonly<{
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+    button?: number;
+    detail?: number;
+    pointerType?: string;
+    sourceCapabilities?: { firesTouchEvents?: boolean } | null;
+}>;
+
+export function isPrimaryModifierMouseEvent(
+    event: unknown,
+    platform: KeyboardPlatform,
+    phase: 'click' | 'mousedown' = 'click',
+): boolean {
+    if (!event || typeof event !== 'object') return false;
+    const mouse = event as MouseModifierEvent & { nativeEvent?: MouseModifierEvent };
+    const native = mouse.nativeEvent;
+    if (phase === 'click' && !((native?.detail ?? mouse.detail ?? 0) > 0)) return false;
+    if ((native?.button ?? mouse.button ?? 0) !== 0) return false;
+    const pointerType = native?.pointerType ?? mouse.pointerType;
+    if (pointerType && pointerType !== 'mouse') return false;
+    if ((native?.sourceCapabilities ?? mouse.sourceCapabilities)?.firesTouchEvents) return false;
+    // react-native-web drops onPress for any click with Alt held, so a modified press that
+    // waits for its click would never activate. Treat it as an ordinary press instead.
+    if ((native?.altKey ?? mouse.altKey) === true) return false;
+    const key = resolveModModifier(platform) === 'meta' ? 'metaKey' : 'ctrlKey';
+    return (native?.[key] ?? mouse[key]) === true;
 }

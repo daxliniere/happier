@@ -85,7 +85,7 @@ describe('mapOpenCodeUsageLimitsToQuotaSnapshot', () => {
       sourceProviderAccountId: 'wrk_test',
     });
     const fetcher = openCodeConsoleQuotaFetcherDescriptor.loadQuota?.({ env: {}, staleAfterMs: 300_000 });
-    const native = await fetcher?.readNativeCredentialForUsage?.({
+    const native = await fetcher?.readRequestedNativeCredentialForUsage?.({
       snapshot,
       now: 1_000,
       signal: AbortSignal.timeout(1_000),
@@ -181,7 +181,7 @@ describe('mapOpenCodeUsageLimitsToQuotaSnapshot', () => {
       staleAfterMs: 300_000,
     });
     try {
-      const native = await fetcher?.readNativeCredentialForUsage?.({
+      const native = await fetcher?.readRequestedNativeCredentialForUsage?.({
         snapshot,
         now: 1_000,
         signal: AbortSignal.timeout(1_000),

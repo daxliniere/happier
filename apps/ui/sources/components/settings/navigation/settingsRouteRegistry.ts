@@ -162,6 +162,8 @@ type SettingsRouteChromeDefinition = Readonly<{
     titleFromParams?: (params: SettingsRouteParams, t: Translate) => string | undefined;
     headerBackTitleKey?: TranslationKeyNoParams;
     headerShown?: boolean;
+    /** The page draws its own large title, so the header keeps only the way back. */
+    blankHeaderTitle?: true;
 }>;
 
 function providerTitle(params: SettingsRouteParams): string | undefined {
@@ -184,12 +186,14 @@ const SETTINGS_ROUTE_CHROME_DEFINITIONS: readonly SettingsRouteChromeDefinition[
     { name: 'add-phone', titleKey: 'settings.addYourPhone' },
     { name: 'app-lock', titleKey: 'appLock.settingsTitle' },
     { name: 'appearance', titleKey: 'settings.appearance' },
+    { name: 'appearance/app-icon', titleKey: 'settingsAppearance.appIcon.title' },
     { name: 'appearance/themes', titleKey: 'settingsAppearance.themeProfiles.title' },
     { name: 'appearance/themes/[profileId]', titleKey: 'settingsAppearance.themeProfiles.editorTitle' },
     { name: 'appearance/themes/import', titleKey: 'settingsAppearance.themeProfiles.importProfile' },
     { name: 'appearance/themes/export', titleKey: 'settingsAppearance.themeProfiles.exportProfile' },
     { name: 'attachments', titleKey: 'settings.attachments' },
     { name: 'connect/claude', headerShown: false },
+    { name: 'credits', titleKey: 'planSurface.creditsTitle' },
     { name: 'connected-services/index', titleKey: 'settings.connectedServices' },
     { name: 'connected-services/[serviceId]', titleKey: 'connectedServices.fallbackName', titleFromParams: connectedServiceTitle },
     { name: 'connected-services/group', titleKey: 'connectedServices.detail.groupDetail.routeTitle', parent: 'connected-services/[serviceId]' },
@@ -212,6 +216,8 @@ const SETTINGS_ROUTE_CHROME_DEFINITIONS: readonly SettingsRouteChromeDefinition[
     { name: 'notifications', titleKey: 'settings.notifications' },
     { name: 'notifications/push', titleKey: 'settingsNotifications.push.troubleshootTitle' },
     { name: 'pets', titleKey: 'settingsPets.title' },
+    // The page draws its own title, which follows the server's bits (Plans & Supporter / Support Happier).
+    { name: 'plan', blankHeaderTitle: true },
     { name: 'profiles', titleKey: 'settingsFeatures.profiles' },
     { name: 'prompts/assets', titleKey: 'promptLibrary.externalAssets' },
     { name: 'prompts/docs/[id]', titleKey: 'promptLibrary.editPrompt' },
@@ -246,6 +252,7 @@ const SETTINGS_ROUTE_CHROME_DEFINITIONS: readonly SettingsRouteChromeDefinition[
     { name: 'session', titleKey: 'settings.sessions' },
     { name: 'session/composer', titleKey: 'settingsSession.composer.title' },
     { name: 'session/handoff', titleKey: 'settingsSession.handoff.title' },
+    { name: 'session/local-history', titleKey: 'settingsSession.localHistory.title' },
     { name: 'session/new-session-wizard', titleKey: 'settingsSession.sessionCreation.wizardDispositionTitle' },
     { name: 'session/permissions', titleKey: 'settingsSession.permissions.title' },
     { name: 'session/provider-limits', titleKey: 'settingsSession.providerLimits.title' },
@@ -282,7 +289,10 @@ export function getSettingsStackScreenDefinitions(
             headerShown: definition.headerShown ?? true,
             headerBackTitle: t(definition.headerBackTitleKey ?? 'common.back'),
         };
-        if (!definition.titleKey) return { name: definition.name, options };
+        if (!definition.titleKey) {
+            if (definition.blankHeaderTitle) options.headerTitle = '';
+            return { name: definition.name, options };
+        }
         const breadcrumbs = getSettingsBreadcrumbs(t, definition.name, definitions, scope);
         options.headerTitle = createSettingsBreadcrumbHeaderTitle(breadcrumbs);
         const routeOptions = settingsBreadcrumbsNeedRouteParams(breadcrumbs)

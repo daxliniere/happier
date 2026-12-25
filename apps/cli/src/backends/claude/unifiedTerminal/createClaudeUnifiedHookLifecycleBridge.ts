@@ -10,7 +10,7 @@ import {
   createClaudeLocalLifecycleTracker,
   isClaudeTaskNotificationUserPromptHook,
 } from '../localControl/claudeLocalLifecycleTracker';
-import { isClaudeMainChainCompactBoundary } from '../localControl/readClaudeTranscriptTurnSignal';
+import { isClaudeMainChainCompactBoundary, readCompactBoundaryTrigger } from '../localControl/readClaudeTranscriptTurnSignal';
 import {
   type createClaudeProviderActivityLedger,
 } from '../providerActivity/createClaudeProviderActivityLedger';
@@ -35,6 +35,8 @@ import { logger } from '@/ui/logger';
 import { readNonBlankOpaqueIdentifier } from '@/utils/opaqueIdentifiers';
 import { isClaudeUnifiedTrustedHookActivationEvidence } from './claudeUnifiedHookActivation';
 import { normalizeClaudeUnifiedPromptIdentityText } from './promptIdentity';
+import type { TerminalInputState } from '@/integrations/terminalHost/_types';
+import { isClaudeScreenShowingRewoundPrompt, parseClaudeScreenState, type ClaudeScreenState } from './tuiControls/screenState';
 
 export type ClaudeUnifiedSessionHookSubscription = (
   callback: (data: SessionHookData, observation?: Readonly<{ observedAt?: number; startupReplay?: true }>) => void,
@@ -72,7 +74,9 @@ export type ClaudeUnifiedDialogProbeOutcome = 'resolved' | 'pending';
 export type ClaudeUnifiedTurnStallScreenProbe = Readonly<{
   quietMs: number;
   maxAttempts?: number | undefined;
-  onStalled: () => ClaudeUnifiedDialogProbeOutcome | void | Promise<ClaudeUnifiedDialogProbeOutcome | void>;
+  capture?: (() => Promise<TerminalInputState>) | undefined;
+  onRewoundPrompt?: ((prompt: string) => void) | undefined;
+  onStalled: (screen?: ClaudeScreenState) => ClaudeUnifiedDialogProbeOutcome | void | Promise<ClaudeUnifiedDialogProbeOutcome | void>;
   /**
    * Fired ONCE per stall episode when the bounded `maxAttempts` budget exhausts while the turn is
    * still active and the last probe reported `pending` (e.g. an API-retry loop that never reaches
@@ -144,6 +148,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
   completionQuiescenceMs: number;
   onThinkingChange?: ((thinking: boolean) => void) | undefined;
   onReady?: (() => void | Promise<void>) | undefined;
+  isCanonicalTurnActive?: (() => boolean) | undefined;
   onUsageLimitDetails?: ((
     details: NormalizedProviderUsageLimitDetailsV1,
     observedWindows?: readonly NormalizedProviderUsageLimitDetailsV1[],
@@ -203,6 +208,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
   let terminalSideEffects: Promise<void> = Promise.resolve();
   let anonymousPermissionBlockCount = 0;
   let nativeResumeContinuationPending = false;
+  let activePromptForRewind: Readonly<{ text: string }> | null = null;
   const permissionBlockCountByRequestId = new Map<string, number>();
 
   const clearQuietDrainTimer = (): void => {
@@ -241,6 +247,32 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
     }
   };
 
+  const settleAttemptLocalCommandAborted = (source: string): boolean => {
+    const activeLifecycle = lifecycle;
+    if (!activeLifecycle) return false;
+    const snapshot = activeLifecycle.snapshot();
+    if (!snapshot.active || snapshot.terminal) return false;
+    activeLifecycle.observe({ type: 'turn_terminal', providerTurnId: snapshot.providerTurnId, reason: 'aborted', source });
+    return true;
+  };
+
+  const observeStalledTurnScreen = async (probe: ClaudeUnifiedTurnStallScreenProbe) => {
+    const submitted = activePromptForRewind;
+    const attempt = turnStallAttempts;
+    const capture = submitted ? await probe.capture?.() : null;
+    if (disposed || !turnStallActive) return 'resolved';
+    const screen = capture?.stable
+      ? parseClaudeScreenState(capture.currentInput, { cursor: capture.cursor })
+      : undefined;
+    if (submitted && submitted === activePromptForRewind && attempt === turnStallAttempts && screen
+      && !lifecycle?.snapshot().waitingForQuiescence
+      && isClaudeScreenShowingRewoundPrompt(screen, submitted.text)) {
+      probe.onRewoundPrompt?.(submitted.text);
+      if (settleAttemptLocalCommandAborted('claude_screen_prompt_rewound')) return 'resolved';
+    }
+    return probe.onStalled(screen);
+  };
+
   const scheduleTurnStallProbe = (): void => {
     const probe = opts.turnStallScreenProbe;
     if (!probe || !turnStallActive || turnStallProbeInFlight) return;
@@ -259,7 +291,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
       if (disposed || !turnStallActive || turnStallProbeInFlight) return;
       turnStallAttempts += 1;
       turnStallProbeInFlight = true;
-      Promise.resolve(probe.onStalled())
+      observeStalledTurnScreen(probe)
         .then((outcome) => {
           turnStallLastOutcome = outcome === 'resolved' ? 'resolved' : 'pending';
         })
@@ -427,8 +459,15 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
     opts.arbiter.observeLifecycle({ type: 'compaction', phase: 'started' });
   };
 
-  const observeCompactionCompleted = (): void => {
+  const observeCompactionCompleted = (manual = false): void => {
     opts.arbiter.observeLifecycle({ type: 'compaction', phase: 'completed' });
+    // A standalone /compact can have a foreground turn from the terminal write but no new
+    // UserPromptSubmit. Its live manual boundary settles that turn even after the hook lifecycle
+    // became terminal on the previous prompt.
+    if (manual && lifecycle?.snapshot().terminal && opts.isCanonicalTurnActive?.()) {
+      void settleCompletedTurn();
+      return;
+    }
     opts.arbiter.observeLifecycle({ type: 'turn_state', state: 'idle' });
     opts.arbiter.observeLifecycle({ type: 'output' });
     drainWhenSafe();
@@ -584,6 +623,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
             return;
           }
           if (!snapshot.terminal) return;
+          activePromptForRewind = null;
           void settleTerminalSnapshot(snapshot, event);
         },
       });
@@ -627,6 +667,11 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
             observeProviderPromptStarted();
             const submittedPrompt = readHookString(data, 'prompt');
             const normalizedSubmittedPrompt = normalizeClaudeUnifiedPromptIdentityText(submittedPrompt);
+            // A second submit while active can be a native queued steer. Without an unambiguous
+            // initial prompt, let transcript and hook terminal evidence own completion.
+            activePromptForRewind = !observation?.startupReplay && !lifecycle?.snapshot().active && normalizedSubmittedPrompt
+              ? { text: normalizedSubmittedPrompt }
+              : null;
             if (normalizedSubmittedPrompt && opts.arbiter.confirmPromptAcceptedByProviderIf) {
               // Claude can emit UserPromptSubmit before a steer leaves its native queue. The
               // arbiter preserves that custody until the ordered transcript proves consumption;
@@ -708,7 +753,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
     observeTranscript(message) {
       noteTurnStallProgress();
       if (isClaudeMainChainCompactBoundary(message)) {
-        observeCompactionCompleted();
+        observeCompactionCompleted(readCompactBoundaryTrigger(message) === 'manual');
       }
       if (isClaudeRuntimeAuthFailureEvidence(message)) {
         chainTerminalSideEffect('runtime-auth', () => opts.onRuntimeAuthFailureEvent?.(message));
@@ -741,19 +786,7 @@ export function createClaudeUnifiedHookLifecycleBridge(opts: Readonly<{
       }
     },
     settleAttemptLocalCommandCompleted: settleCompletedTurn,
-    settleAttemptLocalCommandAborted(source) {
-      const activeLifecycle = lifecycle;
-      if (!activeLifecycle) return false;
-      const snapshot = activeLifecycle.snapshot();
-      if (!snapshot.active || snapshot.terminal) return false;
-      activeLifecycle.observe({
-        type: 'turn_terminal',
-        providerTurnId: snapshot.providerTurnId,
-        reason: 'aborted',
-        source,
-      });
-      return true;
-    },
+    settleAttemptLocalCommandAborted,
     dispose() {
       if (disposed) return;
       disposed = true;

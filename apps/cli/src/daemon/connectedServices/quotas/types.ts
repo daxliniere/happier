@@ -24,9 +24,17 @@ export type ConnectedServiceQuotaRecoveryCreditConsumeOutcome = Exclude<
 
 export type ConnectedServiceQuotaFetcher = Readonly<{
   serviceId: ConnectedServiceId;
+  /** Native-only acquisition. The provider response supplies the account identity. */
+  readNativeCredentialForUsage?: (now: number) => Promise<ConnectedServiceCredentialRecordV1 | null>;
+  /** Whether a Session launched with these overrides signs in with the credential read above. */
+  sessionUsesNativeCredential?: (sessionEnvironment: Readonly<Record<string, string>>) => boolean;
+  /** Provider whose native account records `readRequestedNativeCredentialForUsage` can refresh. */
   nativeUsageProviderId?: string;
-  /** Read-only access to the matching native login; never imports, rotates or materializes it. */
-  readNativeCredentialForUsage?: (params: Readonly<{
+  /**
+   * For a service that also has connected profiles: read-only access to the native login matching a
+   * requested usage record; never imports, rotates or materializes it.
+   */
+  readRequestedNativeCredentialForUsage?: (params: Readonly<{
     snapshot: ProviderAccountUsageSnapshotV1;
     now: number;
     signal: AbortSignal;

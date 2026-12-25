@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { installMarkdownCommonModuleMocks } from './markdownTestHelpers';
 
@@ -13,6 +13,8 @@ vi.mock('react-native-enriched-markdown', () => ({
         <>
             <p>Run <code>git diff -- apps/ui</code> in the checkout.</p>
             <pre><code>git status</code></pre>
+            <a href="https://example.com"><code>linked code</code></a>
+            <button type="button"><code>button code</code></button>
         </>
     ),
 }));
@@ -20,10 +22,12 @@ vi.mock('react-native-enriched-markdown', () => ({
 installMarkdownCommonModuleMocks({
     reactNative: async () => {
         const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
-        const { View, Text } = await import('react-native-web');
-        return createReactNativeWebMock({ View, Text });
+        const { View, Text, ScrollView, Pressable } = await import('react-native-web');
+        return createReactNativeWebMock({ View, Text, ScrollView, Pressable });
     },
 });
+
+beforeEach(() => setStringAsync.mockReset());
 
 it('copies the whole inline code span on a double click and confirms a successful write', async () => {
     const { MarkdownView } = await import('./MarkdownView');
@@ -55,6 +59,8 @@ it('copies the whole inline code span on a double click and confirms a successfu
         await click('p > code', 'click');
         await click('p', 'dblclick');
         await click('pre > code', 'dblclick');
+        await click('a > code', 'dblclick');
+        await click('button > code', 'dblclick');
         expect(setStringAsync).not.toHaveBeenCalled();
 
         setStringAsync.mockResolvedValueOnce(false);
@@ -97,6 +103,26 @@ it('copies the whole inline code span on a double click and confirms a successfu
     } finally {
         await act(async () => root.unmount());
         measure.mockRestore();
+        container.remove();
+    }
+});
+
+it('copies a full snippet from the real fallback table renderer', async () => {
+    const { MarkdownView } = await import('./MarkdownView');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+        await act(async () => root.render(<MarkdownView markdown={'| Command |\n| --- |\n| ``a ` b`` |'} />));
+        const snippet = Array.from(container.querySelectorAll('[data-markdown-inline-code]')).find((span) => span.textContent === 'a ` b');
+        expect(snippet).toBeDefined();
+        setStringAsync.mockResolvedValueOnce(true);
+        const event = new MouseEvent('dblclick', { bubbles: true, cancelable: true });
+        await act(async () => { snippet?.dispatchEvent(event); });
+        expect(setStringAsync).toHaveBeenCalledExactlyOnceWith('a ` b');
+        expect(event.defaultPrevented).toBe(false);
+    } finally {
+        await act(async () => root.unmount());
         container.remove();
     }
 });

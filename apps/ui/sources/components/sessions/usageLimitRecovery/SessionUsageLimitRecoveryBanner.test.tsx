@@ -22,30 +22,48 @@ import { SessionUsageLimitRecoveryBanner } from './SessionUsageLimitRecoveryBann
 describe('overload recovery countdown', () => {
     let restoreAppState: (() => void) | null = null;
     afterEach(() => { restoreAppState?.(); vi.useRealTimers(); });
-    it('shows the live limit countdown immediately after the reset time', async () => {
+    it('counts the quota wait down every second while hours remain', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_700_000_000_000);
         const appState = createReactNativeAppStateEmitter();
         restoreAppState = appState.install(AppState);
-        const deadline = Date.now() + 12_000;
+        const quotaWait = {
+            deadlineMs: Date.now() + 3_600_000 + 12_000,
+            renderBody: (duration: string) => `Wait until 17:17:06 (${duration}) before continuing. 1 reset available.`,
+        };
         const screen = await renderScreen(<SessionUsageLimitRecoveryBanner
             testID="recovery" title="Usage limit reached"
             body="Wait until 17:17:06 before continuing. 1 reset available."
-            resetCountdown={{ deadlineMs: deadline, timeLabel: '17:17:06' }} surfaceFocused
+            quotaWait={quotaWait} surfaceFocused
         />);
-        expect(screen.getTextContent()).toContain('17:17:06 (0h 0m 12s) before continuing. 1 reset available.');
+        expect(screen.getTextContent()).toContain('17:17:06 (1h 0m 12s) before continuing. 1 reset available.');
         await act(async () => { vi.advanceTimersByTime(1_000); });
-        expect(screen.getTextContent()).toContain('17:17:06 (0h 0m 11s) before continuing.');
-        await act(async () => { vi.advanceTimersByTime(11_000); });
-        expect(screen.getTextContent()).not.toContain('(0h 0m');
-        await act(async () => { screen.tree.update(<SessionUsageLimitRecoveryBanner
-            testID="recovery" body="Wait until tomorrow before continuing."
-            resetCountdown={{ deadlineMs: Date.now() + 25 * 3_600_000, timeLabel: 'tomorrow' }} surfaceFocused
-        />); });
-        expect(screen.getTextContent()).toContain('tomorrow (25h 0m 0s)');
-        await act(async () => { vi.advanceTimersByTime(1_000); });
-        expect(screen.getTextContent()).toContain('tomorrow (24h 59m 59s)');
+        expect(screen.getTextContent()).toContain('17:17:06 (1h 0m 11s) before continuing.');
+        await act(async () => { vi.advanceTimersByTime(3_611_000); });
+        expect(screen.getTextContent()).toContain('Wait until 17:17:06 before continuing. 1 reset available.');
     });
+
+    it('renders the translated quota wait with live time inputs only while visible', async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(1_700_000_000_000);
+        const appState = createReactNativeAppStateEmitter();
+        restoreAppState = appState.install(AppState);
+        const deadlineMs = Date.now() + 5_000;
+        const quotaWait = { deadlineMs, renderBody: (duration: string) => `At 10:00 (${duration})\n1 credit` };
+        const props = { testID: 'recovery', title: 'Quota exhausted', body: 'At 10:00\n1 credit', quotaWait };
+        const screen = await renderScreen(<SessionUsageLimitRecoveryBanner {...props} surfaceFocused />);
+        expect(screen.getTextContent()).toContain('At 10:00 (5');
+        await act(async () => { vi.advanceTimersByTime(2_000); });
+        expect(screen.getTextContent()).toContain('At 10:00 (3');
+        expect(screen.getTextContent()).toContain('1 credit');
+        await act(async () => { screen.tree.update(<SessionUsageLimitRecoveryBanner {...props} surfaceFocused={false} />); });
+        expect(vi.getTimerCount()).toBe(0);
+        await act(async () => { screen.tree.update(<SessionUsageLimitRecoveryBanner {...props} surfaceFocused />); });
+        await act(async () => { vi.advanceTimersByTime(3_000); });
+        expect(screen.getTextContent()).not.toContain('At 10:00 (');
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     it('updates only the banner leaf and removes its timer when no scheduled retry remains', async () => {
         vi.useFakeTimers();
         vi.setSystemTime(1_700_000_000_000);

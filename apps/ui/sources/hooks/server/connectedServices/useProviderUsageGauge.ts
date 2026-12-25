@@ -70,6 +70,8 @@ export function useProviderUsageGauge(params: Readonly<{
     nativeAccount?: boolean;
     sessionCheckNowSupported?: boolean;
     recoveryCredits?: ConnectedServiceQuotaRecoveryCreditsV1 | null;
+    /** False while the surface is not focused, so a hidden session does not poll for usage. */
+    fetchEnabled?: boolean;
 }>): ProviderUsageGaugeResult {
     const accountProfile = useProfile();
     const requests = React.useMemo(() => [{
@@ -83,7 +85,7 @@ export function useProviderUsageGauge(params: Readonly<{
     const [resolved] = useProviderUsageSources({
         requests,
         connectedServices: accountProfile?.connectedServicesV2 ?? [],
-        fetchEnabled: true,
+        fetchEnabled: params.fetchEnabled !== false,
     });
     const { profileRef, profileKey, quotaDisplaySnapshot, displaySnapshotSource } = resolved;
     const connectedServiceQuotasEnabled = useFeatureEnabled('connectedServices.quotas');

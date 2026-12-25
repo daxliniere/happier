@@ -167,6 +167,14 @@ function createSession(overrides: Readonly<{
   startedBy?: Session['startedBy'];
 }> = {}): Session {
   let metadata: unknown = overrides.metadata ?? {};
+  const messageQueue = overrides.messageQueue ?? new MessageQueue2<EnhancedMode>(() => 'mode');
+  if (!overrides.messageQueue) {
+    // Legacy park/relaunch scenarios script queue reads and observe handback.
+    vi.spyOn(messageQueue, 'size');
+    vi.spyOn(messageQueue, 'waitForMessagesSignal').mockImplementation(waitUntilAborted);
+    vi.spyOn(messageQueue, 'waitForMessagesAndGetAsString');
+    vi.spyOn(messageQueue, 'unshift').mockImplementation(() => {});
+  }
   const fixture = {
     path: overrides.path ?? '/workspace/project',
     client: {
@@ -175,10 +183,7 @@ function createSession(overrides: Readonly<{
       sendSessionEvent: vi.fn(),
       sendClaudeSessionMessage: vi.fn(),
       sendClaudeSessionMessageCommittedExact: vi.fn(async () => {}),
-      sendClaudeSessionMessageCommitted: vi.fn(async () => ({
-        persisted: true,
-        delivered: true,
-      })),
+      sendRecoveredClaudeTranscriptMessages: vi.fn(async () => true),
       getMetadataSnapshot: vi.fn(() => metadata),
       // SessionClient's metadata updater is intentionally untyped at this test boundary.
       updateMetadata: vi.fn(async (updater: (current: any) => any) => {
@@ -227,12 +232,6 @@ function createSession(overrides: Readonly<{
     terminalRuntime: overrides.terminalRuntime ?? null,
     hookSettingsPath: undefined,
     hookPluginDir: null,
-    queue: overrides.messageQueue ?? {
-      size: vi.fn(() => 0),
-      waitForMessagesSignal: vi.fn(waitUntilAborted),
-      waitForMessagesAndGetAsString: vi.fn(),
-      unshift: vi.fn(),
-    },
     getOrCreateHappierMcpBridge: vi.fn(async () => ({ mcpConfigJson: '{}' })),
     addClaudeSessionHookCallback: vi.fn(),
     removeClaudeSessionHookCallback: vi.fn(),
@@ -252,7 +251,7 @@ function createSession(overrides: Readonly<{
     path: fixture.path,
     logPath: '/tmp/claude-unified-launcher.log',
     sessionId: overrides.sessionId === undefined ? 'claude-session-id' : overrides.sessionId,
-    messageQueue: overrides.messageQueue ?? new MessageQueue2<EnhancedMode>(() => 'mode'),
+    messageQueue,
     onModeChange: () => {},
     hookSettingsPath: '/tmp/hooks.json',
     startedBy: overrides.startedBy,
@@ -620,10 +619,10 @@ describe('claudeUnifiedTerminalLauncher', () => {
     );
   });
 
-  it('uses a daemon-requested Herdr provider host even though the controller itself is headless', async () => {
+  it.each(['herdr', 'agent_manager'] as const)('uses a daemon-requested %s provider host even though the controller itself is headless', async (host) => {
     setProcessTty(false);
     const session = createSession({
-      terminalRuntime: { mode: 'plain', requested: 'herdr' },
+      terminalRuntime: { mode: 'plain', requested: host },
     });
     mocks.runClaudeUnifiedTerminalSession.mockResolvedValueOnce(undefined);
 
@@ -637,7 +636,7 @@ describe('claudeUnifiedTerminalLauncher', () => {
 
     expect(mocks.runClaudeUnifiedTerminalSession).toHaveBeenCalledWith(
       expect.objectContaining({
-        initialMode: expect.objectContaining({ claudeUnifiedTerminalHost: 'herdr' }),
+        initialMode: expect.objectContaining({ claudeUnifiedTerminalHost: host }),
       }),
     );
   });
@@ -789,6 +788,37 @@ describe('claudeUnifiedTerminalLauncher', () => {
         claudeUnifiedTerminalHost: 'zellij',
       },
     });
+  });
+
+  it('delivers the explicit initial prompt first and hands only --resume to the provider', async () => {
+    setProcessTty(false);
+    const session = createSession({
+      terminalRuntime: {
+        mode: 'tmux',
+        requested: 'tmux',
+        tmuxTarget: 'happy:unified-window',
+      },
+    });
+    session.initialPrompt = 'fix the tests';
+    session.claudeArgs = ['--resume', '--', 'in the CLI'];
+    mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts: {
+      nextMessage?: () => Promise<{ message: string; mode: EnhancedMode } | null>;
+    }) => {
+      const first = await opts.nextMessage?.();
+      expect(first).toEqual(expect.objectContaining({ message: 'fix the tests in the CLI' }));
+    });
+
+    await claudeUnifiedTerminalLauncher(session, {
+      initialMode: {
+        permissionMode: 'default',
+        claudeUnifiedTerminalEnabled: true,
+        claudeUnifiedTerminalHost: 'zellij',
+      },
+    });
+
+    expect(mocks.runClaudeUnifiedTerminalSession).toHaveBeenCalledWith(
+      expect.objectContaining({ claudeArgs: ['--resume'] }),
+    );
   });
 
   it('uses tmux session metadata as the unified terminal host when runtime flags are absent', async () => {
@@ -1519,14 +1549,14 @@ describe('claudeUnifiedTerminalLauncher', () => {
     setProcessTty(false);
     const session = createSession();
     mocks.runClaudeUnifiedTerminalSession.mockImplementationOnce(async (opts: {
-      onHistoricalMessage?: (message: unknown) => Promise<void>;
+      prepareHistoricalMessages?: (messages: readonly unknown[]) => () => Promise<void>;
     }) => {
-      await opts.onHistoricalMessage?.({
+      await opts.prepareHistoricalMessages?.([{
         type: 'assistant',
         uuid: 'historical-row',
         timestamp: '2026-08-04T10:11:12.345Z',
         message: { role: 'assistant', content: [{ type: 'text', text: 'caught up' }] },
-      });
+      }])();
     });
 
     await claudeUnifiedTerminalLauncher(session, {
@@ -1536,17 +1566,10 @@ describe('claudeUnifiedTerminalLauncher', () => {
       },
     });
 
-    expect(session.client.sendClaudeSessionMessageCommitted).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: 'assistant',
-        uuid: 'historical-row',
-      }),
-      {
-        createdAt: Date.parse('2026-08-04T10:11:12.345Z'),
-        updatedAt: Date.parse('2026-08-04T10:11:12.345Z'),
-        provenance: { kind: 'non_dependent', source: 'history' },
-      },
-    );
+    expect(session.client.sendRecoveredClaudeTranscriptMessages).toHaveBeenCalledWith([{
+      message: expect.objectContaining({ type: 'assistant', uuid: 'historical-row' }),
+      observedAt: Date.parse('2026-08-04T10:11:12.345Z'),
+    }]);
     expect(session.client.sendClaudeSessionMessageCommittedExact).not.toHaveBeenCalled();
   });
 

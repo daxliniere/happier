@@ -1,3 +1,5 @@
+import { showExportSheet } from '@/components/sessions/export/ExportSheet';
+import { getSessionStorageKind } from '@/sync/domains/session/sessionStorageKind';
 import * as React from 'react';
 import { useIsTablet } from '@/utils/platform/responsive';
 import { SessionHeaderTagMenu } from './SessionHeaderTagMenu';
@@ -61,6 +63,7 @@ import {
 import { setSessionAppearanceForServer } from '@/sync/ops/sessionOrganization';
 import type { SessionWorkspacePresentationMetadata } from '@/sync/domains/session/listing/sessionWorkspacePresentation';
 import { createSessionActionDropdownItem } from '@/components/sessions/actions/sessionActionPresentation';
+import { promptToRenameSession } from '@/components/sessions/actions/promptToRenameSession';
 import {
   resolveAttentionStandingFromSessionActionId,
   resolveManualReadStateFromSessionActionId,
@@ -396,6 +399,9 @@ function SessionHeaderActionMenuInner(props: SessionHeaderActionMenuProps) {
     }
 
     out.push(...actionItems);
+    if (getSessionStorageKind(session) === 'persisted') {
+      out.push({ id: 'header.exportTranscript', title: t('transcriptExport.session') });
+    }
     out.push({ id: 'header.reportIssue', title: t('bugReports.reportSession') });
     if (open && !existingActionIds.has(SESSION_COPY_MENU_ITEM_ID)) {
       out.push(createSessionCopyMenuItem({
@@ -469,6 +475,10 @@ function SessionHeaderActionMenuInner(props: SessionHeaderActionMenuProps) {
           return;
         }
         if (props.onSelectExtraItem?.(actionId) === true) return;
+        if (actionId === 'header.exportTranscript') {
+          showExportSheet({ sessionId: props.sessionId, initialScope: 'session' });
+          return;
+        }
         if (actionId === 'header.reportIssue') {
           fireAndForget((async () => {
             const serverId = sessionServerId ?? '';
@@ -553,31 +563,9 @@ function SessionHeaderActionMenuInner(props: SessionHeaderActionMenuProps) {
           return;
         }
         if (actionId === SESSION_ACTION_RENAME_ID) {
-          fireAndForget((async () => {
-            const title = await Modal.prompt(
-              t('sessionInfo.renameSession'),
-              t('sessionInfo.renameSessionSubtitle'),
-              {
-                defaultValue: getSessionName(session),
-                placeholder: t('sessionInfo.renameSessionPlaceholder'),
-                confirmText: t('common.save'),
-                cancelText: t('common.cancel'),
-              },
-            );
-            if (!title?.trim()) return;
-            try {
-              await executeSessionAction({
-                actionId: SESSION_ACTION_RENAME_ID,
-                target: sessionActionTarget,
-                input: { title },
-              });
-            } catch (error) {
-              Modal.alert(
-                t('common.error'),
-                error instanceof Error ? error.message : t('sessionInfo.failedToRenameSession'),
-              );
-            }
-          })(), { tag: 'SessionHeaderActionMenu.execute.sessionRename' });
+          fireAndForget(promptToRenameSession(sessionActionTarget, getSessionName(session)), {
+            tag: 'SessionHeaderActionMenu.execute.sessionRename',
+          });
           return;
         }
         if (actionId === SESSION_ACTION_RESUME_ID) {

@@ -56,6 +56,63 @@ export function isSameAgentStateRequestOccurrence(left: unknown, right: unknown)
         && (expected.source === undefined || request.source === expected.source);
 }
 
+function retainsPermissionGrant(entry: Record<string, unknown>): boolean {
+    const allowedTools = entry.allowedTools ?? entry.allowTools;
+    return entry.decision === 'approved_for_session'
+        || entry.decision === 'approved_execpolicy_amendment'
+        || entry.scope === 'session'
+        || (Array.isArray(allowedTools) && allowedTools.length > 0)
+        || typeof entry.updatedPermissions !== 'undefined';
+}
+
+/**
+ * AgentState travels whole in every update-state packet, so completed requests cannot be an
+ * unbounded log: a long agy session reached the relay's packet limit with ~7,000 approvals and
+ * lost its socket on every write, and a single multi-hour agy turn (steers and wakes never end
+ * it) reached it again with ~3,200. A plain permission decision already published in
+ * `published` is history once it settled before `settledBeforeMs` (the latest turn's end, or
+ * this runner's start) or its tool call closed after it settled (`toolCallClosedAtMs`): readers
+ * need it only while the tool call is live (the UI's permission on a running or not-yet-arrived
+ * tool row, late-response dedupe, pending coverage); a closed call's transcript row carries its
+ * terminal state. A decision this write adds or changes is always delivered first. Kept:
+ * grants that seed later allowlists, response claims, user-action entries (questions and their
+ * delivery state), and any id that is outstanding again.
+ */
+export function retireCompletedRequestHistory(
+    state: AgentState,
+    params: Readonly<{
+        settledBeforeMs: number;
+        published: AgentState | null | undefined;
+        toolCallClosedAtMs?: ReadonlyMap<string, number>;
+    }>,
+): AgentState {
+    const current = state.completedRequests;
+    if (!current) return state;
+    const settledBeforeMs = params.settledBeforeMs;
+    const published = params.published?.completedRequests;
+    let completedRequests: Record<string, AgentStateCompletedEntry> | null = null;
+    for (const [requestId, completed] of Object.entries(current)) {
+        const entry = completed as unknown as Record<string, unknown>;
+        if (!entry || typeof entry !== 'object') continue;
+        const publishedEntry = published?.[requestId];
+        if (publishedEntry !== completed && !deepEqual(publishedEntry, completed)) continue;
+        if (typeof entry.completedAt !== 'number') continue;
+        const toolCallClosedAt = params.toolCallClosedAtMs?.get(requestId);
+        const settledHistory = entry.completedAt < settledBeforeMs
+            || (toolCallClosedAt !== undefined && entry.completedAt <= toolCallClosedAt);
+        if (!settledHistory) continue;
+        if (state.requests?.[requestId] !== undefined) continue;
+        const kind = typeof entry.kind === 'string'
+            ? entry.kind
+            : resolveAgentRequestKind(typeof entry.tool === 'string' ? entry.tool : '');
+        if (kind !== 'permission') continue;
+        if (retainsPermissionGrant(entry) || hasPermissionResponseClaimV1(entry)) continue;
+        completedRequests ??= cloneStringKeyedRecordToNullProto<AgentStateCompletedEntry>(current);
+        delete completedRequests[requestId];
+    }
+    return completedRequests ? { ...state, completedRequests } : state;
+}
+
 export type AgentStateOutstandingRequest = Readonly<{
     requestId: string;
     occurrenceId?: string;

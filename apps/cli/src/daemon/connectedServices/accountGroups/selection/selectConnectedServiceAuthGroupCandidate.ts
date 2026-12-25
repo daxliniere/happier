@@ -3,6 +3,7 @@ import {
   ConnectedServiceAuthGroupPolicyV1Schema,
   isConnectedServiceQuotaObservationFresh,
   isConnectedServiceCredentialHealthStatusUsable,
+  type ConnectedServiceAuthGroupMemberStateV1,
   type ConnectedServiceCredentialHealthStatusV1,
   type ProviderAccountSubscriptionV1,
   type ConnectedServiceAuthGroupPolicyV1 as ProtocolConnectedServiceAuthGroupPolicyV1,
@@ -66,7 +67,7 @@ export type ConnectedServiceAuthGroupQuotaSnapshot = Readonly<{
   creditsAvailable?: boolean;
 }>;
 
-export type ConnectedServiceAuthGroupMemberRuntimeState = Readonly<{
+export type ConnectedServiceAuthGroupMemberRuntimeState = Readonly<Pick<ConnectedServiceAuthGroupMemberStateV1, 'lastObservedPlanType'> & {
   subscription?: ProviderAccountSubscriptionV1;
   credentialHealthStatus?: ConnectedServiceCredentialHealthStatusV1 | null;
   cooldownStartedAtMs?: number | null;
@@ -303,7 +304,7 @@ function elapsedExhaustedMeters(
 ) {
   return (snapshot.meters ?? []).filter((meter) => (
     (isQuotaMeter(meter) || isRateLimitMeter(meter)) && meterIsExhausted(meter)
-    && meter.resetAtMs !== null && meter.resetAtMs <= nowMs
+    && meter.resetAtMs !== null && meter.resetAtMs > snapshot.capturedAtMs && meter.resetAtMs <= nowMs
   ));
 }
 
@@ -794,11 +795,15 @@ export function selectConnectedServiceAuthGroupCandidate(params: Readonly<{
       continue;
     }
     if (!params.allowCurrentProfileRetry && params.activeProfileId === member.profileId) {
-      excluded.push({ profileId: member.profileId, reason: 'current_active' });
+      const retryAtMs = hardLimitRecovery ? resolveQuotaRuntimeExhaustion(effectiveState, params.nowMs)
+        ?? resolveRecentLimiterRetry({ state: effectiveState, policy: params.policy, nowMs: params.nowMs })?.retryAtMs : undefined;
+      excluded.push({ profileId: member.profileId, reason: 'current_active',
+        ...(retryAtMs == null ? {} : { retryAtMs }) });
       decisionTraceCandidates.push({
         profileId: member.profileId,
         decision: 'excluded',
         exclusionReason: 'current_active',
+        ...(retryAtMs == null ? {} : { retryAtMs }),
         quotaEvidence,
       });
       continue;

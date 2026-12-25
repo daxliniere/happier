@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
 
-import { filterSessionListItemsForHeaderControls } from './sessionListFilters';
+import { filterSessionListItemsForHeaderControls, matchesSessionListSearchQuery } from './sessionListFilters';
 
 function sessionItem(
     id: string,
@@ -153,6 +153,29 @@ describe('filterSessionListItemsForHeaderControls', () => {
         expect(result.map((item) => item.type === 'session' ? item.session.id : item.title)).toEqual([
             'Active',
             'cmabc123XYZ',
+        ]);
+    });
+
+    it('includes only the project and parent folder of a matching row', () => {
+        const project = (title: string) => ({ type: 'header', headerKind: 'project', title } as const);
+        const folder = (title: string, depth: number) => ({ type: 'header', headerKind: 'folder', title, depth } as const);
+        const row = (id: string, name: string, folderDepth: number) => ({
+            ...sessionItem(id, { name, path: '/repo', host: 'host' }), folderDepth,
+        });
+
+        expect(filterSessionListItemsForHeaderControls([
+            activeHeader,
+            project('Unrelated project'),
+            row('unrelated', 'Other work', 0),
+            project('Matching project'),
+            folder('Parent folder', 0),
+            folder('Unrelated child', 1),
+            row('child', 'Draft notes', 2),
+            row('parent', 'Install guide', 1),
+        ], {
+            searchQuery: 'guide', selectedTags: [], sessionTags: {}, searchableTextBySessionKey: {},
+        }).map((item) => item.type === 'session' ? item.session.id : item.title)).toEqual([
+            'Active', 'Matching project', 'Parent folder', 'parent',
         ]);
     });
 
@@ -485,6 +508,19 @@ describe('filterSessionListItemsForHeaderControls', () => {
             'Docs',
             'guide',
         ]);
+    });
+});
+
+describe('matchesSessionListSearchQuery', () => {
+    it.each([
+        ['', true],
+        ['notes RELEASE', true],
+        ['"release notes"', true],
+        ['"notes release"', false],
+        ['release -draft', false],
+        ['release -invoice', true],
+    ])('applies the session list query syntax to other rows for %s', (query, expected) => {
+        expect(matchesSessionListSearchQuery('Draft release notes', query)).toBe(expected);
     });
 });
 

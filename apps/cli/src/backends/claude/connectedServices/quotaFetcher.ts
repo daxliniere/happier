@@ -753,7 +753,7 @@ export function createClaudeSubscriptionQuotaFetcher(params?: Readonly<{
   return {
     serviceId: 'claude-subscription',
     nativeUsageProviderId: 'claude',
-    readNativeCredentialForUsage: disablePrivateEndpoint ? undefined : createClaudeNativeQuotaCredentialReader(params?.env ?? process.env, fetchProfileContext),
+    readRequestedNativeCredentialForUsage: disablePrivateEndpoint ? undefined : createClaudeNativeQuotaCredentialReader(params?.env ?? process.env, fetchProfileContext),
     pollPolicy: {
       minPollIntervalMs: 30 * 60_000,
       retryAfterBackoffMinMs: 15 * 60_000,

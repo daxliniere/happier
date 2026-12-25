@@ -50,6 +50,7 @@ export type CodexAppServerSessionControlsSnapshot = Readonly<{
     currentModeId: string | null;
     availableModels: SessionModelOption[];
     modelsObserved: boolean;
+    configuredModelId?: string;
     currentModelId: string | null;
     modelFallback: ReturnType<typeof resolveUnavailableSessionModel>;
     configOptions: SessionConfigOption[];
@@ -106,8 +107,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function readListPage(value: unknown): { entries: unknown[]; nextCursor: string | null } | null {
     // Codex app-server responses are usually list-like objects with `data`/`items`, but some
-    // call sites may accidentally pass the JSON-RPC envelope (result wrapper). Be liberal in
-    // what we accept so model-scoped options aren't dropped on cold start.
+    // call sites may pass the JSON-RPC envelope (result wrapper).
     let current: unknown = value;
     for (let depth = 0; depth < 3; depth += 1) {
         if (Array.isArray(current)) return { entries: current, nextCursor: null };
@@ -125,7 +125,11 @@ function readListEntries(value: unknown): unknown[] | null {
     return readListPage(value)?.entries ?? null;
 }
 
-async function readCompleteModelList(client: JsonRpcClient, includeHidden = false): Promise<unknown[] | null> {
+/** Read every page. `complete` is false when a repeated cursor stops paging early; the pages read so far are kept. */
+async function readModelList(
+    client: JsonRpcClient,
+    includeHidden = false,
+): Promise<{ entries: unknown[]; complete: boolean } | null> {
     const entries: unknown[] = [];
     const cursors = new Set<string>();
     let cursor: string | null = null;
@@ -135,14 +139,12 @@ async function readCompleteModelList(client: JsonRpcClient, includeHidden = fals
             ...(cursor ? { cursor } : {}),
         }));
         if (!page) return null;
+        if (page.nextCursor && cursors.has(page.nextCursor)) return { entries, complete: false };
         entries.push(...page.entries);
         cursor = page.nextCursor;
-        if (cursor) {
-            if (cursors.has(cursor)) return null;
-            cursors.add(cursor);
-        }
+        if (cursor) cursors.add(cursor);
     } while (cursor);
-    return entries;
+    return { entries, complete: true };
 }
 
 function normalizeReasoningEffortLabel(value: string): string {
@@ -434,6 +436,7 @@ export function resolveCodexAppServerCollaborationModeSelection(params: Readonly
 export async function readCodexAppServerSessionControls(params: Readonly<{
     client: JsonRpcClient;
     authMethod?: string | null;
+    configuredModelCwd?: string;
     currentModeId?: string | null;
     currentModelId?: string | null;
     currentReasoningEffort?: string | null;
@@ -441,12 +444,18 @@ export async function readCodexAppServerSessionControls(params: Readonly<{
 }>): Promise<CodexAppServerSessionControlsSnapshot> {
     // Best-effort: Codex app-server endpoints can be feature-gated or versioned. If one endpoint is
     // unavailable, still return whatever we can (most importantly the model list + options).
-    const [modesSettled, modelsSettled] = await Promise.allSettled([
+    const [modesSettled, modelsSettled, configSettled] = await Promise.allSettled([
         params.client.request('collaborationMode/list', {}),
-        readCompleteModelList(params.client),
+        readModelList(params.client),
+        params.configuredModelCwd !== undefined
+            ? params.client.request('config/read', { cwd: params.configuredModelCwd, includeLayers: false })
+            : undefined,
     ]);
     const modesResponse = modesSettled.status === 'fulfilled' ? modesSettled.value : null;
-    const modelsResponse = modelsSettled.status === 'fulfilled' ? modelsSettled.value : null;
+    const modelList = modelsSettled.status === 'fulfilled' ? modelsSettled.value : null;
+    const modelsResponse = modelList?.entries ?? null;
+    const configResponse = configSettled.status === 'fulfilled' ? asRecord(configSettled.value) : null;
+    const configuredModelId = normalizeString(asRecord(configResponse?.config)?.model);
 
     const availableModesWithMasks = normalizeCollaborationModeMasks(modesResponse);
     const availableModes = availableModesWithMasks.map(({ id, name, description }) => ({
@@ -467,8 +476,8 @@ export async function readCodexAppServerSessionControls(params: Readonly<{
     const availableModels = modelMasks.map(({ isDefault, ...entry }) => entry);
     // Observed: the provider answered with a usable catalog (valid entries are kept, malformed ones dropped).
     const modelsObserved = modelsResponse !== null && (modelsResponse.length === 0 || availableModels.length > 0);
-    // Complete: no entry was dropped, so a requested model missing from the list is genuinely unavailable.
-    const modelsComplete = modelsResponse !== null && modelsResponse.length === availableModels.length;
+    // Complete: every page was read and no entry was dropped, so a requested model missing from the list is genuinely unavailable.
+    const modelsComplete = modelList?.complete === true && modelList.entries.length === availableModels.length;
     const offeredDefault = modelMasks.find((entry) => entry.isDefault)?.id ?? availableModels[0]?.id ?? null;
     let modelFallback = resolveUnavailableSessionModel({
         requestedModelId: params.currentModelId,
@@ -478,23 +487,26 @@ export async function readCodexAppServerSessionControls(params: Readonly<{
     if (modelFallback) {
         // A usable model can be omitted from the picker. Confirm membership against the full list
         // before substituting, while keeping fallback choices in the visible catalog.
-        const fullList = await readCompleteModelList(params.client, true).catch(() => null);
-        const fullModelMasks = normalizeSessionModelMasks({ value: fullList, currentModelId: params.currentModelId ?? null });
+        const fullList = await readModelList(params.client, true).catch(() => null);
+        const fullModelMasks = normalizeSessionModelMasks({ value: fullList?.entries, currentModelId: params.currentModelId ?? null });
         const requestedModelId = modelFallback.requestedModelId;
-        if (!fullList
-            || fullList.length !== fullModelMasks.length
+        if (!fullList?.complete
+            || fullList.entries.length !== fullModelMasks.length
             || fullModelMasks.some((model) => model.id === requestedModelId)) {
             modelFallback = null;
         }
     }
     const currentModelId = modelFallback?.modelId
         ?? (params.currentModelId === 'default' ? offeredDefault : params.currentModelId ?? offeredDefault);
+    // The picker can show a partial list, but only a complete one can justify warning about the configured model.
+    const catalogComplete = modelsObserved && modelsComplete;
 
     return {
         availableModes,
         currentModeId,
         availableModels,
         modelsObserved,
+        ...(configuredModelId && catalogComplete ? { configuredModelId } : {}),
         currentModelId,
         modelFallback,
         configOptions: [],

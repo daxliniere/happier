@@ -5,12 +5,13 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { validateReleaseOverrideReason } from './validate-release-dispatch.mjs';
 
 const RESULT_VALUES = new Set(['success', 'accepted', 'pending', 'failed', 'skipped']);
 const TOP_LEVEL_KEYS = new Set(['operationId', 'run', 'channel', 'sourceSha', 'requestedSurfaces', 'surfaces']);
 const REQUESTED_SURFACE_KEYS = new Set(['id', 'requested', 'required', 'evidence']);
 const OBSERVED_SURFACE_KEYS = new Set(['id', 'result', 'identity', 'recoveryHint']);
-const RUN_KEYS = new Set(['id', 'url', 'name']);
+const RUN_KEYS = new Set(['id', 'url', 'name', 'controlSha', 'ciRunId', 'ciWaiver']);
 const SURFACE_EVIDENCE_VALUES = new Set(['verified', 'accepted']);
 const OPERATION_ID_PATTERN = /^rel_[A-Za-z0-9_-]{8,80}$/u;
 
@@ -66,9 +67,34 @@ function normalizeOperationId(value) {
   return operationId;
 }
 
+/** @param {Record<string, unknown>} value */
+export function normalizeReleaseExecution(value) {
+  const controlSha = requireTrimmedString(value.controlSha, 'run.controlSha');
+  if (!/^[0-9a-f]{40}$/u.test(controlSha)) throw new Error('[release] run execution requires an exact control SHA');
+  if (value.ciWaiver !== undefined) {
+    if (!isRecord(value.ciWaiver) || value.ciWaiver.status !== 'WAIVED' || value.ciRunId !== undefined
+        || typeof value.ciWaiver.reason !== 'string') {
+      throw new Error('[release] run CI waiver must record WAIVED and a reason in place of a CI run ID');
+    }
+    return { controlSha, ciWaiver: { status: 'WAIVED', reason: validateReleaseOverrideReason(value.ciWaiver.reason, true) } };
+  }
+  const ciRunId = requireTrimmedString(value.ciRunId, 'run.ciRunId');
+  if (!/^[1-9][0-9]*$/u.test(ciRunId)) {
+    throw new Error('[release] run execution requires an exact control SHA and CI run ID');
+  }
+  return { controlSha, ciRunId };
+}
+
 /** @param {unknown} value @param {string | undefined} operationId */
 function normalizeRun(value, operationId) {
-  if (!isRecord(value)) throw new Error('[release] run must be a GitHub Actions run object');
+  if (!isRecord(value)) throw new Error('[release] run must be an origin object');
+  if (value.origin === 'local') {
+    rejectUnknownKeys(value, new Set(['origin', 'name', 'controlSha', 'ciRunId', 'ciWaiver']), 'run');
+    if (!operationId || value.name !== operationId) {
+      throw new Error('[release] local run must identify its operation');
+    }
+    return { origin: 'local', name: operationId, ...normalizeReleaseExecution(value) };
+  }
   rejectUnknownKeys(value, RUN_KEYS, 'run');
   if (!Number.isSafeInteger(value.id) || value.id < 1) {
     throw new Error('[release] run.id must be a positive safe integer');
@@ -94,7 +120,9 @@ function normalizeRun(value, operationId) {
   if (operationId && !name.includes(operationId)) {
     throw new Error('[release] run.name must contain operationId when an operation is supplied');
   }
-  return { id: value.id, url, name };
+  if (value.controlSha === undefined && value.ciRunId === undefined && value.ciWaiver === undefined) return { id: value.id, url, name };
+  if (!operationId) throw new Error('[release] hosted run execution must identify its operation');
+  return { id: value.id, url, name, ...normalizeReleaseExecution(value) };
 }
 
 /**
@@ -272,8 +300,9 @@ function deriveSurfaceState(requested, observed) {
 /**
  * @param {RequestedSurface[]} requestedSurfaces
  * @param {Map<string, ObservedSurface>} observedSurfaces
+ * @param {readonly string[]} nonBlockingSurfaceIds
  */
-function projectSurfaces(requestedSurfaces, observedSurfaces) {
+function projectSurfaces(requestedSurfaces, observedSurfaces, nonBlockingSurfaceIds) {
   let hasSelectedFailure = false;
   let hasPartial = false;
   let hasPublished = false;
@@ -297,13 +326,15 @@ function projectSurfaces(requestedSurfaces, observedSurfaces) {
         projected.recoveryHint = cloneBoundedMetadata(observed.recoveryHint, `surfaces.${requested.id}.recoveryHint`);
       }
     }
-    if (requested.requested && state === 'failed') {
+    // The channel owner may make an optional surface informational without hiding its result.
+    const blocking = requested.required || !nonBlockingSurfaceIds.includes(requested.id);
+    if (blocking && requested.requested && state === 'failed') {
       hasSelectedFailure = true;
     }
     if (requested.requested && state === 'published') {
       hasPublished = true;
     }
-    if (requested.requested && (state === 'partial' || (!requested.required && state === 'failed'))) {
+    if (blocking && requested.requested && (state === 'partial' || (!requested.required && state === 'failed'))) {
       hasPartial = true;
     }
     return projected;
@@ -320,8 +351,9 @@ function projectSurfaces(requestedSurfaces, observedSurfaces) {
  * and output order follows that catalog exactly.
  *
  * @param {unknown} value
+ * @param {{ nonBlockingSurfaceIds?: readonly string[], verificationRisks?: Record<string, boolean> }} [options]
  */
-export function summarizeReleaseStatus(value) {
+export function summarizeReleaseStatus(value, { nonBlockingSurfaceIds = [], verificationRisks } = {}) {
   if (!isRecord(value)) throw new Error('[release] input must be a JSON object');
   rejectUnknownKeys(value, TOP_LEVEL_KEYS, 'input');
   const operationId = normalizeOperationId(value.operationId);
@@ -331,7 +363,7 @@ export function summarizeReleaseStatus(value) {
   const requestedSurfaces = parseRequestedSurfaces(value.requestedSurfaces);
   const declaredIds = new Set(requestedSurfaces.map((surface) => surface.id));
   const observedSurfaces = parseObservedSurfaces(value.surfaces, declaredIds);
-  const projection = projectSurfaces(requestedSurfaces, observedSurfaces);
+  const projection = projectSurfaces(requestedSurfaces, observedSurfaces, nonBlockingSurfaceIds);
 
   return {
     schemaVersion: 1,
@@ -342,7 +374,38 @@ export function summarizeReleaseStatus(value) {
     sourceSha,
     surfaces: projection.surfaces,
     terminal: projection.terminal,
+    ...(verificationRisks && { verificationRisks }),
   };
+}
+
+// The released hmaint v1 parser accepts at most 32 surfaces. The checkpoint
+// and coordinator summary retain the full graph, including build fan-out.
+const PUBLIC_STATUS_SURFACE_LIMIT = 32;
+
+export function projectPublicReleaseStatus({ schemaVersion, kind, operationId, run, channel, sourceSha, surfaces, terminal }) {
+  const { id, url, name } = run;
+  const priority = (surface) => {
+    if (surface.result === 'failed' || surface.recoveryHint || surface.id === 'npm:publish' || surface.id.startsWith('terminal:')) return 0;
+    if (surface.id.startsWith('deploy:') || (surface.result === 'pending' && surface.identity?.hostedRun)) return 1;
+    return /^(build|sign|finalize|prepare)(-|$)/u.test(surface.id.split(':')[1] ?? '') ? 3 : 2;
+  };
+  const visible = surfaces.length > PUBLIC_STATUS_SURFACE_LIMIT
+    ? surfaces.toSorted((left, right) => priority(left) - priority(right)).slice(0, PUBLIC_STATUS_SURFACE_LIMIT)
+    : surfaces;
+  return { schemaVersion, kind, ...(operationId && { operationId }), run: { id, url, name }, channel, sourceSha, surfaces: visible, terminal };
+}
+
+export function renderHostedReleaseSummary(status) {
+  const { surfaces, run } = status;
+  const lines = run.ciWaiver ? ['- Exact-SHA CI evidence: **WAIVED**', `- Reason: ${run.ciWaiver.reason}`] : [];
+  const npm = surfaces.find(({ id }) => id === 'npm:publish');
+  if (npm?.result === 'pending' && npm.identity?.hostedRun?.url) lines.push(`npm pending ${npm.identity.hostedRun.url}`);
+  const hosted = surfaces.filter((surface) => surface.identity?.hostedRun?.url);
+  for (const [url, group] of Map.groupBy(hosted, (surface) => surface.identity.hostedRun.url)) {
+    const results = group.map(({ id, result }) => `${id} (${result})`).join(', ');
+    lines.push(`- [Hosted run](${url}) — ${results}`);
+  }
+  return lines.length ? lines.join('\n') + '\n' : '';
 }
 
 /** @param {string} inputPath */

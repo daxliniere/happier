@@ -33,13 +33,14 @@ function readCodexRateLimitMeter(rawSnapshot: unknown, key: 'primary' | 'seconda
 
 function isCodexRateLimitMeterExhausted(meter: Record<string, unknown> | null): boolean {
   const usedPercent = readFiniteNumber(meter?.usedPercent ?? meter?.used_percent ?? meter?.utilizationPct ?? meter?.utilization_pct);
-  if (usedPercent !== null && usedPercent >= 100) return true;
   const status = readString(meter?.status)?.toLowerCase();
-  return status === 'exhausted' || status === 'limited' || status === 'rate_limited';
+  return (usedPercent !== null && usedPercent >= 100)
+    || status === 'exhausted' || status === 'limited' || status === 'rate_limited';
 }
 
 export function isCodexRateLimitSnapshotExhausted(rawSnapshot: unknown): boolean {
-  return (['primary', 'secondary'] as const).some((key) => isCodexRateLimitMeterExhausted(readCodexRateLimitMeter(rawSnapshot, key)));
+  return (['primary', 'secondary'] as const)
+    .some((key) => isCodexRateLimitMeterExhausted(readCodexRateLimitMeter(rawSnapshot, key)));
 }
 
 function readRelativeResetSeconds(meter: Record<string, unknown> | null): number | null {
@@ -59,13 +60,16 @@ function readCodexRateLimitMeterResetAtMs(meter: Record<string, unknown> | null,
   return relativeSeconds !== null ? Math.trunc(nowMs + relativeSeconds * 1000) : null;
 }
 
-export function readCodexRateLimitRecoveryResetAtMs(rawSnapshot: unknown, nowMs: number = Date.now()): number | null {
-  const resets = (['primary', 'secondary'] as const)
-    .map((key) => readCodexRateLimitMeter(rawSnapshot, key))
-    .filter(isCodexRateLimitMeterExhausted)
-    .map((meter) => readCodexRateLimitMeterResetAtMs(meter, nowMs));
-  if (resets.length === 0 || resets.some((value) => value === null)) return null;
-  return Math.max(...resets.filter((value): value is number => value !== null));
+export function readLatestExhaustedCodexRateLimitResetAtMs(rawSnapshot: unknown, nowMs: number = Date.now()): number | null {
+  let latestResetAtMs: number | null = null;
+  for (const key of ['primary', 'secondary'] as const) {
+    const meter = readCodexRateLimitMeter(rawSnapshot, key);
+    if (!isCodexRateLimitMeterExhausted(meter)) continue;
+    const resetAtMs = readCodexRateLimitMeterResetAtMs(meter, nowMs);
+    if (resetAtMs === null) return null;
+    latestResetAtMs = latestResetAtMs === null ? resetAtMs : Math.max(latestResetAtMs, resetAtMs);
+  }
+  return latestResetAtMs;
 }
 
 export function readCodexRateLimitPlanType(rawSnapshot: unknown): string | null {

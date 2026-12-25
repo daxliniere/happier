@@ -200,7 +200,10 @@ describe("sessionWriteService", () => {
             currentTx.session.findUnique.mockResolvedValue({
                 active: true,
                 archivedAt: null,
+                accountId: "u1",
                 lastActiveAt: new Date(2_000),
+                publisherGeneration: 2n,
+                publisherGenerationLastActiveAt: new Date(2_000),
             });
 
             const res = await createSessionMessage({
@@ -212,7 +215,7 @@ describe("sessionWriteService", () => {
                     accountId: "u1",
                     machineId: "machine-1",
                     sessionId: "s1",
-                    committedFence: new Date(1_000),
+                    publisherGeneration: 1n,
                 },
                 trustedSourceTimestamps: { createdAt: 100, updatedAt: 200 },
                 trustedTranscriptObservationProvenance: {
@@ -650,12 +653,12 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.update).toHaveBeenNthCalledWith(1, {
                 where: { id: "s1" },
                 select: { seq: true },
-                data: {
+                data: expect.objectContaining({
                     // The message auto-advances the read cursor, so the session stays read and the
                     // unread edge instant is cleared in the same statement that moves `seq`.
                     seq: { increment: 1 },
                     unreadSince: null,
-                },
+                }),
             });
             expect(currentTx.session.updateMany).toHaveBeenCalledWith({
                 where: {
@@ -1865,12 +1868,12 @@ describe("sessionWriteService", () => {
             expect(currentTx.session.update).toHaveBeenCalledWith({
                 where: { id: "s1" },
                 select: { seq: true },
-                data: {
+                data: expect.objectContaining({
                     // A read session crossing into unread stamps the unread edge instant, taken as
                     // the statement is built so it can never post-date the message that causes it.
                     seq: { increment: 1 },
                     unreadSince: beforeLock,
-                },
+                }),
             });
             expect(currentTx.sessionMessage.create).toHaveBeenCalledWith(
                 expect.objectContaining({

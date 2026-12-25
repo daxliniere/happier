@@ -114,6 +114,7 @@ describe('ApprovalPromptCard', () => {
 
     it('opens the originating transcript tool when a location is available', async () => {
         routerPushSpy.mockClear();
+        const { ApprovalPromptCard } = await import('./ApprovalPromptCard');
 
         const screen = await renderScreen(
             <ApprovalPromptCard
