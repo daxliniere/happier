@@ -3,6 +3,7 @@ import type { ThemeProfilesLocalStateV1 } from '@/theme/profiles/themeProfileTyp
 import { applyThemeProfilesFromUi } from './settingsWriters';
 import { loadPendingAccountSettingsState } from '../domains/state/accountSettingsPersistence';
 import React from 'react';
+import { withoutPendingRemovals } from '@/sync/domains/pending/pendingTranscriptProjection';
 import type { SessionMessagesTailBoundary } from '@/sync/runtime/sessionMessagesTailDiscontinuity';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -978,7 +979,7 @@ function resolveSessionHasUnreadForHooks(
 export function useSessionPendingMessages(
   sessionId: string
 ): { messages: PendingMessage[]; discarded: DiscardedPendingMessage[]; isLoaded: boolean } {
-  return getStorage()(
+  const pending = getStorage()(
     useShallow((state) => {
       const pending = state.sessionPending[sessionId];
       return {
@@ -987,6 +988,10 @@ export function useSessionPendingMessages(
         isLoaded: pending?.isLoaded ?? false,
       };
     })
+  );
+  return React.useMemo(
+    () => ({ ...pending, messages: withoutPendingRemovals(pending.messages) }),
+    [pending],
   );
 }
 

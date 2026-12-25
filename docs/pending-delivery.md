@@ -183,6 +183,14 @@ Pending freshness. The committed twin alone cannot authorize row removal: a
 snapshot may legitimately retain it. Local-outbox reconciliation and repeated
 message side effects keep their existing owners; this recovery adds no polling.
 
+Deleting a pending message is durable on the deleting client. The removal is recorded
+as a `cancel` row in the local outbox before the `DELETE` is sent, including for rows
+already queued on the server, and the message leaves the UI immediately. When the
+server cannot be reached, automatic retries and the next reconnect replay the
+`DELETE`; exhausted retries keep the message hidden. Only a server refusal brings it
+back. A deletion cannot recall a message the server delivers before the client
+reconnects.
+
 The pending snapshot owner coalesces the complete read and reconciliation while
 the session's Pending version, transcript, decryption context, and captured
 transport lifetime remain unchanged. A newer receipt, transcript update, or local

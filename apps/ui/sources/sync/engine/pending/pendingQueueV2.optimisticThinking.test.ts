@@ -610,7 +610,7 @@ describe('pendingQueueV2 optimistic thinking', () => {
         }]);
     });
 
-    it('keeps exact-scope cancellation visible when refresh wins before persistence and DELETE fails', async () => {
+    it('keeps exact-scope cancellation custody when refresh wins before persistence and DELETE is offline', async () => {
         const sessionId = 's_test_delete_during_encryption_failure';
         const localId = 'encrypting-delete-failure-local';
         storage.getState().applySessions([buildSession({ sessionId })]);
@@ -648,7 +648,6 @@ describe('pendingQueueV2 optimistic thinking', () => {
         });
         await encryptionStartedGate;
         const cancellation = deletePendingMessageV2({ sessionId, pendingId: localId, request });
-        const cancellationSettled = cancellation.catch(() => undefined);
 
         await fetchAndApplyPendingMessagesV2({
             sessionId,
@@ -661,7 +660,7 @@ describe('pendingQueueV2 optimistic thinking', () => {
 
         releaseEncryption();
         await enqueue;
-        await cancellationSettled;
+        await expect(cancellation).resolves.toBeUndefined();
 
         expect(projectionDuringCancellation).toEqual([
             expect.objectContaining({
@@ -670,7 +669,6 @@ describe('pendingQueueV2 optimistic thinking', () => {
                 pendingOutboxOperation: 'cancel',
             }),
         ]);
-        await expect(cancellation).rejects.toThrow('Failed to fetch');
         expect((await loadPendingOutboxForSession(sessionId, testOutboxScope))).toEqual([
             expect.objectContaining({ localId, operation: 'cancel' }),
         ]);
@@ -679,9 +677,9 @@ describe('pendingQueueV2 optimistic thinking', () => {
                 localId,
                 source: 'local_outbound',
                 pendingOutboxOperation: 'cancel',
-                sendState: 'failed',
             }),
         ]);
+        expect(storage.getState().sessionPending[sessionId]?.messages[0]?.sendState).not.toBe('failed');
     });
 
     it('restores a fully mapped snapshot row when a concurrent DELETE fails', async () => {

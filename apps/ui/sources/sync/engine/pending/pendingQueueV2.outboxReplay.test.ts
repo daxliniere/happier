@@ -1243,11 +1243,15 @@ describe('pendingQueueV2 durable outbox', () => {
         });
         await deleteStartedGate;
         releasePost();
-        await enqueue;
+        // The acknowledged enqueue also honours the recorded removal, so it settles with the DELETE.
+        await vi.waitFor(() => expect(storage.getState().sessionPending[sessionId]?.messages).toEqual([
+            expect.objectContaining({ localId, pendingDeliveryStatus: 'external_handoff' }),
+        ]));
         releaseDelete();
-        await deletion;
+        await Promise.all([enqueue, deletion]);
 
-        expect(storage.getState().sessionPending[sessionId]?.messages).toEqual([
+        const messages = storage.getState().sessionPending[sessionId]?.messages;
+        expect(messages).toEqual([
             expect.objectContaining({
                 localId,
                 source: 'server_pending',
@@ -1257,6 +1261,8 @@ describe('pendingQueueV2 durable outbox', () => {
                 rawRecord: canonicalRawRecord,
             }),
         ]);
+        expect(messages?.[0]?.pendingOutboxOperation).toBeUndefined();
+        expect(await loadPendingOutboxForSession(sessionId, targetScope)).toEqual([]);
     });
 
     it('preserves confirmed external-handoff custody when cancel races a replay POST acknowledgement', async () => {
