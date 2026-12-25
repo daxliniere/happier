@@ -233,6 +233,24 @@ describe('executeSessionBulkAction', () => {
         expect(result.succeeded.map((entry) => entry.target.sessionId)).toEqual(['active', 'inactive']);
     });
 
+    it('counts an accepted stop that is still shutting down as succeeded, like the single-session stop', async () => {
+        const result = await executeSessionBulkAction({
+            action: { id: SESSION_BULK_ACTION_IDS.stop },
+            targets: [target({ key: 'server-a:pending', sessionId: 'pending', active: true })],
+            context: {
+                stopSession: async () => ({
+                    success: false,
+                    message: 'Stop requested; waiting for the session to become inactive',
+                    code: 'session_stop_requested',
+                    recovery: 'wait_for_inactive' as const,
+                }),
+            },
+        });
+
+        expect(result.failed).toEqual([]);
+        expect(result.succeeded.map((entry) => entry.target.sessionId)).toEqual(['pending']);
+    });
+
     it('preserves actionable unavailable-control recovery in bulk results', async () => {
         const result = await executeSessionBulkAction({
             action: { id: SESSION_BULK_ACTION_IDS.stop },

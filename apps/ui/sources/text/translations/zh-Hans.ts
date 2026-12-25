@@ -6612,6 +6612,8 @@ export const zhHans: TranslationStructure = {
     workspaceIconSizeHint: '建议使用 256 × 256 像素的正方形图片。必要时会自动缩小图片。',
     workspaceIconUploadFailed: '上传失败',
     workspaceIconNotFound: '无法在此工作区内读取该图像。',
+    stopAllSessions: '全部停止',
+    stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `要停止 ${project} 中的 ${count} 个活动会话吗？`,
     deleteWorkspace: "删除工作区",
     deleteWorkspacePromptTitle: "删除工作区",
     deleteWorkspacePromptDescription: "这会移除空工作区保存的名称、颜色、文件夹和排序。",

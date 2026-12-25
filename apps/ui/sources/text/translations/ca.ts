@@ -6450,6 +6450,8 @@ deps: {
         workspaceIconSizeHint: 'Recomanat: una imatge quadrada de 256 × 256 px. Les imatges es redimensionen quan cal perquè hi càpiguen.',
         workspaceIconUploadFailed: 'Ha fallat la pujada',
         workspaceIconNotFound: 'No s’ha pogut llegir aquesta imatge dins d’aquest espai de treball.',
+        stopAllSessions: 'Atura-ho tot',
+        stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Vols aturar ${count} ${plural({ count, singular: 'sessió activa', plural: 'sessions actives' })} a ${project}?`,
         deleteWorkspace: "Suprimeix l'espai de treball",
         deleteWorkspacePromptTitle: "Suprimeix l'espai de treball",
         deleteWorkspacePromptDescription: "Això elimina el nom, el color, les carpetes i l’ordre desats de l’espai de treball buit.",

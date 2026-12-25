@@ -6830,6 +6830,8 @@ export const pl: TranslationStructure = {
     workspaceIconSizeHint: 'Zalecane: kwadratowy obraz 256 × 256 px. W razie potrzeby obrazy są zmniejszane.',
     workspaceIconUploadFailed: 'Przesyłanie nie powiodło się',
     workspaceIconNotFound: 'Nie można odczytać tego obrazu w tym obszarze roboczym.',
+    stopAllSessions: 'Zatrzymaj wszystkie',
+    stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Zatrzymać ${count} ${plural({ count, one: 'aktywną sesję', few: 'aktywne sesje', many: 'aktywnych sesji' })} w ${project}?`,
     deleteWorkspace: "Usuń przestrzeń roboczą",
     deleteWorkspacePromptTitle: "Usuń przestrzeń roboczą",
     deleteWorkspacePromptDescription: "Spowoduje to usunięcie zapisanej nazwy, koloru, folderów i kolejności pustej przestrzeni roboczej.",

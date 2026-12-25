@@ -44,6 +44,7 @@ const reorderSessionOrganizationSpy = vi.hoisted(() => vi.fn(async () => undefin
 const upsertSessionFolderSpy = vi.hoisted(() => vi.fn(async () => undefined));
 const deleteSessionFolderSpy = vi.hoisted(() => vi.fn(async () => undefined));
 const routerPushSpy = vi.hoisted(() => vi.fn());
+const sessionStopSpy = vi.hoisted(() => vi.fn(async (_sessionId: string, _opts?: unknown) => ({ success: true })));
 
 let foldersFeatureEnabled = true;
 let sessionFolderViewModeV1: 'off' | 'tree' = 'tree';
@@ -220,6 +221,12 @@ vi.mock('@/sync/ops/sessionOrganization', () => ({
     setSessionPin: vi.fn(async () => undefined),
     setSessionTagLabels: vi.fn(async () => undefined),
     upsertSessionFolder: upsertSessionFolderSpy,
+}));
+
+// Stopping crosses the machine RPC boundary; everything above it stays real.
+vi.mock('@/sync/ops/sessions', async (importOriginal) => ({
+    ...await importOriginal<typeof import('@/sync/ops/sessions')>(),
+    sessionStopWithServerScope: sessionStopSpy,
 }));
 
 vi.mock('@/components/account/RecoveryKeyReminderBanner', () => ({
@@ -453,6 +460,7 @@ describe('SessionsList session folders shell', () => {
         upsertSessionFolderSpy.mockClear();
         deleteSessionFolderSpy.mockClear();
         routerPushSpy.mockClear();
+        sessionStopSpy.mockClear();
         resetFolderData();
         standardCleanup();
     });
@@ -484,6 +492,38 @@ describe('SessionsList session folders shell', () => {
 
         expect(menuItemsFor('add-folder')).toBe(workspaceItems);
         expect(menuItemsFor('add-subfolder')).toBe(folderItems);
+    });
+
+    it('stops every active session under a collapsed project header, and nothing outside it', async () => {
+        const [activeHeader, projectHeader, folderHeader, folderSession, rootSession] = mockVisibleSessionListViewData;
+        const otherGroupKey = 'server:server_a:active:project:project_b';
+        const projectB = { ...projectHeader, title: '~/other', groupKey: otherGroupKey, workspaceKey: 'project_b', section: 'active' };
+        mockVisibleSessionListViewData = [
+            activeHeader,
+            { ...projectHeader, section: 'active' },
+            folderHeader,
+            { ...folderSession, section: 'active' },
+            { ...rootSession, section: 'active' },
+            projectB,
+            { ...rootSession, section: 'active', groupKey: otherGroupKey, session: { ...sessionB, id: 'sess_other' } },
+            { type: 'header', title: 'Inactive', headerKind: 'inactive', groupKey: 'inactive', serverId: 'server_a' },
+            { ...projectHeader, section: 'inactive' },
+            { ...rootSession, section: 'inactive', session: { ...sessionB, id: 'sess_stopped', active: false } },
+        ];
+        collapsedGroupKeysV1 = { [`${projectGroupKey}@active`]: true };
+        const screen = await renderSessionsList();
+        const stopMenus = screen.findAllByType('DropdownMenu' as React.ElementType)
+            .filter((menu) => menu.props.items?.some((item: { id?: string }) => item.id === 'stop-all'));
+        // One per active project header; the inactive header for the same project has none.
+        expect(stopMenus).toHaveLength(2);
+
+        await act(async () => { await stopMenus[0]?.props.onSelect('stop-all'); });
+        expect(modalConfirmSpy).toHaveBeenCalledTimes(1);
+        expect(sessionStopSpy).not.toHaveBeenCalled();
+
+        modalConfirmSpy.mockResolvedValue(true);
+        await act(async () => { await stopMenus[0]?.props.onSelect('stop-all'); });
+        expect(sessionStopSpy.mock.calls.map(([sessionId]) => sessionId).sort()).toEqual(['sess_a', 'sess_b']);
     });
 
     it('starts a folder-scoped session with a fresh explicit draft identity', async () => {

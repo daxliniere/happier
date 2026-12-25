@@ -5732,6 +5732,8 @@ export const ru: TranslationStructure = {
     workspaceIconSizeHint: 'Рекомендуется квадратное изображение 256 × 256 пикселей. При необходимости изображения уменьшаются.',
     workspaceIconUploadFailed: 'Не удалось загрузить',
     workspaceIconNotFound: 'Не удалось прочитать это изображение внутри рабочего пространства.',
+    stopAllSessions: 'Остановить все',
+    stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Остановить ${count} ${plural({ count, one: 'активную сессию', few: 'активные сессии', many: 'активных сессий' })} в ${project}?`,
     deleteWorkspace: "Удалить рабочую область",
     deleteWorkspacePromptTitle: "Удалить рабочую область",
     deleteWorkspacePromptDescription: "Это удалит сохранённое название, цвет, папки и порядок пустой рабочей области.",

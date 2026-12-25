@@ -6475,6 +6475,8 @@ export const en = {
         workspaceIconSizeHint: 'Recommended: a square image, 256 × 256 px. Images are resized when needed to fit.',
         workspaceIconUploadFailed: 'Upload failed',
         workspaceIconNotFound: 'That image could not be read inside this workspace.',
+        stopAllSessions: 'Stop all',
+        stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Stop ${count} active ${plural({ count, singular: 'session', plural: 'sessions' })} in ${project}?`,
         deleteWorkspace: "Delete workspace",
         deleteWorkspacePromptTitle: "Delete workspace",
         deleteWorkspacePromptDescription: "This removes the empty workspace's saved name, color, folders, and ordering.",

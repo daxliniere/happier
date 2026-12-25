@@ -154,6 +154,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     onSetWorkspaceIcon?: (workspaceKey: string, patch: WorkspaceIconPatch, opts?: Readonly<{ serverId?: string | null }>) => Promise<void>;
     onCreateSession: () => void;
     onAddFolder?: () => void | Promise<void>;
+    /** Offered only on the project's header in the Active section. */
+    onStopAllSessions?: (item: Extract<SessionListViewItem, { type: 'header' }>) => void | Promise<void>;
     onDeleteWorkspace?: (item: Extract<SessionListViewItem, { type: 'header' }>) => void | Promise<void>;
     collapsed: boolean;
     onToggleCollapse: () => void;
@@ -193,6 +195,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     const actionIconColor = theme.colors.text.secondary;
     const canCreateSession = typeof onCreateSession === 'function' && Boolean(item.workspaceScopeHint);
     const canAddFolder = typeof onAddFolder === 'function';
+    const canStopAll = item.section === 'active' && typeof props.onStopAllSessions === 'function';
     const workspaceServerId = item.workspaceScopeHint?.serverId ?? item.serverId ?? null;
     const canSetColor = typeof onSetWorkspaceColor === 'function' && Boolean(workspaceKey);
     const workspaceIconPath = item.workspaceIconPath ?? null;
@@ -256,6 +259,13 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                 icon: <Icon name="arrow-clockwise" size={16} color={actionIconColor} />,
             });
         }
+        if (canStopAll) {
+            items.push({
+                id: 'stop-all',
+                title: t('sessionsList.stopAllSessions'),
+                icon: <Icon name="stop-circle" size={16} color={actionIconColor} />,
+            });
+        }
         items.push({
             id: 'delete-workspace',
             title: t('sessionsList.deleteWorkspace'),
@@ -269,6 +279,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         canAddFolder,
         canSetColor,
         canSetIcon,
+        canStopAll,
         customColorPickerLoading,
         customColors,
         props.onMoveUp,
@@ -327,6 +338,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
             props.onMoveDown?.();
         } else if (itemId === 'reset') {
             onResetWorkspaceName(workspaceKey);
+        } else if (itemId === 'stop-all') {
+            await props.onStopAllSessions?.(item);
         } else if (itemId === 'delete-workspace') {
             await props.onDeleteWorkspace?.(item);
         }
@@ -347,6 +360,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         uploadedWorkspaceIcon,
         props.onMoveUp,
         props.onMoveDown,
+        props.onStopAllSessions,
         props.onDeleteWorkspace,
     ]);
 
