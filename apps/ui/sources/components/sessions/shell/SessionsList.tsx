@@ -156,6 +156,7 @@ import {
     useSessionListSelectionController,
 } from './selection/SessionListSelectionContext';
 import { buildSessionBulkActionTargetFromSessionItem } from './selection/buildSessionBulkActionTarget';
+import { listActiveProjectSessionItems, stopActiveProjectSessions } from './stopActiveProjectSessions';
 import {
     buildSessionListSelectionScopeKey,
     readSessionListSelectionKeysFromVisibleEntries,
@@ -1433,6 +1434,42 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         hideInactiveSessions,
     ]);
 
+    // Read at press time, like the workspace membership above, so list refreshes keep each header's menu.
+    const stopAllSourceRef = React.useRef({ items: selectionScopeListItems, rowPresentationSettings, context: sessionListBulkActionContext });
+    stopAllSourceRef.current = { items: selectionScopeListItems, rowPresentationSettings, context: sessionListBulkActionContext };
+    const handleStopAllProjectSessions = React.useCallback(async (item: Extract<SessionListViewItem, { type: 'header' }>) => {
+        const source = stopAllSourceRef.current;
+        await stopActiveProjectSessions({
+            targets: listActiveProjectSessionItems(source.items ?? EMPTY_SESSION_LIST_VIEW_ITEMS, item).map((row) => (
+                buildSessionBulkActionTargetFromSessionItem(row as SessionListSessionItem, source.rowPresentationSettings)
+            )),
+            context: source.context,
+            confirmStop: (count) => Modal.confirm(
+                t('sessionsList.stopAllSessions'),
+                t('sessionsList.stopAllSessionsConfirm', { count, project: item.workspaceLabel || item.title }),
+                {
+                    confirmText: t('sessionsList.stopAllSessions'),
+                    cancelText: t('common.cancel'),
+                    destructive: true,
+                },
+            ),
+            reportFailure: (result) => {
+                const reasons = new Set(result.failed.map((entry) => entry.reason).filter(Boolean));
+                Modal.alert(
+                    t('sessionInfo.failedToStopSession'),
+                    [
+                        t('sessionsList.selectionResult', {
+                            succeeded: result.succeeded.length,
+                            failed: result.failed.length,
+                            skipped: result.skipped.length,
+                        }),
+                        ...reasons,
+                    ].join('\n\n'),
+                );
+            },
+        });
+    }, []);
+
     const handleRequestBulkMoveToFolder = React.useCallback(async (targets: readonly SessionBulkActionTarget[]) => {
         if (!folderActionsEnabled) return null;
         if (targets.length === 0) return null;
@@ -2023,6 +2060,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                         onResetWorkspaceName={handleResetWorkspaceName}
                         onSetWorkspaceColor={setWorkspaceColor}
                         onSetWorkspaceIcon={setWorkspaceIcon}
+                        onStopAllSessions={handleStopAllProjectSessions}
                         onDeleteWorkspace={handleDeleteWorkspace}
                         onCreateSession={() => handleCreateSessionFromProject(item)}
                         onAddFolder={folderActionsEnabled && resolveDurableWorkspaceRefForSessionListHeader(item)
@@ -2077,6 +2115,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         handleCreateSessionFromFolder,
         handleDeleteSessionFolder,
         handleDeleteWorkspace,
+        handleStopAllProjectSessions,
         handleA11yDragStart,
         handleA11yFolderHeaderTreeDropResult,
         handleFocusSessionFolder,

@@ -3,6 +3,7 @@ import { resolveSessionArchiveServerId } from '@/sync/domains/session/listing/se
 import {
     archiveSessionWithPendingState,
     isSessionArchivePending,
+    isStopAcceptedAndPending,
     resolveSessionStopFailureMessage,
 } from '@/components/sessions/sessionStopArchiveFlow';
 
@@ -354,7 +355,8 @@ async function executeStopAction(params: Readonly<{
                 });
             }
             const result = await stopSession(target);
-            if (result.success) return createTargetResult(target, 'succeeded');
+            // A runner can accept a stop but cannot prove its own exit; that is not a failed stop.
+            if (result.success || isStopAcceptedAndPending(result)) return createTargetResult(target, 'succeeded');
             return createTargetResult(target, 'failed', {
                 reasonCode: result.code,
                 reason: resolveSessionStopFailureMessage(result, DEFAULT_STOP_ERROR_MESSAGE),

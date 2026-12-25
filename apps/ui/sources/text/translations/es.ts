@@ -6812,6 +6812,8 @@ export const es: TranslationStructure = {
     workspaceIconSizeHint: 'Recomendado: una imagen cuadrada de 256 × 256 px. Las imágenes se redimensionan cuando hace falta para que quepan.',
     workspaceIconUploadFailed: 'Error al subir',
     workspaceIconNotFound: 'No se pudo leer esa imagen dentro de este espacio de trabajo.',
+    stopAllSessions: 'Detener todo',
+    stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `¿Detener ${count} ${plural({ count, singular: 'sesión activa', plural: 'sesiones activas' })} en ${project}?`,
     deleteWorkspace: "Eliminar espacio de trabajo",
     deleteWorkspacePromptTitle: "Eliminar espacio de trabajo",
     deleteWorkspacePromptDescription: "Esto elimina el nombre, el color, las carpetas y el orden guardados del espacio de trabajo vacío.",
