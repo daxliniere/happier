@@ -5845,6 +5845,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         workspaceIconSizeHint: '建議使用 256 × 256 像素的正方形圖片。必要時會自動縮小圖片。',
         workspaceIconUploadFailed: '上傳失敗',
         workspaceIconNotFound: '無法在此工作區內讀取該圖片。',
+        stopAllSessions: '全部停止',
+        stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `要停止 ${project} 中的 ${count} 個使用中工作階段嗎？`,
         deleteWorkspace: "刪除工作區",
         deleteWorkspacePromptTitle: "刪除工作區",
         deleteWorkspacePromptDescription: "這會移除空工作區儲存的名稱、顏色、資料夾和排序。",

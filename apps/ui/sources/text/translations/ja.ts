@@ -7085,6 +7085,8 @@ localTailscale: {
     workspaceIconSizeHint: '256 × 256 px の正方形の画像を推奨します。必要に応じて画像は縮小されます。',
     workspaceIconUploadFailed: 'アップロードに失敗しました',
     workspaceIconNotFound: 'このワークスペース内でその画像を読み取れませんでした。',
+    stopAllSessions: 'すべて停止',
+    stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `${project} のアクティブなセッション ${count} 件を停止しますか？`,
     deleteWorkspace: "ワークスペースを削除",
     deleteWorkspacePromptTitle: "ワークスペースを削除",
     deleteWorkspacePromptDescription: "空のワークスペースに保存された名前、色、フォルダー、並び順を削除します。",
