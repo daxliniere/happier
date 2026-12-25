@@ -989,10 +989,8 @@ export function useSessionPendingMessages(
       };
     })
   );
-  return React.useMemo(
-    () => ({ ...pending, messages: withoutPendingRemovals(pending.messages) }),
-    [pending],
-  );
+  const messages = React.useMemo(() => withoutPendingRemovals(pending.messages), [pending.messages]);
+  return React.useMemo(() => ({ ...pending, messages }), [messages, pending]);
 }
 
 export function useSessionReviewCommentsDrafts(sessionId: string): ReviewCommentDraft[] {
