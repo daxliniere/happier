@@ -202,6 +202,7 @@ describe('Appearance settings theme preference', () => {
         expect(lightDropdown).toBeUndefined();
         expect(darkDropdown).toBeUndefined();
         expect(currentThemeDropdown?.props.selectedId).toBe('light');
+        expect(currentThemeDropdown?.props.itemTrigger.chevronPlacement).toBe('start');
         expect(currentThemeDropdown?.props.items.map((item: any) => item.id)).toEqual([
             'adaptive',
             'light',

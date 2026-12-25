@@ -112,6 +112,11 @@ export type DropdownMenuItemTriggerConfig = Readonly<{
      */
     subtitleFormatter?: (selectedItem: DropdownMenuItem | null) => React.ReactNode;
     /**
+     * Which side of the right-side `detail` the open/close chevron sits on. Defaults to `end`.
+     * Use `start` when other controls follow the trigger and a trailing chevron would read as one of them.
+     */
+    chevronPlacement?: 'start' | 'end';
+    /**
      * Pass-through props for the underlying `Item` trigger (excluding computed fields).
      */
     itemProps?: Partial<
@@ -409,6 +414,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
                         detailColor: theme.colors.text.secondary,
                         chevronColor: theme.colors.text.secondary,
                         detailDensity: resolvedTriggerDensity,
+                        chevronPlacement: cfg.chevronPlacement,
                     })}
                     onPress={toggle}
                     showChevron={false}
