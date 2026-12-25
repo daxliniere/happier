@@ -136,6 +136,7 @@ import {
 import {
     assertSafePendingIdPathSegment,
     listPendingOutboxSessionIds,
+    loadPendingOutbox,
 } from './domains/state/pendingOutboxPersistence';
 import {
     deletePersistedSessionViewport,
@@ -194,13 +195,9 @@ export type LoadTargetWindowMessagesResult = Readonly<{
 }>;
 
 function isRetryableTargetWindowLoadError(error: unknown): boolean {
-    if (error instanceof SessionMessagePageDecryptionError || isTransientConnectivityError(error) || isSocketIoAckTimeoutError(error)) {
-        return true;
-    }
-    // React Native's fetch boundary uses this exact TypeError before endpoint
-    // supervision can turn later attempts into a named connectivity timeout.
-    return error instanceof TypeError
-        && error.message.trim().toLowerCase() === 'network request failed';
+    return error instanceof SessionMessagePageDecryptionError
+        || isTransientConnectivityError(error)
+        || isSocketIoAckTimeoutError(error);
 }
 
 import { createSyncGenerationGuard } from './domains/scope/syncGenerationGuard';
@@ -227,6 +224,7 @@ import {
 } from '@/sync/engine/sessions/taskLifecycle';
 import { initializeTracking, tracking, trackLogout } from '@/track';
 import { applyCrashReportsOptOut } from '@/utils/system/sentry';
+import { TokenStorage } from '@/auth/storage/tokenStorage';
 import { parseToken } from '@/utils/auth/parseToken';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { invokeTauri, isTauriDesktop } from '@/utils/platform/tauri';
@@ -238,6 +236,8 @@ import {
     areServerProfileIdentifiersEquivalent,
     getServerProfileById,
     getServerProfileLegacyServerIds,
+    listServerProfiles,
+    resolveServerProfileScopeIdForIdentifier,
 } from './domains/server/serverProfiles';
 import { migratePendingSetupIntentScopes } from './domains/pending/pendingSetupIntent';
 import { migratePendingTerminalConnectScopes } from './domains/pending/pendingTerminalConnect';
@@ -385,7 +385,10 @@ import {
     createSessionRequestWithServerScope,
     resolveSessionRequestForServerAccountScope,
 } from '@/sync/runtime/orchestration/serverScopedRpc/createSessionRequestWithServerScope';
-import { resolveServerScopedSessionContext } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerScopedSessionContext';
+import {
+    resolveServerScopedSessionContext,
+    type ResolvedServerSessionRpcContext,
+} from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerScopedSessionContext';
 import { prepareScopedPendingSessionEncryption } from '@/sync/runtime/orchestration/serverScopedRpc/resolveScopedPendingSessionEncryption';
 import { getServerFeaturesSnapshot } from '@/sync/api/capabilities/serverFeaturesClient';
 import { sessionRpcWithPreferredSessionScope } from '@/sync/runtime/orchestration/serverScopedRpc/sessionRpcWithPreferredSessionScope';
@@ -491,6 +494,7 @@ import {
     markPendingDeliveryHandledV2,
     sendPendingDeliveryAsNewV2,
     reorderPendingMessagesV2,
+    markPendingOutboxRetriesExhausted,
     replayPersistedPendingOutboxForSession,
     retryPendingOutboxOperationV2,
     restoreDiscardedPendingMessageV2,
@@ -3270,16 +3274,16 @@ class Sync {
             this.pendingOutboxOperationRetryTimers.delete(key);
         };
 
-        // Automatic outbox retries never give up silently: exhaustion keeps the durable row and
-        // exposes a typed failed send/cancellation state for explicit recovery.
-        const markSendFailed = async (): Promise<void> => {
-            await setPendingMessageSendState(params.sessionId, params.localId, 'failed', params.outboxScope);
+        // Giving up keeps the durable row and exposes a typed failed send for explicit recovery. A
+        // removal is marked failed only by the pending queue, when the server refuses it.
+        const giveUp = async (): Promise<void> => {
+            await markPendingOutboxRetriesExhausted(params.sessionId, params.localId, params.outboxScope);
         };
 
         const scheduleRetryWithBackoff = async (attempt: number): Promise<void> => {
             const nextAttempt = attempt + 1;
             if (nextAttempt >= 6) {
-                await markSendFailed();
+                await giveUp();
                 clearRetry();
                 return;
             }
@@ -3293,9 +3297,13 @@ class Sync {
 
         const run = async (attempt: number): Promise<void> => {
             try {
-                const request = await resolveSessionRequestForServerAccountScope({
-                    scope: params.outboxScope,
-                    activeRequest: this.createSessionRequest(params.sessionId),
+                // A stalled write would hold this retry slot and the session's commit order forever.
+                const request = createPendingQueueRequest({
+                    writeTimeoutMs: readServerFetchWriteTimeoutMs(),
+                    request: await resolveSessionRequestForServerAccountScope({
+                        scope: params.outboxScope,
+                        activeRequest: this.createSessionRequest(params.sessionId),
+                    }),
                 });
                 const wireMode = resolvePendingInputServerWireMode(await getServerFeaturesSnapshot({
                     serverId: params.outboxScope.serverId,
@@ -3319,14 +3327,14 @@ class Sync {
                 }
                 await scheduleRetryWithBackoff(attempt);
             } catch (error) {
-                if (error instanceof PendingOutboxSessionNotHydratedError) {
+                if (error instanceof PendingOutboxSessionNotHydratedError || isTransientConnectivityError(error)) {
                     await scheduleRetryWithBackoff(attempt);
                     return;
                 }
                 if (isTerminalAuthError(error)) {
-                    recordTerminalAuthSyncError(error);
+                    recordTerminalAuthSyncError(error, { serverId: params.outboxScope.serverId });
                 }
-                await markSendFailed();
+                await giveUp();
                 clearRetry();
             }
         };
@@ -3874,6 +3882,40 @@ class Sync {
         );
     };
 
+    /**
+     * A message can be deleted in a session on a server that is not active, and stays hidden until
+     * its DELETE lands. Resume those deletes too; sends on other servers keep their existing owners.
+     */
+    private rearmPendingRemovalsForOtherServers = async (): Promise<void> => {
+        const activeServerId = getActiveServerSnapshot().serverId;
+        for (const profile of listServerProfiles()) {
+            if (areServerProfileIdentifiersEquivalent(profile.id, activeServerId)) continue;
+            try {
+                const serverId = resolveServerProfileScopeIdForIdentifier(profile.id);
+                const credentials = await TokenStorage.getCredentialsForServerUrl(profile.serverUrl, { serverId });
+                const outboxScope = credentials
+                    ? createServerAccountScope(serverId, parseToken(credentials.token))
+                    : null;
+                if (!outboxScope) continue;
+                for (const [sessionId, rows] of Object.entries(await loadPendingOutbox(outboxScope))) {
+                    for (const row of rows) {
+                        if (row.operation !== 'cancel') continue;
+                        const identity = { sessionId, localId: row.localId, outboxScope };
+                        // A refused delete is already shown as failed and waits for the user, as on the active server.
+                        const refused = storage.getState().sessionPending[sessionId]?.messages?.some((message) =>
+                            message.sendState === 'failed' && isPendingOutboxProjectionForIdentity(message, identity)
+                        );
+                        if (refused) continue;
+                        this.schedulePendingOutboxOperationRetry(identity);
+                    }
+                }
+            } catch (error) {
+                // One unreadable server must not stop the others; the next lifecycle edge retries it.
+                log.log(`[pendingOutbox] could not resume deletes for another server: ${error instanceof Error ? error.name : 'unknown'}`);
+            }
+        }
+    };
+
     async enqueuePendingMessage(
         sessionId: string,
         text: string,
@@ -3973,12 +4015,19 @@ class Sync {
     }
 
     async deletePendingMessage(sessionId: string, pendingId: string): Promise<void> {
-        const ownerContext = await this.resolvePendingQueueOwnerContext(sessionId);
+        // Resolve only the route: another server's crypto context is fetched from that server, and
+        // a delete must not need it while offline.
+        const { context, outboxScope } = await this.resolvePendingQueueOwnerRoute(sessionId);
         await deletePendingMessageV2({
             sessionId,
             pendingId,
-            request: ownerContext.request,
-            outboxScope: ownerContext.outboxScope,
+            request: context.scope === 'active'
+                ? this.resolveActivePendingQueueOwnerContext(sessionId, outboxScope).request
+                : this.createScopedPendingQueueRequest(context, readServerFetchWriteTimeoutMs()),
+            outboxScope,
+            onRemovalDeferred: ({ localId }) => {
+                this.schedulePendingOutboxOperationRetry({ sessionId, localId, outboxScope });
+            },
         });
     }
 
@@ -4691,6 +4740,21 @@ class Sync {
         return context;
     }
 
+    private createScopedPendingQueueRequest(
+        context: Extract<ResolvedServerSessionRpcContext, { scope: 'scoped' }>,
+        writeTimeoutMs: number,
+    ) {
+        return createPendingQueueRequest({
+            writeTimeoutMs,
+            request: createSessionRequestForResolvedServerScope({
+                context,
+                activeRequest: async () => {
+                    throw new Error('Pending queue owner unexpectedly resolved through the active request');
+                },
+            }),
+        });
+    }
+
     private async resolvePendingQueueOwnerContext(
         sessionId: string,
         expectedActiveScope?: ServerAccountScope,
@@ -4730,15 +4794,7 @@ class Sync {
             return {
                 outboxScope: route.outboxScope,
                 isCurrent: () => this.isPendingQueueOwnerScopeCurrent(sessionId, route.outboxScope),
-                request: createPendingQueueRequest({
-                    writeTimeoutMs,
-                    request: createSessionRequestForResolvedServerScope({
-                        context,
-                        activeRequest: async () => {
-                            throw new Error('Pending queue owner unexpectedly resolved through the active request');
-                        },
-                    }),
-                }),
+                request: this.createScopedPendingQueueRequest(context, writeTimeoutMs),
                 enqueueEncryption: ownerEncryption,
                 readEncryption: ownerEncryption,
             };
@@ -4910,6 +4966,7 @@ class Sync {
                       }
 
                       if (reason !== 'changes-catch-up') {
+                          fireAndForget(this.rearmPendingRemovalsForOtherServers(), { tag: 'Sync.rearmPendingRemovalsForOtherServers' });
                           await this.rearmPendingOutboxForActiveScope();
                           if (!shouldContinue()) {
                               return;
@@ -5044,6 +5101,7 @@ class Sync {
 
               await this.refreshSessionDraftRepositoryForSync();
 
+              fireAndForget(this.rearmPendingRemovalsForOtherServers(), { tag: 'Sync.rearmPendingRemovalsForOtherServers' });
               await this.rearmPendingOutboxForActiveScope();
 
               const importedPinnedSessionIds = this.consumeBootstrapLegacyOrganizationImportedPinnedSessionIds();

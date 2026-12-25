@@ -1216,6 +1216,178 @@ describe('sync.sendMessage optimistic thinking', () => {
         }
     });
 
+    it.each(['active', 'other server'] as const)(
+        'keeps a message deleted offline out of the queue until reconnecting finishes the delete (%s)',
+        async (owner) => {
+            const sessionId = `offline-delete-${owner === 'active' ? 'active' : 'scoped'}`;
+            const localId = 'offline-delete-local';
+            const profile = owner === 'active'
+                ? null
+                : upsertServerProfile({ serverUrl: 'https://offline-delete.example.test', name: 'Offline delete' });
+            const outboxScope = profile
+                ? { serverId: profile.id, accountId: 'offline-delete-account' }
+                : { serverId: getActiveServerSnapshot().serverId, accountId: 'sync-test-account' };
+            storage.getState().applySessions([{
+                ...createSession({ sessionId }),
+                ...(profile ? { serverId: profile.id } : {}),
+                encryptionMode: 'plain',
+            }]);
+            storage.getState().upsertPendingMessage(sessionId, {
+                id: localId, localId, createdAt: 1, updatedAt: 1,
+                source: 'server_pending', deliveryStatus: 'accepted', pendingDeliveryStatus: 'server_queued',
+                text: 'delete me', rawRecord: { role: 'user', content: { type: 'text', text: 'delete me' }, meta: {} },
+            });
+            vi.spyOn(TokenStorage, 'getCredentialsForServerUrl').mockResolvedValue({
+                token: tokenForSub(outboxScope.accountId),
+                secret: Buffer.from(new Uint8Array(32).fill(5)).toString('base64url'),
+            });
+            let online = false;
+            const deletes: string[] = [];
+            const respond = async (path: string, method: string | undefined): Promise<Response> => {
+                if (!online) throw new TypeError('Failed to fetch');
+                if (method === 'DELETE') deletes.push(path);
+                return new Response(null, { status: 204 });
+            };
+            vi.spyOn(apiSocket, 'request').mockImplementation(async (path, init) => respond(path, init?.method));
+            runtimeFetchWithServerReachabilityMock.mockImplementation(
+                async (request: { url: string; init?: RequestInit }) => respond(request.url, request.init?.method),
+            );
+            const { sync } = await import('./sync');
+            const hook = await renderHook(() => useSessionPendingMessages(sessionId));
+            expect(hook.getCurrent().messages).toHaveLength(1);
+
+            usePendingSchedulerFakeTimers();
+            try {
+                await act(async () => { await sync.deletePendingMessage(sessionId, localId); });
+                expect(hook.getCurrent().messages).toEqual([]);
+
+                // Stay offline until every automatic attempt has been spent.
+                await act(async () => {
+                    for (let attempt = 0; attempt < 7; attempt += 1) {
+                        await vi.advanceTimersByTimeAsync(31_000);
+                        await flushPendingOutboxRetryMicrotasks();
+                    }
+                });
+                expect(hook.getCurrent().messages).toEqual([]);
+                expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([
+                    expect.objectContaining({ localId, operation: 'cancel' }),
+                ]);
+
+                online = true;
+                await act(async () => {
+                    // The step every reconnect, foreground and bootstrap runs, whichever server is active.
+                    const lifecycle = sync as unknown as {
+                        rearmPendingOutboxForActiveScope: () => Promise<void>;
+                        rearmPendingRemovalsForOtherServers: () => Promise<void>;
+                    };
+                    await lifecycle.rearmPendingOutboxForActiveScope();
+                    await lifecycle.rearmPendingRemovalsForOtherServers();
+                    await flushPendingOutboxRetryMicrotasks();
+                    await vi.advanceTimersByTimeAsync(1_000);
+                    await flushPendingOutboxRetryMicrotasks();
+                });
+                expect(deletes).toEqual([expect.stringMatching(new RegExp(`/v2/sessions/${sessionId}/pending/${localId}$`))]);
+                expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([]);
+                expect(hook.getCurrent().messages).toEqual([]);
+            } finally {
+                vi.useRealTimers();
+            }
+        },
+    );
+
+    it.each([
+        { outcome: 'refuses the delete', status: 500 },
+        { outcome: 'rejects the sign-in', status: 401 },
+    ])('keeps the result with the server that owns the message when it $outcome', async ({ status }) => {
+        usePendingSchedulerFakeTimers();
+        try {
+            const sessionId = `other-server-delete-${status}`;
+            const localId = 'other-server-delete-local';
+            const profile = upsertServerProfile({ serverUrl: `https://delete-${status}.example.test`, name: `Delete ${status}` });
+            const outboxScope = { serverId: profile.id, accountId: `delete-${status}-account` };
+            storage.getState().applySessions([{ ...createSession({ sessionId }), serverId: profile.id, encryptionMode: 'plain' }]);
+            storage.getState().upsertPendingMessage(sessionId, {
+                id: localId, localId, createdAt: 1, updatedAt: 1,
+                source: 'server_pending', deliveryStatus: 'accepted', pendingDeliveryStatus: 'server_queued',
+                pendingOutboxScope: outboxScope, pendingOutboxOperation: 'cancel',
+                text: 'delete me', rawRecord: { role: 'user', content: { type: 'text', text: 'delete me' }, meta: {} },
+            });
+            await savePendingOutboxMessage(pendingOutboxFixture({ sessionId, localId, text: '', operation: 'cancel' }), outboxScope);
+            vi.spyOn(TokenStorage, 'getCredentialsForServerUrl').mockResolvedValue({
+                token: tokenForSub(outboxScope.accountId),
+                secret: Buffer.from(new Uint8Array(32).fill(7)).toString('base64url'),
+            });
+            let deletes = 0;
+            runtimeFetchWithServerReachabilityMock.mockImplementation(async (request: { init?: RequestInit }) => {
+                if (request.init?.method !== 'DELETE') return Response.json(buildServerFeaturesResponse());
+                deletes += 1;
+                return new Response(null, { status });
+            });
+            storage.getState().setSyncError(null);
+            const { sync } = await import('./sync');
+            const reconnect = async (): Promise<void> => {
+                await (sync as unknown as {
+                    rearmPendingRemovalsForOtherServers: () => Promise<void>;
+                }).rearmPendingRemovalsForOtherServers();
+                await vi.advanceTimersByTimeAsync(1_000);
+                await flushPendingOutboxRetryMicrotasks();
+            };
+
+            await reconnect();
+            expect(deletes).toBe(1);
+            if (status === 401) {
+                expect(storage.getState().syncError).toMatchObject({ kind: 'auth', serverId: profile.id });
+                return;
+            }
+            expect(storage.getState().sessionPending[sessionId]?.messages).toEqual([
+                expect.objectContaining({ localId, sendState: 'failed' }),
+            ]);
+            // The refusal is already on screen, so reconnecting again must not repeat the request.
+            await reconnect();
+            expect(deletes).toBe(1);
+        } finally {
+            storage.getState().setSyncError(null);
+            vi.useRealTimers();
+        }
+    });
+
+    it('abandons a stalled replayed delete so it cannot block later attempts', async () => {
+        usePendingSchedulerFakeTimers();
+        try {
+            const sessionId = 'stalled-delete-session';
+            const localId = 'stalled-delete-local';
+            const profile = upsertServerProfile({ serverUrl: 'https://stalled-delete.example.test', name: 'Stalled delete' });
+            const outboxScope = { serverId: profile.id, accountId: 'stalled-delete-account' };
+            storage.getState().applySessions([{ ...createSession({ sessionId }), encryptionMode: 'plain' }]);
+            await savePendingOutboxMessage(pendingOutboxFixture({ sessionId, localId, text: 'x', operation: 'cancel' }), outboxScope);
+            vi.spyOn(TokenStorage, 'getCredentialsForServerUrl').mockResolvedValue({
+                token: tokenForSub(outboxScope.accountId),
+                secret: Buffer.from(new Uint8Array(32).fill(6)).toString('base64url'),
+            });
+            let deletes = 0;
+            runtimeFetchWithServerReachabilityMock.mockImplementation(async (request: { init?: RequestInit }) => {
+                if (request.init?.method !== 'DELETE') return Response.json(buildServerFeaturesResponse());
+                deletes += 1;
+                if (deletes > 1) return new Response(null, { status: 204 });
+                // A connection that accepts the request and never answers.
+                return await new Promise<Response>((_resolve, reject) => {
+                    request.init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+                });
+            });
+            const { sync } = await import('./sync');
+            sync.schedulePendingOutboxOperationRetry({ sessionId, localId, outboxScope });
+            // Long enough for the default two-minute write timeout and the backoff after it.
+            for (let step = 0; step < 6; step += 1) {
+                await vi.advanceTimersByTimeAsync(31_000);
+                await flushPendingOutboxRetryMicrotasks();
+            }
+            expect(deletes).toBe(2);
+            expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it('replays identical scoped cancellations independently through the real Sync scheduler', async () => {
         usePendingSchedulerFakeTimers();
         try {

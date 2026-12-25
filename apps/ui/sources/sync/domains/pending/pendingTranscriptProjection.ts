@@ -8,6 +8,23 @@ export function shouldPreservePendingProjectionAfterCommittedUserLocalId(
 }
 
 /**
+ * Rows the user has not deleted. A requested removal stays in the store until the server confirms
+ * it, because that row is its retry custody, but the user is done with the message: it leaves every
+ * pending view at once and returns only if the removal definitively fails. Provider-owned handoffs
+ * stay visible because deleting one does not withdraw it. Returns the same array when nothing is
+ * being removed.
+ */
+export function withoutPendingRemovals(messages: PendingMessage[]): PendingMessage[] {
+    const isBeingRemoved = (message: PendingMessage): boolean =>
+        message.pendingOutboxOperation === 'cancel'
+        && message.sendState !== 'failed'
+        && message.pendingDeliveryStatus !== 'external_handoff';
+    return messages.some(isBeingRemoved)
+        ? messages.filter((message) => !isBeingRemoved(message))
+        : messages;
+}
+
+/**
  * The pending → committed CROSSOVER, resolved once.
  *
  * One user utterance can be described by two rows at the same tail slot: the `pending-queue` row

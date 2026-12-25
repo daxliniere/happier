@@ -1243,11 +1243,15 @@ describe('pendingQueueV2 durable outbox', () => {
         });
         await deleteStartedGate;
         releasePost();
-        await enqueue;
+        // The acknowledged enqueue also honours the recorded removal, so it settles with the DELETE.
+        await vi.waitFor(() => expect(storage.getState().sessionPending[sessionId]?.messages).toEqual([
+            expect.objectContaining({ localId, pendingDeliveryStatus: 'external_handoff' }),
+        ]));
         releaseDelete();
-        await deletion;
+        await Promise.all([enqueue, deletion]);
 
-        expect(storage.getState().sessionPending[sessionId]?.messages).toEqual([
+        const messages = storage.getState().sessionPending[sessionId]?.messages;
+        expect(messages).toEqual([
             expect.objectContaining({
                 localId,
                 source: 'server_pending',
@@ -1257,6 +1261,8 @@ describe('pendingQueueV2 durable outbox', () => {
                 rawRecord: canonicalRawRecord,
             }),
         ]);
+        expect(messages?.[0]?.pendingOutboxOperation).toBeUndefined();
+        expect(await loadPendingOutboxForSession(sessionId, targetScope)).toEqual([]);
     });
 
     it('preserves confirmed external-handoff custody when cancel races a replay POST acknowledgement', async () => {
@@ -2335,6 +2341,17 @@ describe('pendingQueueV2 durable outbox', () => {
             pendingOutboxScope: targetScope, text: 'canonical delete target', rawRecord,
         });
         let requestCalled = false;
+
+        // The quarantined record occupies this identity's custody, so an offline delete cannot be
+        // kept. It must fail visibly rather than hide a message that nothing would ever delete.
+        await expect(deletePendingMessageV2({
+            sessionId,
+            pendingId: localId,
+            outboxScope: targetScope,
+            request: async () => { throw new TypeError('Failed to fetch'); },
+        })).rejects.toThrow('Failed to fetch');
+        expect(storage.getState().sessionPending[sessionId]?.messages.find((message) => message.id === canonicalId)
+            ?.pendingOutboxOperation).toBeUndefined();
 
         await deletePendingMessageV2({
             sessionId,
