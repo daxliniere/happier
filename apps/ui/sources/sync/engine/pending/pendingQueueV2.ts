@@ -31,7 +31,7 @@ import {
 import { settleReceivedSessionMessages } from '@/sync/engine/sessions/sessionMessageMaterializationBarrier';
 import { buildOutgoingUserTextRecord } from '@/sync/domains/messages/outgoingUserMessage';
 import { resolveSentFrom } from '@/sync/domains/messages/sentFrom';
-import { throwAuthenticationResponseErrorIfNeeded } from '@/sync/runtime/connectivity/authErrors';
+import { isTerminalAuthError, throwAuthenticationResponseErrorIfNeeded } from '@/sync/runtime/connectivity/authErrors';
 import {
     isTransientConnectivityError,
     RetryableServerResponseError,
@@ -122,6 +122,21 @@ export type PendingQueueReadEncryption = Readonly<{
         decryptRaw: (payload: string) => Promise<unknown>;
     }> | null | undefined;
 }>;
+
+/** A removal request ended without a server answer, so whether the row is gone is unknown. */
+class PendingRemovalUnansweredError extends Error {
+    readonly cause: unknown;
+
+    constructor(cause: unknown) {
+        super(cause instanceof Error ? cause.message : 'Pending removal received no server answer');
+        this.name = 'PendingRemovalUnansweredError';
+        this.cause = cause;
+    }
+}
+
+function isRetryablePendingWriteError(error: unknown): boolean {
+    return error instanceof PendingRemovalUnansweredError || isTransientConnectivityError(error);
+}
 
 function assertPendingResponseOk(response: Response, message: string): void {
     if (response.ok) return;
@@ -926,6 +941,36 @@ function withholdPendingRowsCommittedAfterSnapshotCapture(
     return { messages, discarded: reconciled.discarded };
 }
 
+/**
+ * A removal can be requested or refused after reconciliation read the outbox. The store already
+ * shows that outcome for rows it holds, so it decides at publication; durable custody only decides
+ * for rows it does not hold yet, such as after a restart.
+ */
+function withCurrentPendingRemovalState(
+    sessionId: string,
+    outboxScope: ServerAccountScope,
+    messages: PendingMessage[],
+): PendingMessage[] {
+    return messages.map((message) => {
+        if (message.source !== 'server_pending' || message.pendingDeliveryStatus === 'external_handoff') return message;
+        const localId = message.localId ?? message.id;
+        const current = findPendingOutboxProjection(sessionId, localId, outboxScope)
+            ?? findCanonicalServerPendingProjection(sessionId, localId, outboxScope);
+        if (!current) return message;
+        if (current.pendingOutboxOperation === 'cancel') {
+            return {
+                ...message,
+                pendingOutboxScope: outboxScope,
+                pendingOutboxOperation: 'cancel',
+                ...(current.sendState ? { sendState: current.sendState } : {}),
+            };
+        }
+        if (message.pendingOutboxOperation !== 'cancel') return message;
+        const { pendingOutboxScope: _scope, pendingOutboxOperation: _operation, ...queued } = message;
+        return queued;
+    });
+}
+
 function pendingMessagePath(sessionId: string, pendingId: string): string {
     assertSafePendingIdPathSegment(pendingId);
     return `/v2/sessions/${sessionId}/pending/${encodeURIComponent(pendingId)}`;
@@ -1044,7 +1089,15 @@ async function deletePendingOutboxMessageAtServer(params: {
     outboxScope: ServerAccountScope;
     request: (path: string, init?: RequestInit) => Promise<Response>;
 }): Promise<void> {
-    const response = await params.request(pendingMessagePath(params.sessionId, params.localId), { method: 'DELETE' });
+    const path = pendingMessagePath(params.sessionId, params.localId);
+    let response: Response;
+    try {
+        response = await params.request(path, { method: 'DELETE' });
+    } catch (error) {
+        // Only a response can refuse a removal. A lost connection or a scope change cannot.
+        if (isTransientConnectivityError(error) || isTerminalAuthError(error)) throw error;
+        throw new PendingRemovalUnansweredError(error);
+    }
     if (!response.ok && response.status !== 404) {
         assertPendingResponseOk(response, 'Failed to delete pending message');
     }
@@ -1344,15 +1397,7 @@ async function reconcileServerPendingSnapshotWithLocalOutbound(params: Readonly<
         if (retainedOutboxRowsByProjectionKey.get(projectionKeyForServerMessage(message))?.operation !== 'cancel'
             || message.pendingDeliveryStatus === 'external_handoff') return message;
         // The server still lists a row whose removal has not reached it yet.
-        const current = findPendingOutboxProjection(params.sessionId, localId, params.outboxScope);
-        return {
-            ...message,
-            pendingOutboxScope: params.outboxScope,
-            pendingOutboxOperation: 'cancel',
-            ...(current?.pendingOutboxOperation === 'cancel' && current.sendState === 'failed'
-                ? { sendState: 'failed' as const }
-                : {}),
-        };
+        return { ...message, pendingOutboxScope: params.outboxScope, pendingOutboxOperation: 'cancel' };
     });
     const serverLocalIds = new Set<string>();
     for (const message of params.serverPendingMessages) {
@@ -1748,7 +1793,10 @@ async function fetchAndApplyPendingMessagesV2Owned(
     if (!pendingSnapshotContainsEveryAcceptedLocalIdAfterCapture(refreshToken, rows)) return;
     storage.getState().applyPendingSnapshot(
         sessionId,
-        withholdPendingRowsCommittedAfterSnapshotCapture(sessionId, refreshToken, reconciled),
+        withholdPendingRowsCommittedAfterSnapshotCapture(sessionId, refreshToken, {
+            messages: withCurrentPendingRemovalState(sessionId, params.outboxScope, reconciled.messages),
+            discarded: reconciled.discarded,
+        }),
     );
     } finally {
         if (latestPendingSnapshotRefreshByScopedSession.get(refreshKey) === refreshToken) {
@@ -2072,7 +2120,7 @@ async function enqueuePendingMessageV2Owned(params: {
             storage.getState().clearSessionOptimisticThinking(sessionId);
             throw e;
         }
-        if (isTransientConnectivityError(e)) {
+        if (isRetryablePendingWriteError(e)) {
             // The write did not confirm (stalled/aborted server). Keep the message durably visible
             // as "unconfirmed" (spinner + retry underway) instead of a silent perpetual spinner, and
             // let the caller schedule the enqueue retry that owns the eventual failed transition.
@@ -2356,7 +2404,7 @@ export async function retryPendingOutboxOperationV2(params: {
 
         return { accepted: true };
     } catch (e) {
-        if (isTransientConnectivityError(e)) {
+        if (isRetryablePendingWriteError(e)) {
             (await setPendingMessageSendState(sessionId, pendingLocalId, 'unconfirmed', outboxScope));
             if (existing) storage.getState().clearSessionOptimisticThinking(sessionId);
             return { accepted: false };
@@ -2639,7 +2687,7 @@ export async function deletePendingMessageV2(params: {
         } catch (error) {
             clearPendingCancellationRequested(outboxScope, sessionId, localId);
             storage.getState().clearSessionOptimisticThinking(sessionId);
-            if (isTransientConnectivityError(error)) {
+            if (isRetryablePendingWriteError(error)) {
                 params.onRemovalDeferred?.({ localId });
                 return;
             }
@@ -2654,17 +2702,17 @@ export async function deletePendingMessageV2(params: {
 
     const suppressStaleSnapshot = existing?.pendingDeliveryStatus !== 'external_handoff';
     // Record the removal before the write so neither an offline server nor an app restart loses it.
-    const removalRow = existing && suppressStaleSnapshot ? existing : null;
+    let removalRow = existing && suppressStaleSnapshot ? existing : null;
     if (removalRow) {
-        (await savePendingOutboxMessage({
+        const custody = await savePendingOutboxMessage({
             sessionId,
             localId: pendingId,
             createdAt: removalRow.createdAt,
-            text: removalRow.text,
-            ...(removalRow.displayText === undefined ? {} : { displayText: removalRow.displayText }),
-            rawRecord: removalRow.rawRecord,
+            // This row is only ever replayed as DELETE and the server still holds the message, so
+            // no readable copy of it is written to this device.
+            text: '',
+            rawRecord: null,
             operation: 'cancel',
-            // A cancel row is only ever replayed as DELETE, so its envelope carries no content.
             request: {
                 v: 1,
                 body: JSON.stringify({
@@ -2674,8 +2722,14 @@ export async function deletePendingMessageV2(params: {
                     requestedAction: { v: 1, kind: 'enqueue' },
                 }),
             },
-        }, params.outboxScope));
-        markPendingProjectionRemovalRequested(sessionId, pendingId, params.outboxScope);
+        }, params.outboxScope);
+        // A quarantined record can already hold this identity. Without custody of its own the
+        // removal is not durable, so the row stays visible and a failure reaches the caller.
+        if (custody.operation === 'cancel') {
+            markPendingProjectionRemovalRequested(sessionId, pendingId, params.outboxScope);
+        } else {
+            removalRow = null;
+        }
     }
     try {
         await deletePendingOutboxMessageAtServer({
@@ -2686,7 +2740,7 @@ export async function deletePendingMessageV2(params: {
         });
     } catch (error) {
         if (removalRow) {
-            if (isTransientConnectivityError(error)) {
+            if (isRetryablePendingWriteError(error)) {
                 params.onRemovalDeferred?.({ localId: pendingId });
                 return;
             }

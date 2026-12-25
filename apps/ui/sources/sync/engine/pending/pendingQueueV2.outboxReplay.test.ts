@@ -2342,6 +2342,17 @@ describe('pendingQueueV2 durable outbox', () => {
         });
         let requestCalled = false;
 
+        // The quarantined record occupies this identity's custody, so an offline delete cannot be
+        // kept. It must fail visibly rather than hide a message that nothing would ever delete.
+        await expect(deletePendingMessageV2({
+            sessionId,
+            pendingId: localId,
+            outboxScope: targetScope,
+            request: async () => { throw new TypeError('Failed to fetch'); },
+        })).rejects.toThrow('Failed to fetch');
+        expect(storage.getState().sessionPending[sessionId]?.messages.find((message) => message.id === canonicalId)
+            ?.pendingOutboxOperation).toBeUndefined();
+
         await deletePendingMessageV2({
             sessionId,
             pendingId: localId,

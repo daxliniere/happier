@@ -136,6 +136,7 @@ import {
 import {
     assertSafePendingIdPathSegment,
     listPendingOutboxSessionIds,
+    loadPendingOutbox,
 } from './domains/state/pendingOutboxPersistence';
 import {
     deletePersistedSessionViewport,
@@ -223,6 +224,7 @@ import {
 } from '@/sync/engine/sessions/taskLifecycle';
 import { initializeTracking, tracking, trackLogout } from '@/track';
 import { applyCrashReportsOptOut } from '@/utils/system/sentry';
+import { TokenStorage } from '@/auth/storage/tokenStorage';
 import { parseToken } from '@/utils/auth/parseToken';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { invokeTauri, isTauriDesktop } from '@/utils/platform/tauri';
@@ -234,6 +236,8 @@ import {
     areServerProfileIdentifiersEquivalent,
     getServerProfileById,
     getServerProfileLegacyServerIds,
+    listServerProfiles,
+    resolveServerProfileScopeIdForIdentifier,
 } from './domains/server/serverProfiles';
 import { migratePendingSetupIntentScopes } from './domains/pending/pendingSetupIntent';
 import { migratePendingTerminalConnectScopes } from './domains/pending/pendingTerminalConnect';
@@ -3270,16 +3274,16 @@ class Sync {
             this.pendingOutboxOperationRetryTimers.delete(key);
         };
 
-        // A refused operation keeps the durable row and exposes a typed failed send/cancellation
-        // state for explicit recovery. Exhausted retries do the same for a send only.
-        const markSendFailed = async (): Promise<void> => {
-            await setPendingMessageSendState(params.sessionId, params.localId, 'failed', params.outboxScope);
+        // Giving up keeps the durable row and exposes a typed failed send for explicit recovery. A
+        // removal is marked failed only by the pending queue, when the server refuses it.
+        const giveUp = async (): Promise<void> => {
+            await markPendingOutboxRetriesExhausted(params.sessionId, params.localId, params.outboxScope);
         };
 
         const scheduleRetryWithBackoff = async (attempt: number): Promise<void> => {
             const nextAttempt = attempt + 1;
             if (nextAttempt >= 6) {
-                await markPendingOutboxRetriesExhausted(params.sessionId, params.localId, params.outboxScope);
+                await giveUp();
                 clearRetry();
                 return;
             }
@@ -3293,9 +3297,13 @@ class Sync {
 
         const run = async (attempt: number): Promise<void> => {
             try {
-                const request = await resolveSessionRequestForServerAccountScope({
-                    scope: params.outboxScope,
-                    activeRequest: this.createSessionRequest(params.sessionId),
+                // A stalled write would hold this retry slot and the session's commit order forever.
+                const request = createPendingQueueRequest({
+                    writeTimeoutMs: readServerFetchWriteTimeoutMs(),
+                    request: await resolveSessionRequestForServerAccountScope({
+                        scope: params.outboxScope,
+                        activeRequest: this.createSessionRequest(params.sessionId),
+                    }),
                 });
                 const wireMode = resolvePendingInputServerWireMode(await getServerFeaturesSnapshot({
                     serverId: params.outboxScope.serverId,
@@ -3326,7 +3334,7 @@ class Sync {
                 if (isTerminalAuthError(error)) {
                     recordTerminalAuthSyncError(error);
                 }
-                await markSendFailed();
+                await giveUp();
                 clearRetry();
             }
         };
@@ -3872,6 +3880,34 @@ class Sync {
                 );
             },
         );
+    };
+
+    /**
+     * A message can be deleted in a session on a server that is not active, and stays hidden until
+     * its DELETE lands. Resume those deletes too; sends on other servers keep their existing owners.
+     */
+    private rearmPendingRemovalsForOtherServers = async (): Promise<void> => {
+        const activeServerId = getActiveServerSnapshot().serverId;
+        for (const profile of listServerProfiles()) {
+            if (areServerProfileIdentifiersEquivalent(profile.id, activeServerId)) continue;
+            try {
+                const serverId = resolveServerProfileScopeIdForIdentifier(profile.id);
+                const credentials = await TokenStorage.getCredentialsForServerUrl(profile.serverUrl, { serverId });
+                const outboxScope = credentials
+                    ? createServerAccountScope(serverId, parseToken(credentials.token))
+                    : null;
+                if (!outboxScope) continue;
+                for (const [sessionId, rows] of Object.entries(await loadPendingOutbox(outboxScope))) {
+                    for (const row of rows) {
+                        if (row.operation !== 'cancel') continue;
+                        this.schedulePendingOutboxOperationRetry({ sessionId, localId: row.localId, outboxScope });
+                    }
+                }
+            } catch (error) {
+                // One unreadable server must not stop the others; the next lifecycle edge retries it.
+                log.log(`[pendingOutbox] could not resume deletes for another server: ${error instanceof Error ? error.name : 'unknown'}`);
+            }
+        }
     };
 
     async enqueuePendingMessage(
@@ -4924,6 +4960,7 @@ class Sync {
                       }
 
                       if (reason !== 'changes-catch-up') {
+                          fireAndForget(this.rearmPendingRemovalsForOtherServers(), { tag: 'Sync.rearmPendingRemovalsForOtherServers' });
                           await this.rearmPendingOutboxForActiveScope();
                           if (!shouldContinue()) {
                               return;
@@ -5058,6 +5095,7 @@ class Sync {
 
               await this.refreshSessionDraftRepositoryForSync();
 
+              fireAndForget(this.rearmPendingRemovalsForOtherServers(), { tag: 'Sync.rearmPendingRemovalsForOtherServers' });
               await this.rearmPendingOutboxForActiveScope();
 
               const importedPinnedSessionIds = this.consumeBootstrapLegacyOrganizationImportedPinnedSessionIds();

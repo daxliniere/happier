@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createDeferred } from '@/dev/testkit';
 import { storage } from '@/sync/domains/state/storage';
@@ -691,9 +691,10 @@ describe('pendingQueueV2 error handling', () => {
             })).resolves.toBeUndefined();
 
             expect(deferred).toEqual([localId]);
-            expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([
-                expect.objectContaining({ localId, operation: 'cancel' }),
-            ]);
+            const removalCustody = await loadPendingOutboxForSession(sessionId, outboxScope);
+            expect(removalCustody).toEqual([expect.objectContaining({ localId, operation: 'cancel' })]);
+            // Replaying a DELETE needs no content, so none may be left readable on this device.
+            expect(JSON.stringify(removalCustody)).not.toContain('delete me offline');
 
             // Reconnecting reads the server's list before the deferred DELETE runs. The row the
             // server still holds must not come back as an ordinary queued message.
@@ -728,6 +729,78 @@ describe('pendingQueueV2 error handling', () => {
             expect(storage.getState().sessionPending[sessionId]?.messages ?? []).toEqual([]);
         },
     );
+
+    it('keeps a delete whose request ended without a server answer', async () => {
+        const sessionId = 's_test_unanswered_delete';
+        const localId = 'server-queued-unanswered-delete';
+        storage.getState().applySessions([buildSession({ sessionId, overrides: { encryptionMode: 'plain' } })]);
+        storage.getState().upsertPendingMessage(sessionId, {
+            id: localId, localId, createdAt: 1, updatedAt: 1,
+            source: 'server_pending', deliveryStatus: 'accepted', pendingDeliveryStatus: 'server_queued',
+            text: 'maybe deleted', rawRecord: { role: 'user', content: { type: 'text', text: 'maybe deleted' }, meta: {} },
+        });
+        // Sync's scope fence throws this on a server or account switch, possibly after the DELETE ran.
+        const request = async (): Promise<Response> => { throw new Error('Pending queue owner scope changed'); };
+
+        await expect(deletePendingMessageV2({ sessionId, pendingId: localId, request })).resolves.toBeUndefined();
+        await expect(retryPendingOutboxOperationV2({ sessionId, localId, outboxScope, request }))
+            .resolves.toEqual({ accepted: false });
+
+        expect(await loadPendingOutboxForSession(sessionId, outboxScope)).toEqual([
+            expect.objectContaining({ localId, operation: 'cancel' }),
+        ]);
+        const [row] = storage.getState().sessionPending[sessionId]?.messages ?? [];
+        expect(row).toMatchObject({ localId, pendingOutboxOperation: 'cancel' });
+        expect(row?.sendState).not.toBe('failed');
+    });
+
+    it('does not hide a refused deletion again when a refresh that saw it in progress publishes late', async () => {
+        const sessionId = 's_test_refused_delete_refresh_race';
+        const localId = 'server-queued-refresh-race';
+        const rawRecord = { role: 'user' as const, content: { type: 'text' as const, text: 'keep me' }, meta: {} };
+        storage.getState().applySessions([buildSession({ sessionId, overrides: { encryptionMode: 'plain' } })]);
+        storage.getState().upsertPendingMessage(sessionId, {
+            id: localId, localId, createdAt: 1, updatedAt: 1,
+            source: 'server_pending', deliveryStatus: 'accepted', pendingDeliveryStatus: 'server_queued',
+            text: 'keep me', rawRecord,
+        });
+        let refuse!: () => void;
+        const refusal = new Promise<void>((resolve) => { refuse = resolve; });
+        const deletion = deletePendingMessageV2({
+            sessionId,
+            pendingId: localId,
+            request: async () => { await refusal; return new Response(null, { status: 500 }); },
+        });
+        const rejected = expect(deletion).rejects.toThrow('Failed to delete pending message (500)');
+        await vi.waitFor(() => expect(storage.getState().sessionPending[sessionId]?.messages[0]?.pendingOutboxOperation).toBe('cancel'));
+
+        // The scope check after the final reconciliation is the last await before publication.
+        let scopeChecks = 0;
+        await fetchAndApplyPendingMessagesV2({
+            sessionId,
+            encryption: await createPendingQueueEncryption({ sessionId }),
+            isOutboxScopeCurrent: async () => {
+                scopeChecks += 1;
+                if (scopeChecks === 4) {
+                    refuse();
+                    await rejected;
+                }
+                return true;
+            },
+            request: async () => Response.json({
+                pending: [{
+                    localId, messageRole: 'user', content: { t: 'plain', v: rawRecord },
+                    requestedAction: { v: 1, kind: 'enqueue' }, status: 'queued', position: 0,
+                    createdAt: 1, updatedAt: 1, discardedAt: null, discardedReason: null,
+                }],
+            }),
+        });
+
+        expect(scopeChecks).toBe(4);
+        const [row] = storage.getState().sessionPending[sessionId]?.messages ?? [];
+        expect(row).toMatchObject({ localId, source: 'server_pending' });
+        expect(row?.pendingOutboxOperation).toBeUndefined();
+    });
 
     it('restores a server-queued row when the server refuses its deletion', async () => {
         const sessionId = 's_test_refused_delete';

@@ -187,8 +187,13 @@ Deleting a pending message is durable on the deleting client. The removal is rec
 as a `cancel` row in the local outbox before the `DELETE` is sent, including for rows
 already queued on the server, and the message leaves the UI immediately. When the
 server cannot be reached, automatic retries and the next reconnect replay the
-`DELETE`; exhausted retries keep the message hidden. Only a server refusal brings it
-back. A deletion cannot recall a message the server delivers before the client
+`DELETE`; exhausted retries keep the message hidden. Reconnect, foreground and startup resume
+deletes for every signed-in server, not only the active one. Only a server refusal
+brings the message back; a request that ends without a response is not a refusal.
+The outbox row holds no message content when the server already has the message.
+
+`external_handoff` rows are the exception. The provider owns that input, so deleting
+one does not withdraw it, is not kept for later, and leaves the row displayed. A deletion cannot recall a message the server delivers before the client
 reconnects.
 
 The pending snapshot owner coalesces the complete read and reconciliation while
