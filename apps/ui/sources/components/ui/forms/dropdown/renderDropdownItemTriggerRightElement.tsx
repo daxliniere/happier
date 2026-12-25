@@ -16,6 +16,8 @@ export function renderDropdownItemTriggerRightElement(params: Readonly<{
     detailColor: string;
     chevronColor: string;
     detailDensity?: 'comfortable' | 'cozy' | 'compact' | 'tight';
+    /** Which side of the detail text the chevron sits on. Defaults to `end`. */
+    chevronPlacement?: 'start' | 'end';
 }>) {
     const resolvedDensity = params.detailDensity ?? 'comfortable';
     const chevron = normalizeNodeForView(
@@ -27,14 +29,17 @@ export function renderDropdownItemTriggerRightElement(params: Readonly<{
     );
     const detailTextStyle = ITEM_TITLE_TEXT_METRICS[resolvedDensity];
 
+    const chevronAtStart = params.chevronPlacement === 'start';
+
     if (!params.detail) return chevron;
 
     return (
         <View style={{ flexDirection: 'row', alignItems: 'center', minWidth: 0 }}>
+            {chevronAtStart ? chevron : null}
             <Text
                 style={{
                     color: params.detailColor,
-                    marginRight: 8,
+                    ...(chevronAtStart ? { marginLeft: 8 } : { marginRight: 8 }),
                     flexShrink: 1,
                     ...(detailTextStyle ?? {}),
                 }}
@@ -42,7 +47,7 @@ export function renderDropdownItemTriggerRightElement(params: Readonly<{
             >
                 {params.detail}
             </Text>
-            {chevron}
+            {chevronAtStart ? null : chevron}
         </View>
     );
 }

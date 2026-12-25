@@ -168,6 +168,8 @@ export const ThemeSelectionDropdown = React.memo(function ThemeSelectionDropdown
                             />
                         ),
                         showSelectedSubtitle: false,
+                        // The previous/next carets follow this row, so keep the dropdown's own caret away from them.
+                        chevronPlacement: 'start',
                         itemProps: { testID: `${testID}-trigger` },
                     }}
                     items={items}
