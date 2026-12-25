@@ -1295,6 +1295,62 @@ describe('sync.sendMessage optimistic thinking', () => {
         },
     );
 
+    it.each([
+        { outcome: 'refuses the delete', status: 500 },
+        { outcome: 'rejects the sign-in', status: 401 },
+    ])('keeps the result with the server that owns the message when it $outcome', async ({ status }) => {
+        usePendingSchedulerFakeTimers();
+        try {
+            const sessionId = `other-server-delete-${status}`;
+            const localId = 'other-server-delete-local';
+            const profile = upsertServerProfile({ serverUrl: `https://delete-${status}.example.test`, name: `Delete ${status}` });
+            const outboxScope = { serverId: profile.id, accountId: `delete-${status}-account` };
+            storage.getState().applySessions([{ ...createSession({ sessionId }), serverId: profile.id, encryptionMode: 'plain' }]);
+            storage.getState().upsertPendingMessage(sessionId, {
+                id: localId, localId, createdAt: 1, updatedAt: 1,
+                source: 'server_pending', deliveryStatus: 'accepted', pendingDeliveryStatus: 'server_queued',
+                pendingOutboxScope: outboxScope, pendingOutboxOperation: 'cancel',
+                text: 'delete me', rawRecord: { role: 'user', content: { type: 'text', text: 'delete me' }, meta: {} },
+            });
+            await savePendingOutboxMessage(pendingOutboxFixture({ sessionId, localId, text: '', operation: 'cancel' }), outboxScope);
+            vi.spyOn(TokenStorage, 'getCredentialsForServerUrl').mockResolvedValue({
+                token: tokenForSub(outboxScope.accountId),
+                secret: Buffer.from(new Uint8Array(32).fill(7)).toString('base64url'),
+            });
+            let deletes = 0;
+            runtimeFetchWithServerReachabilityMock.mockImplementation(async (request: { init?: RequestInit }) => {
+                if (request.init?.method !== 'DELETE') return Response.json(buildServerFeaturesResponse());
+                deletes += 1;
+                return new Response(null, { status });
+            });
+            storage.getState().setSyncError(null);
+            const { sync } = await import('./sync');
+            const reconnect = async (): Promise<void> => {
+                await (sync as unknown as {
+                    rearmPendingRemovalsForOtherServers: () => Promise<void>;
+                }).rearmPendingRemovalsForOtherServers();
+                await vi.advanceTimersByTimeAsync(1_000);
+                await flushPendingOutboxRetryMicrotasks();
+            };
+
+            await reconnect();
+            expect(deletes).toBe(1);
+            if (status === 401) {
+                expect(storage.getState().syncError).toMatchObject({ kind: 'auth', serverId: profile.id });
+                return;
+            }
+            expect(storage.getState().sessionPending[sessionId]?.messages).toEqual([
+                expect.objectContaining({ localId, sendState: 'failed' }),
+            ]);
+            // The refusal is already on screen, so reconnecting again must not repeat the request.
+            await reconnect();
+            expect(deletes).toBe(1);
+        } finally {
+            storage.getState().setSyncError(null);
+            vi.useRealTimers();
+        }
+    });
+
     it('abandons a stalled replayed delete so it cannot block later attempts', async () => {
         usePendingSchedulerFakeTimers();
         try {
