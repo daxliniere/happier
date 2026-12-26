@@ -1,5 +1,6 @@
 import {
     buildSessionListIndexNodeId,
+    buildSessionListIndexSourceNodeId,
     buildSessionListViewItemNodeId,
     type SessionListIndexItem,
 } from './sessionListIndex';
@@ -102,6 +103,7 @@ function canReuseSession(
         && areNullableValuesEqual(sourceSession.attentionPromotionReason, item.attentionPromotionReason)
         && areNullableValuesEqual(sourceSession.workingPlacementReason, item.workingPlacementReason)
         && areNullableValuesEqual(sourceSession.variant, item.variant)
+        && areNullableValuesEqual(sourceSession.repeat, item.repeat)
         && areNullableValuesEqual(sourceSession.serverId, item.serverId)
         && areNullableValuesEqual(sourceSession.serverName, item.serverName)
         && areNullableValuesEqual(sourceSession.workspace, item.workspace);
@@ -164,6 +166,7 @@ function rehydrateSession(
         attentionPromotionReason: item.attentionPromotionReason,
         workingPlacementReason: item.workingPlacementReason,
         variant: item.variant,
+        ...(item.repeat ? { repeat: item.repeat } : {}),
         serverId: item.serverId,
         serverName: item.serverName,
         workspace: item.workspace,
@@ -243,7 +246,7 @@ export function buildSessionListViewDataFromIndex(
     const out: SessionListViewItem[] = [];
     for (const item of params.index) {
         const nodeId = buildSessionListIndexNodeId(item);
-        const sourceItem = sourceItemsByNodeId.get(nodeId);
+        const sourceItem = sourceItemsByNodeId.get(buildSessionListIndexSourceNodeId(item));
         const previousItem = previousItemsByNodeId?.get(nodeId);
         if (item.type === 'header') {
             out.push(reuseHeaderRow(previousItem, rehydrateHeader(item, sourceItem)));

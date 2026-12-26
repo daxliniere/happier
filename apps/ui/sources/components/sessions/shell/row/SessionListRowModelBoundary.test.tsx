@@ -246,6 +246,35 @@ describe('SessionListRowModelBoundary', () => {
         expect(rowRenderProps.at(-1)?.onMoveToFolder).toBe(onMoveToFolder);
     });
 
+    it('keeps a repeated row out of dragging and gives it its own context menu', async () => {
+        const { Platform } = await import('react-native');
+        const originalOs = Platform.OS;
+        Platform.OS = 'android';
+        try {
+            const { SessionListRowModelBoundary } = await import('./SessionListRowModelBoundary');
+            const props = {
+                ...createBoundaryProps(),
+                folderViewEnabled: true,
+                draggingSessionKey: 'server_a:sess_a',
+                nativeContextMenuSessionKey: 'server_a:sess_a',
+                getRowMoveActionHandlers: () => ({ onMoveUp: vi.fn(), onMoveToProject: vi.fn() }),
+            };
+            await renderScreen(<SessionListRowModelBoundary {...props} />);
+            expect(rowRenderProps.at(-1)).toMatchObject({ dragEnabled: true, isBeingDragged: true, nativeContextMenuOpen: true });
+            expect(rowRenderProps.at(-1)?.onRegisterTreeRowBounds).toBe(props.onRegisterTreeRowBounds);
+
+            await renderScreen(<SessionListRowModelBoundary {...props} item={{ ...baseItem, section: 'active', repeat: 'placed' }} />);
+            const repeated = rowRenderProps.at(-1);
+            expect(repeated).toMatchObject({ sessionKey: 'server_a:sess_a', dragEnabled: false, isBeingDragged: false, nativeContextMenuOpen: false });
+            expect(repeated?.onRegisterTreeRowBounds).not.toBe(props.onRegisterTreeRowBounds);
+            expect(repeated?.onMoveUp).toBeUndefined();
+            expect(repeated?.onMoveToProject).toBeTypeOf('function');
+            expect(props.getRowNativeContextMenuOpenChangeHandler).toHaveBeenLastCalledWith('server_a:sess_a:repeat:active');
+        } finally {
+            Platform.OS = originalOs;
+        }
+    });
+
     it('updates one row from its row-store subscription without a parent rerender', async () => {
         const { SessionListRowModelBoundary } = await import('./SessionListRowModelBoundary');
         const screen = await renderScreen(<SessionListRowModelBoundary {...createBoundaryProps()} />);

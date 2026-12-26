@@ -4,7 +4,7 @@ import { getSessionStorageKind, type SessionStorageKind } from '@/sync/domains/s
 
 import type { SessionListAttentionPromotionReason } from './attentionPromotion/sessionListAttentionPromotion';
 import type { SessionListWorkingPlacementReason } from './placement/sessionListPlacementProjection';
-import type { SessionListViewItem } from './sessionListViewData';
+import type { SessionListRowRepeat, SessionListViewItem } from './sessionListViewData';
 
 export type SessionListIndexItem =
     | Readonly<{
@@ -33,6 +33,7 @@ export type SessionListIndexItem =
         groupKind?: 'active' | 'date' | 'project' | 'pinned' | 'attention' | 'working' | 'shared' | 'folder';
         pinned?: boolean;
         variant?: 'default' | 'no-path';
+        repeat?: SessionListRowRepeat;
         archivedAt?: number | null;
         keepVisibleWhenInactive?: boolean;
         attentionPromotionReason?: SessionListAttentionPromotionReason;
@@ -111,6 +112,7 @@ export function areSessionListIndexItemsEqual(
             && previous.groupKind === next.groupKind
             && (previous.pinned === true) === (next.pinned === true)
             && previous.variant === next.variant
+            && previous.repeat === next.repeat
             && (previous.archivedAt ?? null) === (next.archivedAt ?? null)
             && (previous.keepVisibleWhenInactive === true) === (next.keepVisibleWhenInactive === true)
             && (previous.attentionPromotionReason ?? null) === (next.attentionPromotionReason ?? null)
@@ -174,6 +176,7 @@ export function buildSessionListIndexItemFromViewItem(item: SessionListViewItem)
         groupKind: item.groupKind,
         pinned: item.pinned,
         variant: item.variant,
+        ...(item.repeat ? { repeat: item.repeat } : {}),
         archivedAt: item.session.archivedAt ?? null,
         keepVisibleWhenInactive: item.session.keepVisibleWhenInactive === true,
         attentionPromotionReason: item.attentionPromotionReason,
@@ -239,12 +242,25 @@ function buildSessionListSessionNodeId(rawServerId: string | undefined, rawSessi
     return `session:${sessionId}`;
 }
 
-export function buildSessionListIndexNodeId(item: SessionListIndexItem): string {
+/** Tells a session's repeated rows apart from its main row and from each other: a section repeats it at most once. */
+export function buildSessionListRepeatSuffix(
+    item: Readonly<{ repeat?: SessionListRowRepeat; section?: string }>,
+): string {
+    return item.repeat ? `:repeat:${item.section ?? ''}` : '';
+}
+
+/** The node of the source row an index item was built from; a repeated row shares its session's one source row. */
+export function buildSessionListIndexSourceNodeId(item: SessionListIndexItem): string {
     if (item.type === 'header') {
         return buildSessionListIndexHeaderNodeId(item);
     }
 
     return buildSessionListSessionNodeId(item.serverId, item.sessionId);
+}
+
+export function buildSessionListIndexNodeId(item: SessionListIndexItem): string {
+    const sourceNodeId = buildSessionListIndexSourceNodeId(item);
+    return item.type === 'session' ? `${sourceNodeId}${buildSessionListRepeatSuffix(item)}` : sourceNodeId;
 }
 
 /**
@@ -256,7 +272,7 @@ export function buildSessionListViewItemNodeId(item: SessionListViewItem): strin
         return buildSessionListIndexHeaderNodeId(item);
     }
 
-    return buildSessionListSessionNodeId(item.serverId, item.session.id);
+    return `${buildSessionListSessionNodeId(item.serverId, item.session.id)}${buildSessionListRepeatSuffix(item)}`;
 }
 
 function buildPreviousSessionListIndexItemMap(

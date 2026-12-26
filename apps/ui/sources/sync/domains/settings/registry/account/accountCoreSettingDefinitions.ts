@@ -302,6 +302,13 @@ export const ACCOUNT_CORE_SETTING_DEFINITIONS = defineSettingDefinitions({
         storageScope: 'account',
         analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'boolean', privacy: 'safe', identityScope: 'person' },
     },
+    sessionListShowAllProjectSessions: {
+        schema: z.boolean(),
+        default: false,
+        description: 'List every session of a project under each of its headers in the main list, including pinned ones',
+        storageScope: 'account',
+        analytics: { trackCurrentState: true, trackChanges: true, valueKind: 'boolean', privacy: 'safe', identityScope: 'person' },
+    },
     groupInactiveSessionsByProject: {
         schema: z.boolean(),
         default: false,

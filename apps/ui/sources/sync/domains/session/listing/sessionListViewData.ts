@@ -23,6 +23,14 @@ import {
     type SessionFolderWorkspaceRefV1,
 } from '../folders';
 
+/**
+ * Why a row repeats a session the list already shows elsewhere ("Show all sessions in Project"):
+ * - `placed`: the session's own group row, kept while a band (pinned, attention, working) holds its main row;
+ * - `otherSection`: listed under the project's header in the other activity section. `section` is then the
+ *   section the row is shown in, not the session's own activity.
+ */
+export type SessionListRowRepeat = 'placed' | 'otherSection';
+
 export type SessionListViewItem =
     | {
         type: 'header';
@@ -70,6 +78,8 @@ export type SessionListViewItem =
         attentionPromotionReason?: SessionListAttentionPromotionReason;
         workingPlacementReason?: SessionListWorkingPlacementReason;
         variant?: 'default' | 'no-path';
+        /** Set only on a row that repeats a session; the session's main row never carries it. */
+        repeat?: SessionListRowRepeat;
         serverId?: string;
         serverName?: string;
         workspace?: SessionFolderWorkspaceRefV1;

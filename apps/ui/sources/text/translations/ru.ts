@@ -5862,6 +5862,8 @@ export const ru: TranslationStructure = {
     workingSectionTitle: 'В работе',
     hideInactiveSessions: 'Скрыть неактивные сессии',
     showInactiveSessions: 'Показать неактивные сессии',
+    showAllProjectSessions: 'Показать все сессии в проекте',
+    hideAllProjectSessions: 'Скрыть все сессии в проекте',
   },
 
   directSessions: {

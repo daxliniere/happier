@@ -36,6 +36,7 @@ function isSameSessionListItem(
         && previous.groupKind === item.groupKind
         && (previous.homeGroupKey ?? null) === (item.homeGroupKey ?? null)
         && previous.variant === item.variant
+        && previous.repeat === item.repeat
         && previous.pinned === item.pinned
         && previous.section === item.section
         && (previous.attentionPromotionReason ?? null) === (item.attentionPromotionReason ?? null)
