@@ -817,7 +817,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         liveViewItems: listItems as ReadonlyArray<SessionListViewItem>,
     });
     const renderedListItems = frozenListProjection.viewItems;
-    const { projectHeaderGroupKeys, getRowGoToProjectHandler } = useSessionListGoToProject({
+    const { projectHeaderGroupKeys, getRowGoToProjectHandler, headerBlink } = useSessionListGoToProject({
         items: renderedListItems,
         listRef: virtualizedListRef,
     });
@@ -2050,6 +2050,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                     {(dragHandleGesture) => (
                     <ProjectGroupHeader
                         item={item}
+                        blink={headerBlink}
                         hasMultipleMachines={hasMultipleMachines}
                         dragHandleGesture={dragHandleGesture}
                         workspaceFaviconsEnabled={workspaceFaviconsEnabled}

@@ -23,6 +23,7 @@ import {
     buildSessionAppearanceColorMenuItem,
     resolveSessionAppearanceColorMenuChoice,
 } from './appearance/sessionAppearanceColorMenu';
+import { useSessionListHeaderInverted, type SessionListHeaderBlink } from './scroll/sessionListHeaderBlink';
 
 const WORKSPACE_COLOR_MENU_ID = 'workspace-color';
 const WORKSPACE_COLOR_DOT_SIZE = 8;
@@ -136,6 +137,12 @@ const stylesheet = StyleSheet.create((theme) => ({
     hoverVisibleChevron: {
         opacity: 1,
     },
+    invertedSection: {
+        backgroundColor: theme.colors.text.primary,
+    },
+    invertedText: {
+        color: theme.colors.background.canvas,
+    },
 }));
 
 export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: Readonly<{
@@ -160,6 +167,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     collapsed: boolean;
     onToggleCollapse: () => void;
     headerTestId: string;
+    /** Inverts the header while the list is flashing it. */
+    blink?: SessionListHeaderBlink;
 }>) {
     const styles = stylesheet;
     const { theme } = useUnistyles();
@@ -178,6 +187,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         onToggleCollapse,
         headerTestId,
     } = props;
+    const inverted = useSessionListHeaderInverted(props.blink, item);
+    const headerForeground = inverted ? theme.colors.background.canvas : theme.colors.text.secondary;
     const [isRowHovered, setIsRowHovered] = React.useState(false);
     const [isActionsHovered, setIsActionsHovered] = React.useState(false);
     const [menuOpen, setMenuOpen] = React.useState(false);
@@ -364,9 +375,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         props.onDeleteWorkspace,
     ]);
 
-    const chevronColor = theme.colors.text.secondary;
     return (
-        <View style={styles.section}>
+        <View style={[styles.section, inverted && styles.invertedSection]}>
             <View
                 style={styles.row}
                 onPointerEnter={isWeb ? () => setIsRowHovered(true) : undefined}
@@ -401,9 +411,11 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                             </View>
                         ) : null}
                         <Text
-                            style={shouldUseStartEllipsis
-                                ? [styles.title, styles.pathTitleWeb]
-                                : styles.title}
+                            style={[
+                                styles.title,
+                                shouldUseStartEllipsis && styles.pathTitleWeb,
+                                inverted && styles.invertedText,
+                            ]}
                             numberOfLines={1}
                             ellipsizeMode={shouldUseStartEllipsis ? undefined : nativeEllipsizeMode}
                         >
@@ -433,13 +445,13 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                                 <Icon
                                     name={collapsed ? 'caret-right' : 'caret-down'}
                                     size={14}
-                                    color={chevronColor}
+                                    color={headerForeground}
                                 />
                             </View>
                         </View>
                     </View>
                     {workspaceMachineSubtitlesEnabled && hasMultipleMachines && item.subtitle ? (
-                        <Text style={styles.subtitle}>{item.subtitle}</Text>
+                        <Text style={[styles.subtitle, inverted && styles.invertedText]}>{item.subtitle}</Text>
                     ) : null}
                 </Pressable>
                 <View style={styles.trailingActions}>
@@ -450,7 +462,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                                 testID={`session-workspace-reorder-handle:${reorderHandleKey}`}
                                 accessible={false}
                             >
-                                <Icon name="list" size={14} color={actionIconColor} />
+                                <Icon name="list" size={14} color={headerForeground} />
                             </View>
                         </GestureDetector>
                     ) : showHoverActions && reorderHandleKey ? (
@@ -461,7 +473,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                             onPress={(event) => event?.stopPropagation?.()}
                             hitSlop={8}
                         >
-                            <Icon name="list" size={14} color={actionIconColor} />
+                            <Icon name="list" size={14} color={headerForeground} />
                         </Pressable>
                     ) : null}
                     {(showHoverActions || props.dragHandleGesture) && workspaceKey ? (
@@ -490,7 +502,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                                     accessibilityLabel={t('common.moreActions')}
                                     hitSlop={8}
                                 >
-                                    <Icon name="dots-three" size={14} color={actionIconColor} />
+                                    <Icon name="dots-three" size={14} color={headerForeground} />
                                 </Pressable>
                             )}
                         />
@@ -507,7 +519,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                             accessibilityLabel={t('machine.launchNewSessionInDirectory')}
                             hitSlop={8}
                         >
-                            <Icon name="plus" size={14} color={actionIconColor} />
+                            <Icon name="plus" size={14} color={headerForeground} />
                         </Pressable>
                     ) : null}
                 </View>
