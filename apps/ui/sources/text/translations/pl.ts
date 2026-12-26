@@ -6960,6 +6960,8 @@ export const pl: TranslationStructure = {
     workingSectionTitle: 'Pracuje',
     hideInactiveSessions: 'Ukryj nieaktywne sesje',
     showInactiveSessions: 'Pokaż nieaktywne sesje',
+    showAllProjectSessions: 'Pokaż wszystkie sesje w projekcie',
+    hideAllProjectSessions: 'Ukryj wszystkie sesje w projekcie',
   },
 
   directSessions: {

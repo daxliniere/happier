@@ -34,6 +34,7 @@ import {
     type SessionListRowModelAdjacency,
 } from './buildSessionListRowModels';
 import { SessionListRow } from './SessionListRow';
+import { buildSessionListRepeatSuffix } from '@/sync/domains/session/listing/sessionListIndex';
 import type {
     SessionListRowPresentationSettings,
     SessionListRowSessionItem,
@@ -90,6 +91,8 @@ export type SessionListRowModelBoundaryProps = Readonly<{
     settings: SessionListRowPresentationSettings;
     viewableSessionRowKeys: ReadonlySet<string> | null;
 }>;
+
+function ignoreTreeRowBounds(): void {}
 
 function subscribeToNoRowStoreUpdates(): () => void {
     return () => undefined;
@@ -308,11 +311,15 @@ const SessionListRowModelBoundaryContent = React.memo(function SessionListRowMod
     const onGoToProject = props.canGoToProject === true && sessionKey && props.getRowGoToProjectHandler
         ? props.getRowGoToProjectHandler(sessionKey)
         : undefined;
+    // A repeated row shares its session's keys, so it stays out of drag geometry and owns its own menu state.
+    const isRepeat = props.item.repeat !== undefined;
+    const dragEnabled = props.dragEnabled && !isRepeat;
+    const contextMenuKey = sessionKey ? `${sessionKey}${buildSessionListRepeatSuffix(props.item)}` : null;
     const isIos = Platform.OS === 'ios';
     const isNativeMobile = isIos || Platform.OS === 'android';
-    const nativeContextMenuOpen = isNativeMobile && sessionKey != null && props.nativeContextMenuSessionKey === sessionKey;
-    const handleNativeContextMenuOpenChange = isNativeMobile && sessionKey
-        ? props.getRowNativeContextMenuOpenChangeHandler(sessionKey)
+    const nativeContextMenuOpen = isNativeMobile && contextMenuKey != null && props.nativeContextMenuSessionKey === contextMenuKey;
+    const handleNativeContextMenuOpenChange = isNativeMobile && contextMenuKey
+        ? props.getRowNativeContextMenuOpenChangeHandler(contextMenuKey)
         : null;
     const moveActionHandlers = props.getRowMoveActionHandlers({
         sourceRowId: rowModel.treeRowId,
@@ -328,11 +335,11 @@ const SessionListRowModelBoundaryContent = React.memo(function SessionListRowMod
             onDropResult={props.onDropResult}
             onDragCancel={props.onDragCancel}
             resolveDropResult={props.resolveDropResult}
-            onRegisterTreeRowBounds={props.onRegisterTreeRowBounds}
-            onUnregisterTreeRowBounds={props.onUnregisterTreeRowBounds}
+            onRegisterTreeRowBounds={isRepeat ? ignoreTreeRowBounds : props.onRegisterTreeRowBounds}
+            onUnregisterTreeRowBounds={isRepeat ? ignoreTreeRowBounds : props.onUnregisterTreeRowBounds}
             isDragActive={props.draggingSessionKey != null}
-            isBeingDragged={sessionKey != null && sessionKey === props.draggingSessionKey}
-            dragEnabled={props.dragEnabled}
+            isBeingDragged={!isRepeat && sessionKey != null && sessionKey === props.draggingSessionKey}
+            dragEnabled={dragEnabled}
             dataIndex={props.dataIndex}
             overlayShared={props.overlayShared}
             rowModel={rowModel}
@@ -363,13 +370,13 @@ const SessionListRowModelBoundaryContent = React.memo(function SessionListRowMod
             onGoToProject={onGoToProject}
             onMoveToFolder={props.folderActionsEnabled ? moveActionHandlers.onMoveToFolder : undefined}
             onMoveToWorkspaceRoot={props.folderActionsEnabled ? moveActionHandlers.onMoveToWorkspaceRoot : undefined}
-            onMoveUp={props.folderViewEnabled ? moveActionHandlers.onMoveUp : undefined}
-            onMoveDown={props.folderViewEnabled ? moveActionHandlers.onMoveDown : undefined}
+            onMoveUp={props.folderViewEnabled && !isRepeat ? moveActionHandlers.onMoveUp : undefined}
+            onMoveDown={props.folderViewEnabled && !isRepeat ? moveActionHandlers.onMoveDown : undefined}
             secondaryLineMode={rowModel.secondaryLineMode}
             compact={rowModel.compact}
             compactMinimal={rowModel.compactMinimal}
             rowAttentionAnimationEnabled={rowAttentionAnimationEnabled}
-            {...(isIos && sessionKey != null && props.dragEnabled
+            {...(isIos && sessionKey != null && dragEnabled
                 ? {
                     nativeInlineDragEnabled: true,
                 }

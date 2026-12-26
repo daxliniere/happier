@@ -5975,6 +5975,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         workingSectionTitle: '正在工作',
         hideInactiveSessions: '隱藏非使用中工作階段',
         showInactiveSessions: '顯示非使用中工作階段',
+        showAllProjectSessions: '顯示專案中的所有工作階段',
+        hideAllProjectSessions: '隱藏專案中的所有工作階段',
     },
 
     directSessions: {

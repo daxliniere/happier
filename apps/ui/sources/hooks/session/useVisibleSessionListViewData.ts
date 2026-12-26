@@ -85,6 +85,7 @@ export type VisibleSessionListViewDataOptions = Readonly<{
 
 type SessionListDataState = Readonly<{
     hideInactiveSessions: boolean;
+    showAllProjectSessions: boolean;
     pinnedSessionKeysV1: ReadonlyArray<string>;
     sessionAttentionStandingPolicy: SessionAttentionStandingPolicy;
     sessionListAttentionPromotionMode: SessionListAttentionPromotionMode;
@@ -206,6 +207,7 @@ function buildVisibleSessionListIndexForState(
         source: sourceIndex,
         resolveSessionRow: buildSessionRowResolver(state.folderSource),
         hideInactiveSessions,
+        showAllProjectSessions: state.showAllProjectSessions,
         pinnedSessionKeysV1: state.pinnedSessionKeysV1,
         sessionListGroupOrderV1: state.normalizedGroupOrder,
         sessionWorkspaceOrderV1: state.normalizedWorkspaceOrder,
@@ -381,6 +383,7 @@ type VisibleSessionListComputation = Readonly<{
 type RetainedVisibleSessionListProjection = Readonly<{
     folderSource: SessionListViewItem[];
     hideInactiveSessions: boolean;
+    showAllProjectSessions: boolean;
     pinnedSessionKeysV1: ReadonlyArray<string>;
     sessionAttentionStandingPolicy: SessionAttentionStandingPolicy;
     sessionListAttentionPromotionMode: SessionListAttentionPromotionMode;
@@ -503,6 +506,7 @@ function canReuseRetainedVisibleSessionListProjection(params: Readonly<{
     if (!cached || !folderSource || !areRetainedSessionListSourcesEquivalent(cached.folderSource, folderSource)) return false;
     if (cached.validUntilMs !== null && params.nowMs >= cached.validUntilMs) return false;
     return cached.hideInactiveSessions === params.state.hideInactiveSessions
+        && cached.showAllProjectSessions === params.state.showAllProjectSessions
         && areStringListsEqual(cached.pinnedSessionKeysV1, params.state.pinnedSessionKeysV1)
         && areAttentionStandingPoliciesEqual(cached.sessionAttentionStandingPolicy, params.state.sessionAttentionStandingPolicy)
         && cached.sessionListAttentionPromotionMode === params.state.sessionListAttentionPromotionMode
@@ -639,6 +643,7 @@ function useVisibleSessionListComputation(
         retainedVisibleSessionListProjections.set(computation.visible, {
             folderSource: state.folderSource,
             hideInactiveSessions: state.hideInactiveSessions,
+            showAllProjectSessions: state.showAllProjectSessions,
             pinnedSessionKeysV1: state.pinnedSessionKeysV1,
             sessionAttentionStandingPolicy: state.sessionAttentionStandingPolicy,
             sessionListAttentionPromotionMode: state.sessionListAttentionPromotionMode,
@@ -678,7 +683,7 @@ function useVisibleSessionListComputation(
 
 function countRenderedSessions(data: SessionListViewItem[] | null): number {
     if (!data) return 0;
-    return data.reduce((count, item) => count + (item.type === 'session' ? 1 : 0), 0);
+    return data.reduce((count, item) => count + (item.type === 'session' && !item.repeat ? 1 : 0), 0);
 }
 
 function resolvePreviousVisibleSessionListForRetention(
@@ -802,6 +807,7 @@ function useSessionListDataState(
     const activeData = useSessionListViewData();
     const openApprovalSessionIdList = useOpenApprovalSessionIds();
     const hideInactiveSessions = useSetting('hideInactiveSessions') === true;
+    const showAllProjectSessions = useSetting('sessionListShowAllProjectSessions') === true;
     const sessionListWorkingPlacementMode = normalizeSessionListWorkingPlacementMode(useSetting('sessionListWorkingPlacementModeV1'));
     const backgroundWorkAttentionMode = normalizeSessionListBackgroundWorkAttentionMode(useSetting('sessionListBackgroundWorkAttentionModeV1'));
     const sessionListFolderSortModeV1 = normalizeSessionListFolderSortModeV1(useLocalSetting('sessionListFolderSortModeV1'));
@@ -953,6 +959,7 @@ function useSessionListDataState(
 
     return React.useMemo(() => ({
         hideInactiveSessions,
+        showAllProjectSessions,
         pinnedSessionKeysV1,
         sessionAttentionStandingPolicy,
         sessionListAttentionPromotionMode,
@@ -976,6 +983,7 @@ function useSessionListDataState(
         attentionSource,
         folderSource,
         hideInactiveSessions,
+        showAllProjectSessions,
         normalizedGroupOrder,
         normalizedWorkspaceOrder,
         pinnedSessionKeysV1,

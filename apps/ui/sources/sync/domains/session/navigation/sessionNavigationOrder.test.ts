@@ -51,6 +51,16 @@ describe('session navigation order helpers', () => {
         ]);
     });
 
+    it('visits a session the list shows in several places once, at its first row', () => {
+        const entries = buildVisibleSessionNavigationEntries([
+            session('alpha', 'server-a'),
+            session('beta', 'server-a'),
+            session('alpha', 'server-a'),
+        ]);
+
+        expect(entries.map((entry) => [entry.index, entry.sessionKey])).toEqual([[0, 'server-a:alpha'], [1, 'server-a:beta']]);
+    });
+
     it('moves through visible session order without using MRU order', () => {
         const visibleEntries = buildVisibleSessionNavigationEntries([
             session('alpha', 'server-a'),

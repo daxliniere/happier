@@ -48,6 +48,11 @@ import {
     type SessionWorkspaceOrderV1,
 } from './sessionWorkspaceOrderStateV1';
 import type { SessionListWorkingRetentionKeySource } from './placement/sessionListWorkingRetention';
+import {
+    collectSessionListIndexSessionKeys,
+    markPlacedSessionListIndexRows,
+    mirrorSessionListIndexProjectSections,
+} from './sessionListRepeatedRows';
 
 export type { SessionListOrderingModeV1 } from './sessionListIndexOrdering';
 
@@ -55,6 +60,8 @@ export type ComputeVisibleSessionListIndexParams = Readonly<{
     source: ReadonlyArray<SessionListIndexItem> | null;
     resolveSessionRow: (serverId: string | null | undefined, sessionId: string) => SessionListRenderableSession | null;
     hideInactiveSessions: boolean;
+    /** Keep every session listed in its own project, whatever band or activity section also shows it. */
+    showAllProjectSessions?: boolean;
     pinnedSessionKeysV1: ReadonlyArray<string>;
     sessionListGroupOrderV1: Readonly<Record<string, ReadonlyArray<string> | undefined>>;
     sessionWorkspaceOrderV1?: SessionWorkspaceOrderV1;
@@ -211,6 +218,7 @@ function canReturnSourceForNoop(params: Readonly<{
     hasOrderingOverrides: boolean;
     hasArchivedSessionItems: boolean;
     hasOrphanHeaders: boolean;
+    showAllProjectSessions: boolean;
 }>): boolean {
     return params.orderingMode === 'custom'
         && !params.hideInactiveSessions
@@ -218,7 +226,8 @@ function canReturnSourceForNoop(params: Readonly<{
         && !params.presentationEnabled
         && !params.hasOrderingOverrides
         && !params.hasArchivedSessionItems
-        && !params.hasOrphanHeaders;
+        && !params.hasOrphanHeaders
+        && !params.showAllProjectSessions;
 }
 
 function buildPinnedSessionListIndexItems(params: Readonly<{
@@ -367,6 +376,7 @@ function computeVisibleSessionListIndexUnmeasured(
         organizationProjection?.pinnedSessionKeys ?? params.pinnedSessionKeysV1,
     );
     const presentationEnabled = params.presentation.enabled === true;
+    const showAllProjectSessions = params.showAllProjectSessions === true;
     const attentionPromotionMode = normalizeSessionListAttentionPromotionMode(params.attentionPromotion?.mode);
     const attentionPromotionEnabled = attentionPromotionMode !== 'off';
     const workingPlacementMode = normalizeSessionListWorkingPlacementMode(params.workingPlacement?.mode);
@@ -385,6 +395,7 @@ function computeVisibleSessionListIndexUnmeasured(
         hasOrderingOverrides,
         hasArchivedSessionItems: sourceState.hasArchivedSessionItems,
         hasOrphanHeaders: sourceState.hasOrphanHeaders,
+        showAllProjectSessions,
     }) && !attentionPromotionEnabled && !workingPlacementEnabled && !hasNonCustomSessionOrdering) {
         recordSourceProjectionTelemetry(telemetrySink, sourceState.visiblePlaceholderRows);
         return source as SessionListIndexItem[];
@@ -405,6 +416,7 @@ function computeVisibleSessionListIndexUnmeasured(
             hasOrderingOverrides: false,
             hasArchivedSessionItems: sourceState.hasArchivedSessionItems,
             hasOrphanHeaders: sourceState.hasOrphanHeaders,
+            showAllProjectSessions,
         }) && !attentionPromotionEnabled
         && !workingPlacementEnabled
         && !hasNonCustomSessionOrdering
@@ -424,6 +436,7 @@ function computeVisibleSessionListIndexUnmeasured(
         && !workingPlacementEnabled
         && !sourceState.hasArchivedSessionItems
         && !sourceState.hasOrphanHeaders
+        && !showAllProjectSessions
     ) {
         recordSourceProjectionTelemetry(telemetrySink, sourceState.visiblePlaceholderRows);
         return source as SessionListIndexItem[];
@@ -439,6 +452,7 @@ function computeVisibleSessionListIndexUnmeasured(
         && !hasOrderingOverrides
         && !sourceState.hasArchivedSessionItems
         && !sourceState.hasOrphanHeaders
+        && !showAllProjectSessions
         && !sourceState.hasInactiveSessionsThatNeedFiltering
         && !hasNonCustomSessionOrdering
     ) {
@@ -503,7 +517,17 @@ function computeVisibleSessionListIndexUnmeasured(
         resolveSessionRow: params.resolveSessionRow,
     });
 
-    const remainderPruned = pruneOrphanSessionListIndexHeaders(nonPinnedRemainder);
+    const remainderPruned = pruneOrphanSessionListIndexHeaders(showAllProjectSessions
+        ? markPlacedSessionListIndexRows(
+            orderedWithoutArchived,
+            collectSessionListIndexSessionKeys(
+                globalPlacements?.attentionItems ?? [],
+                globalPlacements?.workingItems ?? [],
+                pinnedSessions,
+            ),
+            pinnedSessionKeys,
+        )
+        : nonPinnedRemainder);
     const remainderAfterWorking = workingPlacementMode === 'withinGroups'
         ? applySessionListIndexWorkingPlacementWithinGroups({
             backgroundWorkAttentionMode: params.backgroundWorkAttentionMode,
@@ -527,7 +551,9 @@ function computeVisibleSessionListIndexUnmeasured(
         ? filterHiddenInactiveSessionListIndexItems(remainderAfterAttention, params.resolveSessionRow)
         : remainderAfterAttention;
 
-    const remainderPresented = applySessionListIndexPresentation(remainderFiltered, {
+    const remainderPresented = applySessionListIndexPresentation(showAllProjectSessions
+        ? mirrorSessionListIndexProjectSections(remainderFiltered)
+        : remainderFiltered, {
         enabled: params.presentation.enabled,
         presentation: params.presentation.presentation,
         selectedServerIds: params.presentation.selectedServerIds,
