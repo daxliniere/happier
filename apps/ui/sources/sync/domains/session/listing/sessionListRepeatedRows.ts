@@ -111,7 +111,8 @@ function mergeProjectRows(
             continue;
         }
         // This section shows no row or heading for the group, so its sessions sit directly under the project.
-        merged.push(...repeats.map((item): SessionItem => (item.groupKey === block.projectGroupKey ? item : {
+        const projectIndex = resolveInsertionIndex(merged, block.projectGroupKey, block.section) ?? merged.length;
+        merged.splice(projectIndex, 0, ...repeats.map((item): SessionItem => (item.groupKey === block.projectGroupKey ? item : {
             ...item,
             groupKey: block.projectGroupKey,
             groupKind: 'project',

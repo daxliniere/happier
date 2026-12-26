@@ -151,6 +151,20 @@ describe('filterCollapsedSessionListItems with sessions repeated across sections
         expect(hiddenCount({ 'active-a': true }, 0)).toBe(2);
         expect(hiddenCount({ 'project-a@active': true }, 1)).toBe(3);
     });
+
+    it('flags a section heading for a repeated session it hides, without counting it', () => {
+        const base = session('off', 'project-a', null, 0);
+        const items: SessionListViewItem[] = [
+            { type: 'header', headerKind: 'active', title: 'Active', groupKey: 'active-a', serverId: 'server-a' },
+            session('on', 'project-a', null, 0),
+            { ...base, session: { ...base.session, presence: 'online', hasPendingPermissionRequests: true }, repeat: 'otherSection' },
+        ];
+
+        expect(filterCollapsedSessionListItems(items, { 'active-a': true })[0]).toMatchObject({
+            collapsedSessionCount: 1,
+            collapsedHasWarning: true,
+        });
+    });
 });
 
 describe('filterCollapsedSessionListItems collapsed attention flags', () => {

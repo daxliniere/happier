@@ -190,6 +190,22 @@ describe('show all sessions in Project', () => {
             .toMatchObject({ section: 'active', groupKey: PROJECT_A, groupKind: 'project', folderId: null, folderDepth: 0 });
     });
 
+    it('keeps active sessions first when a folder session falls back to the project', () => {
+        const { index } = project([
+            sectionHeader('active'), projectHeader(PROJECT_A, 'active'),
+            folderHeader(PROJECT_A, 'one'), row('one-on', 'active', PROJECT_A, { folderId: 'one' }),
+            sectionHeader('inactive'), projectHeader(PROJECT_A, 'inactive'),
+            folderHeader(PROJECT_A, 'two'), row('two-off', 'inactive', PROJECT_A, { folderId: 'two' }),
+            row('root-off', 'inactive', PROJECT_A),
+        ]);
+        const lines = outline(index);
+        expect(lines.slice(lines.indexOf('# inactive'))).toEqual([
+            '# inactive', `# project ${PROJECT_A} inactive`,
+            '# folder two', 'two-off',
+            'one-on (otherSection)', 'root-off',
+        ]);
+    });
+
     it('gives every row its own identity and keeps row objects across an unchanged rebuild', () => {
         const pinned = { pinnedSessionKeysV1: ['s1:a-on'] };
         const first = project(source, pinned);

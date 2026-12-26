@@ -62,8 +62,8 @@ export function filterCollapsedSessionListItems(
     const hiddenCounts = new Map<string, number>();
     const hiddenAttention = new Map<string, { failed: boolean; warning: boolean }>();
     const nowMs = Date.now();
-    const bump = (key: string, hidden: Extract<SessionListViewItem, { type: 'session' }>) => {
-        hiddenCounts.set(key, (hiddenCounts.get(key) ?? 0) + 1);
+    const bump = (key: string, hidden: Extract<SessionListViewItem, { type: 'session' }>, counted = true) => {
+        if (counted) hiddenCounts.set(key, (hiddenCounts.get(key) ?? 0) + 1);
         // Only red (failed) and yellow (needs permission or an answer) are surfaced on a collapsed heading.
         const attention = deriveSessionListRowAttention({
             session: hidden.session,
@@ -134,8 +134,9 @@ export function filterCollapsedSessionListItems(
 
         if (skipUntilNextSection) {
             ensureResult(index);
-            // A section heading counts its own sessions, not the ones repeated from the other section.
-            if (item.repeat !== 'otherSection') bump(sectionKey, item);
+            // A section heading counts its own sessions, not the ones repeated from the other section,
+            // but its dots still reflect every row it hides.
+            bump(sectionKey, item, item.repeat !== 'otherSection');
             continue;
         }
 
