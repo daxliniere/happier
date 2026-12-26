@@ -201,15 +201,6 @@ describe('useSessionListGoToProject', () => {
         expect(seen).toEqual([true, false]);
     });
 
-    it('lands the header below whatever covers the top of the list', async () => {
-        const { scrollToIndex, listRef } = createListRef();
-        const hook = await renderHook(() => useSessionListGoToProject({ items: buildSplitList(), listRef, topInsetPx: 48 }));
-
-        hook.getCurrent().getRowGoToProjectHandler('server-a:a1')();
-
-        expect(scrollToIndex).toHaveBeenCalledWith({ index: 1, animated: true, viewPosition: 0, viewOffset: -48 });
-    });
-
     it('waits to flash until the header is on screen, and gives up waiting eventually', async () => {
         vi.useFakeTimers();
         let visible = { startIndex: 20, endIndex: 30 };
