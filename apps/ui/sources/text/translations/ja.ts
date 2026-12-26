@@ -7217,6 +7217,8 @@ localTailscale: {
     workingSectionTitle: '処理中',
     hideInactiveSessions: '非アクティブなセッションを非表示',
     showInactiveSessions: '非アクティブなセッションを表示',
+    showAllProjectSessions: 'プロジェクト内のすべてのセッションを表示',
+    hideAllProjectSessions: 'プロジェクト内のすべてのセッションを非表示',
   },
 
   directSessions: {

@@ -1488,6 +1488,7 @@ export function buildSessionListShellViewItemSignature(item: SessionListViewItem
     item.attentionPromotionReason ?? '',
     item.workingPlacementReason ?? '',
     item.variant ?? '',
+    item.repeat ?? '',
     buildSessionListWorkspaceSignature(item.workspace),
     item.session.meaningfulActivityAt ?? '',
     item.session.active === true ? '1' : '0',

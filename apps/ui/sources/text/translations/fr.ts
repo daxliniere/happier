@@ -6568,6 +6568,8 @@ export const fr: TranslationStructure = {
         workingSectionTitle: 'En cours',
         hideInactiveSessions: 'Masquer les sessions inactives',
         showInactiveSessions: 'Afficher les sessions inactives',
+        showAllProjectSessions: 'Afficher toutes les sessions dans le projet',
+        hideAllProjectSessions: 'Masquer toutes les sessions dans le projet',
     },
 
     directSessions: {

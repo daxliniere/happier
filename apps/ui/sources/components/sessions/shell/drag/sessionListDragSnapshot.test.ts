@@ -72,6 +72,22 @@ function viewItems(): SessionListViewItem[] {
 }
 
 describe('buildSessionListDragSnapshot', () => {
+    it('moves a repeated session by its main row only', () => {
+        const items: SessionListIndexItem[] = [
+            { type: 'header', title: 'Pinned', headerKind: 'pinned', groupKey: 'pinned' },
+            { ...sessionIndexItem('a', 'pinned', null, 0), groupKind: 'pinned' },
+            projectHeader('project-a'),
+            { ...sessionIndexItem('a', 'project-a', null, 0), section: 'active', repeat: 'placed' },
+            sessionIndexItem('b', 'project-a', null, 0),
+        ];
+        const snapshot = buildSessionListDragSnapshot({
+            items, viewItems: [], sessionDragKey: 'server-a:a', folderSortMode: 'mixed', foldersFeatureEnabled: true,
+        });
+
+        expect(snapshot.topology.rowMetadataById.get(treeRowId.session('server-a', 'a'))).toMatchObject({ containerId: 'pinned', itemIndex: 1 });
+        expect(snapshot.topology.rowsById.has(treeRowId.session('server-a', 'b'))).toBe(true);
+    });
+
     it('keeps separate drag targets for the same projects in Active and Inactive', () => {
         const items: SessionListIndexItem[] = (['active', 'inactive'] as const).flatMap((section) => [
             { type: 'header' as const, title: section, headerKind: section, groupKey: section, serverId: 'server-a' },

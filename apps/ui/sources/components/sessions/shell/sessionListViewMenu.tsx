@@ -40,6 +40,8 @@ export function SessionListViewMenuButton(props: Readonly<{
     onFolderSortModeChange: (mode: SessionListFolderSortModeV1) => void;
     hideInactiveSessions: boolean;
     onHideInactiveSessionsChange: (next: boolean) => void;
+    showAllProjectSessions: boolean;
+    onShowAllProjectSessionsChange: (next: boolean) => void;
     disabled?: boolean;
 }>) {
     const { theme } = useUnistyles();
@@ -113,6 +115,15 @@ export function SessionListViewMenuButton(props: Readonly<{
                 : t('sessionsList.hideInactiveSessions'),
             icon: <Icon name="funnel-simple" size={ICON_SIZE.sm} color={iconColor} />,
         },
+        {
+            id: props.showAllProjectSessions ? 'hide-all-project-sessions' : 'show-all-project-sessions',
+            testID: 'session-list-all-project-sessions-toggle',
+            category: t('sessionsList.filters'),
+            title: props.showAllProjectSessions
+                ? t('sessionsList.hideAllProjectSessions')
+                : t('sessionsList.showAllProjectSessions'),
+            icon: <Icon name="list" size={ICON_SIZE.sm} color={iconColor} />,
+        },
     ], [
         effectiveFolderSortMode,
         folderSortLockedByOrdering,
@@ -121,6 +132,7 @@ export function SessionListViewMenuButton(props: Readonly<{
         props.folderViewMode,
         props.hideInactiveSessions,
         props.orderingMode,
+        props.showAllProjectSessions,
         selectedIconColor,
     ]);
 
@@ -150,6 +162,14 @@ export function SessionListViewMenuButton(props: Readonly<{
         }
         if (itemId === 'show-inactive') {
             props.onHideInactiveSessionsChange(false);
+            return;
+        }
+        if (itemId === 'show-all-project-sessions') {
+            props.onShowAllProjectSessionsChange(true);
+            return;
+        }
+        if (itemId === 'hide-all-project-sessions') {
+            props.onShowAllProjectSessionsChange(false);
         }
     }, [props]);
 

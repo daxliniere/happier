@@ -71,14 +71,19 @@ export function buildVisibleSessionNavigationEntries(
     if (!items) return [];
 
     const entries: VisibleSessionNavigationEntry[] = [];
+    // A list may show one session in several places; stepping through it visits each session once.
+    const seenSessionKeys = new Set<string>();
     items.forEach((item, index) => {
         if (item.type !== 'session') return;
         const sessionId = normalizeSessionKeyPart(item.session?.id);
         if (!sessionId) return;
+        const sessionKey = buildServerScopedSessionKey(sessionId, normalizeSessionKeyPart(item.serverId));
+        if (seenSessionKeys.has(sessionKey)) return;
+        seenSessionKeys.add(sessionKey);
         entries.push({
             index,
             sessionId,
-            sessionKey: buildServerScopedSessionKey(sessionId, normalizeSessionKeyPart(item.serverId)),
+            sessionKey,
             ...(normalizeSessionKeyPart(item.serverId) ? { serverId: normalizeSessionKeyPart(item.serverId) } : null),
         });
     });

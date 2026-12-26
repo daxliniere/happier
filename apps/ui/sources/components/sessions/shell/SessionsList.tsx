@@ -32,6 +32,7 @@ import {
     type SessionListOrderingSectionMode,
 } from '@/sync/domains/session/listing/sessionListOrderingRules';
 import { isSessionListWorkingPlacementReason } from '@/sync/domains/session/listing/placement/sessionListPlacementProjection';
+import { buildSessionListRepeatSuffix } from '@/sync/domains/session/listing/sessionListIndex';
 import { deleteWorkspaceIfEmpty } from '@/sync/domains/session/listing/sessionWorkspaceDeletion';
 import {
     setSessionAttentionStanding,
@@ -607,6 +608,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         sessionTagsEnabled,
         hideInactiveSessions,
         setHideInactiveSessions,
+        showAllProjectSessions,
+        setShowAllProjectSessions,
         rememberLastProjectSessionSelections,
         workspaceLabelsV1,
         setWorkspaceLabelsV1,
@@ -1913,7 +1916,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         }
         const sid = String(item.serverId ?? '').trim();
         const id = String(item.session?.id ?? '').trim();
-        if (sid && id) return `session:${sid}:${id}`;
+        if (sid && id) return `session:${sid}:${id}${buildSessionListRepeatSuffix(item)}`;
         return `session:${index}`;
     }, []);
 
@@ -1945,6 +1948,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 onFolderSortModeChange={setSessionListFolderSortModeV1}
                 hideInactiveSessions={hideInactiveSessions}
                 onHideInactiveSessionsChange={setHideInactiveSessions}
+                showAllProjectSessions={showAllProjectSessions}
+                onShowAllProjectSessionsChange={setShowAllProjectSessions}
                 disabled={!folderActionsEnabled}
             />
         );
@@ -1979,6 +1984,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         setSessionListOrderingModeV1,
         setSessionListFolderSortModeV1,
         setHideInactiveSessions,
+        showAllProjectSessions,
+        setShowAllProjectSessions,
         setSessionFolderViewModeV1,
         setSearchQuery,
         setSelectedHeaderTags,

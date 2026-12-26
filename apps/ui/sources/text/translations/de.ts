@@ -6581,6 +6581,8 @@ export const de: TranslationStructure = {
         workingSectionTitle: 'Arbeitet',
         hideInactiveSessions: 'Inaktive Sessions ausblenden',
         showInactiveSessions: 'Inaktive Sessions zeigen',
+        showAllProjectSessions: 'Alle Sessions im Projekt zeigen',
+        hideAllProjectSessions: 'Alle Sessions im Projekt ausblenden',
     },
 
     directSessions: {

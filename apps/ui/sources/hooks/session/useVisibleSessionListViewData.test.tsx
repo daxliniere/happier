@@ -73,6 +73,7 @@ const sourceData = vi.hoisted(() => ({
     dataByServerId: {} as Record<string, SessionListViewItem[] | null>,
     sessionListViewDataByServerIdSelections: [] as ReadonlyArray<string>[],
     hideInactiveSessions: false,
+    sessionListShowAllProjectSessions: false,
     sessionListAttentionPromotionMode: 'off' as 'off' | 'global' | 'withinGroups',
     sessionListAttentionStandingDefault: false,
     backgroundWorkAttentionMode: 'keepWorking' as 'keepWorking' | 'keepWorkingUnread' | 'showUnread',
@@ -121,6 +122,7 @@ vi.mock('@/sync/domains/state/storage', async (importOriginal) => {
             useSessionOrganizationProjection: () => sourceData.sessionOrganizationProjection,
             useSetting: (key: string) => {
                 if (key === 'hideInactiveSessions') return sourceData.hideInactiveSessions;
+                if (key === 'sessionListShowAllProjectSessions') return sourceData.sessionListShowAllProjectSessions;
                 if (key === 'sessionListAttentionPromotionModeV1') return sourceData.sessionListAttentionPromotionMode;
                 if (key === 'sessionListAttentionStandingDefaultV1') return sourceData.sessionListAttentionStandingDefault;
                 if (key === 'sessionListBackgroundWorkAttentionModeV1') return sourceData.backgroundWorkAttentionMode;
@@ -191,6 +193,7 @@ describe('useVisibleSessionListViewData', () => {
     });
     afterEach(async () => {
         sourceData.hideInactiveSessions = false;
+        sourceData.sessionListShowAllProjectSessions = false;
         sourceData.sessionListAttentionPromotionMode = 'off';
         sourceData.sessionListAttentionStandingDefault = false;
         sourceData.sessionListWorkingPlacementMode = 'off';
@@ -548,6 +551,39 @@ describe('useVisibleSessionListViewData', () => {
             'session:server-a:session-a',
         ]);
         expect(sourceData.sessionListViewDataByServerIdSelections).toEqual([[]]);
+        await hook.unmount();
+    });
+
+    it('repeats project sessions when the setting is turned on without counting them twice', async () => {
+        const sectionItems = (section: 'active' | 'inactive', sessionId: string): SessionListViewItem[] => [
+            { type: 'header', title: section, headerKind: section, serverId: 'server-a' },
+            {
+                type: 'header', title: '~/repo', headerKind: 'project', section,
+                groupKey: 'server:server-a:project:repo', serverId: 'server-a',
+            },
+            {
+                type: 'session',
+                session: makeRenderableSession(sessionId, { active: section === 'active' }),
+                section,
+                groupKey: 'server:server-a:project:repo',
+                groupKind: 'project',
+                serverId: 'server-a',
+            },
+        ];
+        sourceData.activeData = [...sectionItems('active', 'session-on'), ...sectionItems('inactive', 'session-off')];
+        const { useVisibleSessionListPaneState } = await import('./useVisibleSessionListViewData');
+        const hook = await renderHook(() => useVisibleSessionListPaneState());
+        const sessionIds = () => (hook.getCurrent().sessionListViewData ?? []).flatMap((item) => (
+            item.type === 'session' ? [item.session.id] : []
+        ));
+        expect(sessionIds()).toEqual(['session-on', 'session-off']);
+        expect(hook.getCurrent().visibleSessionCount).toBe(2);
+
+        sourceData.sessionListShowAllProjectSessions = true;
+        await hook.rerender();
+
+        expect(sessionIds()).toEqual(['session-on', 'session-off', 'session-on', 'session-off']);
+        expect(hook.getCurrent().visibleSessionCount).toBe(2);
         await hook.unmount();
     });
 

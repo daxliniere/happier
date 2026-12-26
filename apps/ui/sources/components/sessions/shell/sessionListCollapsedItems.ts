@@ -134,7 +134,8 @@ export function filterCollapsedSessionListItems(
 
         if (skipUntilNextSection) {
             ensureResult(index);
-            bump(sectionKey, item);
+            // A section heading counts its own sessions, not the ones repeated from the other section.
+            if (item.repeat !== 'otherSection') bump(sectionKey, item);
             continue;
         }
 

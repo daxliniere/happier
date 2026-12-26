@@ -6582,6 +6582,8 @@ deps: {
         workingSectionTitle: 'Treballant',
         hideInactiveSessions: 'Amaga sessions inactives',
         showInactiveSessions: 'Mostra sessions inactives',
+        showAllProjectSessions: 'Mostra totes les sessions al projecte',
+        hideAllProjectSessions: 'Amaga totes les sessions al projecte',
     },
 
     directSessions: {

@@ -347,6 +347,8 @@ export function buildSessionListTreeRows(params: BuildSessionListTreeRowsParams)
         }
 
         if (item.type === 'session') {
+            // A repeated row is display-only; the session's main row is the one that can be moved.
+            if (item.repeat) return;
             const folderId = item.groupKind !== 'pinned' && typeof item.folderId === 'string' && item.folderId.trim() ? item.folderId.trim() : null;
             const parentRowId = folderId ? treeRowId.folder(folderId) : null;
             const containerId = parentRowId ?? activeRoot.containerId;

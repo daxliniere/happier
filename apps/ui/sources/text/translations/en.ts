@@ -6613,6 +6613,8 @@ export const en = {
         workingSectionTitle: 'Working',
         hideInactiveSessions: 'Hide inactive sessions',
         showInactiveSessions: 'Show inactive sessions',
+        showAllProjectSessions: 'Show all sessions in Project',
+        hideAllProjectSessions: 'Hide all sessions in Project',
     },
 
     directSessions: {

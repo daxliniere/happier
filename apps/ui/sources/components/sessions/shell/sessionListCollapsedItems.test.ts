@@ -133,6 +133,26 @@ describe('filterCollapsedSessionListItems project headers shared by Active and I
     });
 });
 
+describe('filterCollapsedSessionListItems with sessions repeated across sections', () => {
+    it('counts only a section\'s own sessions on its heading, and every hidden row on a project heading', () => {
+        const repeated = { ...session('off', 'project-a', null, 0), repeat: 'otherSection' as const };
+        const items: SessionListViewItem[] = [
+            { type: 'header', headerKind: 'active', title: 'Active', groupKey: 'active-a', serverId: 'server-a' },
+            { type: 'header', headerKind: 'project', title: '~/repo', groupKey: 'project-a', section: 'active', serverId: 'server-a' },
+            { ...session('pinned', 'project-a', null, 0), repeat: 'placed' },
+            session('on', 'project-a', null, 0),
+            repeated,
+        ];
+        const hiddenCount = (keys: Record<string, boolean>, index: number) => {
+            const header = filterCollapsedSessionListItems(items, keys)[index];
+            return header?.type === 'header' ? header.collapsedSessionCount : undefined;
+        };
+
+        expect(hiddenCount({ 'active-a': true }, 0)).toBe(2);
+        expect(hiddenCount({ 'project-a@active': true }, 1)).toBe(3);
+    });
+});
+
 describe('filterCollapsedSessionListItems collapsed attention flags', () => {
     it('flags red for a failed hidden session and yellow for one needing permission, nothing for others', () => {
         const withSession = (id: string, extra: Record<string, unknown>) => {

@@ -173,6 +173,7 @@ export function useSessionListViewState({
     const [sessionFolderViewModeRaw, setSessionFolderViewModeV1] = useSessionFolderViewModeMutable('sessionFolderViewModeV1');
     const sessionTagsEnabled = useSetting('sessionTagsEnabled');
     const [hideInactiveSessionsSetting, setHideInactiveSessions] = useSettingMutable('hideInactiveSessions');
+    const [showAllProjectSessionsSetting, setShowAllProjectSessions] = useSettingMutable('sessionListShowAllProjectSessions');
     const rememberLastProjectSessionSelections = useSetting('rememberLastProjectSessionSelections') !== false;
     const workspaceFaviconsEnabled = useSetting('workspaceFaviconsEnabled') !== false;
     const groupGitWorktreesByRepository = useSetting('sessionListGroupGitWorktreesV1') !== false;
@@ -605,6 +606,8 @@ export function useSessionListViewState({
         sessionTagsEnabled,
         hideInactiveSessions,
         setHideInactiveSessions,
+        showAllProjectSessions: showAllProjectSessionsSetting === true,
+        setShowAllProjectSessions,
         rememberLastProjectSessionSelections,
         workspaceLabelsV1,
         setWorkspaceLabelsV1,
