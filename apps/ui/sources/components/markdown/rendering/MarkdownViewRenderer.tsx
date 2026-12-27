@@ -222,6 +222,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
         text: string;
         rect: DOMRect;
         actions: readonly MarkdownInlineCodeAction[];
+        clearOriginalSelection: () => void;
     }> | null>(null);
     const toastRef = React.useRef<HTMLDivElement>(null);
     const resolveActionsRef = React.useRef(resolveActions);
@@ -261,14 +262,27 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
                 return;
             }
             claimInlineCodeGesture(gesture);
+            const selection = content.ownerDocument.getSelection();
+            const { anchorNode, anchorOffset, focusNode, focusOffset } = selection ?? {};
+            const originalSelection = () => selection?.anchorNode === anchorNode && selection?.anchorOffset === anchorOffset
+                && selection?.focusNode === focusNode && selection?.focusOffset === focusOffset;
+            const clearOriginalSelection = () => {
+                if (anchorNode && focusNode && code.contains(anchorNode) && code.contains(focusNode) && originalSelection()) {
+                    selection?.removeAllRanges();
+                }
+            };
             // Only spans that name something openable get a menu; everything else copies at once.
             void resolve(text).catch(() => null).then((actions) => {
+                if (selection && !selection.isCollapsed && !originalSelection()) {
+                    releaseInlineCodeGesture(gesture);
+                    return;
+                }
                 if (isStillMounted() && actions && actions.length > 0) {
-                    setMenu({ gesture, text, rect, actions });
+                    setMenu({ gesture, text, rect, actions, clearOriginalSelection });
                     return;
                 }
                 releaseInlineCodeGesture(gesture);
-                if (isStillMounted()) copyWithFeedback(text, rect, isStillMounted);
+                if (!actions?.length && gesture === latestInlineCodeGesture) copyWithFeedback(text, rect, isStillMounted);
             });
         };
 
@@ -281,12 +295,10 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
 
     const closeMenu = React.useCallback(() => {
         // Drop the double-clicked word so the Quote bubble does not appear once the menu goes away.
-        const content = contentRef.current as unknown as HTMLElement | null;
-        const selection = content?.ownerDocument.getSelection();
-        if (selection?.anchorNode && content?.contains(selection.anchorNode)) selection.removeAllRanges();
+        menu?.clearOriginalSelection();
         if (menu) releaseInlineCodeGesture(menu.gesture);
         setMenu(null);
-    }, [contentRef, menu]);
+    }, [menu]);
     const menuActions = React.useMemo<ActionListItem[]>(() => {
         if (!menu) return [];
         return [

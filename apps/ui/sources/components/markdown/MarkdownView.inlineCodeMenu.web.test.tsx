@@ -12,21 +12,15 @@ vi.mock('react-native-enriched-markdown', () => ({
     EnrichedMarkdownText: () => <p>Open <code>apps/ui/App.tsx</code> or run <code>git status</code>.</p>,
 }));
 
-vi.mock('./rendering/MarkdownInlineCodeMenu', () => ({
-    MarkdownInlineCodeMenu: (props: { actions: readonly { id: string; label: string; onPress: () => void }[] }) => (
-        <div data-testid="inline-code-menu">
-            {props.actions.map((action) => (
-                <button key={action.id} data-testid={`menu-${action.id}`} onClick={action.onPress}>{action.label}</button>
-            ))}
-        </div>
-    ),
-}));
+function menuAction(id: string) {
+    return document.querySelector<HTMLElement>(`[data-testid="markdown-inline-code-menu-${id}"]`);
+}
 
 installMarkdownCommonModuleMocks({
     reactNative: async () => {
         const { createReactNativeWebMock } = await import('@/dev/testkit/mocks/reactNative');
-        const { View, Text } = await import('react-native-web');
-        return createReactNativeWebMock({ View, Text });
+        const { View, Text, Pressable, ScrollView } = await import('react-native-web');
+        return createReactNativeWebMock({ View, Text, Pressable, ScrollView });
     },
 });
 
@@ -55,26 +49,47 @@ it('offers Copy plus the resolved actions for an openable span and copies everyt
         await dblclick('git status');
         expect(resolveInlineCodeActions).toHaveBeenCalledWith('git status');
         expect(setStringAsync).toHaveBeenCalledWith('git status');
-        expect(container.querySelector('[data-testid="inline-code-menu"]')).toBeNull();
+        expect(menuAction('copy')).toBeNull();
 
         setStringAsync.mockClear();
         await dblclick('apps/ui/App.tsx');
         expect(setStringAsync).not.toHaveBeenCalled();
-        const labels = Array.from(container.querySelectorAll('[data-testid="inline-code-menu"] button')).map((node) => node.textContent);
+        const labels = Array.from(document.querySelectorAll('[data-testid^="markdown-inline-code-menu-"]')).map((node) => node.textContent);
         expect(labels).toEqual(['Copy', 'Open file']);
 
         await act(async () => {
-            container.querySelector<HTMLElement>('[data-testid="menu-open-file"]')?.click();
+            menuAction('open-file')?.click();
         });
         expect(openFile).toHaveBeenCalledTimes(1);
-        expect(container.querySelector('[data-testid="inline-code-menu"]')).toBeNull();
+        expect(menuAction('copy')).toBeNull();
 
         await dblclick('apps/ui/App.tsx');
         await act(async () => {
-            container.querySelector<HTMLElement>('[data-testid="menu-copy"]')?.click();
+            menuAction('copy')?.click();
         });
         expect(setStringAsync).toHaveBeenCalledWith('apps/ui/App.tsx');
-        expect(container.querySelector('[data-testid="inline-code-menu"]')).toBeNull();
+        expect(menuAction('copy')).toBeNull();
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it('still copies a miss when the transcript row scrolls out during lookup', async () => {
+    const { MarkdownView } = await import('./MarkdownView');
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    setStringAsync.mockClear();
+    try {
+        await act(async () => root.render(
+            <MarkdownView markdown="Run `git status`." resolveInlineCodeActions={async () => null} />,
+        ));
+        await act(async () => {
+            container.querySelector('code:last-of-type')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            container.remove();
+        });
+        expect(setStringAsync).toHaveBeenCalledWith('git status');
     } finally {
         await act(async () => root.unmount());
         container.remove();
@@ -109,7 +124,7 @@ it('ignores a slower earlier lookup once a newer double click has taken over', a
         await act(async () => pending['apps/ui/App.tsx']?.([{ id: 'open-file', label: 'Open file', onPress: first }]));
 
         await act(async () => {
-            container.querySelector<HTMLElement>('[data-testid="menu-open-file"]')?.click();
+            menuAction('open-file')?.click();
         });
         expect(second).toHaveBeenCalledTimes(1);
         expect(first).not.toHaveBeenCalled();

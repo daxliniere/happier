@@ -15,12 +15,29 @@ type StatKind = 'file' | 'directory';
 
 const DEFAULT_TIMEOUT_MS = 400;
 const CACHE_TTL_MS = 15_000;
+const MAX_CACHED_PATHS = 64;
 const MAX_TEXT_LENGTH = 4096;
 
 const statCache = new Map<string, Readonly<{ kind: StatKind | null; expiresAt: number }>>();
+let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function clearTranscriptInlineCodeResolutionCache(): void {
+    clearTimeout(expiryTimer);
+    expiryTimer = undefined;
     statCache.clear();
+}
+
+// Entries are written in expiry order. One timer also clears paths when the transcript is idle.
+function expireCachedPaths(): void {
+    expiryTimer = undefined;
+    const now = Date.now();
+    for (const [key, entry] of statCache) {
+        if (entry.expiresAt > now && statCache.size <= MAX_CACHED_PATHS) {
+            expiryTimer = setTimeout(expireCachedPaths, entry.expiresAt - now);
+            break;
+        }
+        statCache.delete(key);
+    }
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
@@ -112,7 +129,12 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
         // Timeouts and RPC failures are transient: undefined means "unknown", never cached.
         if (!stat || !stat.success) return undefined;
         const kind = stat.exists && (stat.kind === 'file' || stat.kind === 'directory') ? stat.kind : null;
+        statCache.delete(key);
         statCache.set(key, { kind, expiresAt: Date.now() + CACHE_TTL_MS });
+        if (expiryTimer === undefined || statCache.size > MAX_CACHED_PATHS) {
+            clearTimeout(expiryTimer);
+            expireCachedPaths();
+        }
         return kind;
     };
 
