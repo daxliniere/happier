@@ -78,6 +78,12 @@ it('leaves a newer selection available for Quote when the file lookup finishes',
         await act(async () => {
             selection.selectAllChildren(code);
             code.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+            selection.collapse(container.querySelector('p')!, 0);
+        });
+        expect(isInlineCodeGestureClaimed()).toBe(false);
+        await act(async () => {
+            selection.selectAllChildren(code);
+            code.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
             selection.selectAllChildren(container.querySelector('p')!.firstChild!);
         });
         expect(isInlineCodeGestureClaimed()).toBe(false);

@@ -18,13 +18,15 @@ const CACHE_TTL_MS = 15_000;
 const MAX_CACHED_PATHS = 64;
 const MAX_TEXT_LENGTH = 4096;
 
-const statCache = new Map<string, Readonly<{ kind: StatKind | null; expiresAt: number }>>();
+const statCache = new Map<string, Readonly<{ result: Promise<StatKind | null | undefined>; expiresAt: number }>>();
 let expiryTimer: ReturnType<typeof setTimeout> | undefined;
 
-export function clearTranscriptInlineCodeResolutionCache(): void {
+export function clearTranscriptInlineCodeResolutionCache(): number {
+    const removed = statCache.size;
     clearTimeout(expiryTimer);
     expiryTimer = undefined;
     statCache.clear();
+    return removed;
 }
 
 // Entries are written in expiry order. One timer also clears paths when the transcript is idle.
@@ -40,12 +42,12 @@ function expireCachedPaths(): void {
     }
 }
 
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | null> {
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | undefined> {
     return new Promise((resolve) => {
-        const timer = setTimeout(() => resolve(null), timeoutMs);
+        const timer = setTimeout(() => resolve(undefined), timeoutMs);
         promise.then(
             (value) => { clearTimeout(timer); resolve(value); },
-            () => { clearTimeout(timer); resolve(null); },
+            () => { clearTimeout(timer); resolve(undefined); },
         );
     });
 }
@@ -124,18 +126,22 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     const lookup = async (path: string): Promise<StatKind | null | undefined> => {
         const key = `${params.sessionId}\u0000${targetKey}\u0000${params.workspacePath ?? ''}\u0000${path}`;
         const cached = statCache.get(key);
-        if (cached && cached.expiresAt > Date.now()) return cached.kind;
-        const stat = await withTimeout(params.statFile(params.sessionId, path), timeoutMs);
-        // Timeouts and RPC failures are transient: undefined means "unknown", never cached.
-        if (!stat || !stat.success) return undefined;
-        const kind = stat.exists && (stat.kind === 'file' || stat.kind === 'directory') ? stat.kind : null;
+        if (cached && cached.expiresAt > Date.now()) return withTimeout(cached.result, timeoutMs);
+        // The RPC has no cancellation handle. Share it across gestures, each with its own deadline.
+        const result = params.statFile(params.sessionId, path).then((stat): StatKind | null | undefined => {
+            if (!stat.success) return undefined;
+            return stat.exists && (stat.kind === 'file' || stat.kind === 'directory') ? stat.kind : null;
+        }, () => undefined);
         statCache.delete(key);
-        statCache.set(key, { kind, expiresAt: Date.now() + CACHE_TTL_MS });
+        statCache.set(key, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+        void result.then((kind) => {
+            if (kind === undefined && statCache.get(key)?.result === result) statCache.delete(key);
+        });
         if (expiryTimer === undefined || statCache.size > MAX_CACHED_PATHS) {
             clearTimeout(expiryTimer);
             expireCachedPaths();
         }
-        return kind;
+        return withTimeout(result, timeoutMs);
     };
 
     const toActions = (reference: ResolvedWorkspaceFileReference, kind: StatKind): readonly TranscriptInlineCodeAction[] | null => {
@@ -155,7 +161,7 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
 
     const kind = await lookup(resolved.filePath);
     if (kind) return toActions(resolved, kind);
-    if (kind === undefined || fromUnc || resolved.filePath.includes('/')) return null;
+    if (kind === undefined || /[\\/]/.test(original) || resolved.filePath.includes('/')) return null;
 
     if (!scope) return null;
     const indexed = (params.getIndexedFiles ?? ((s) => fileSearchCache.getAllFiles(s)))(scope);
