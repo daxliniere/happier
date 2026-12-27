@@ -480,6 +480,7 @@ export const en = {
     },
 
     transcript: {
+        messageReference: ({ seq, title }: { seq: number; title: string }) => `Message seq ${seq} in "${title}"`,
         quote: {
             action: 'Quote',
             actionA11y: 'Quote the selected text in your message',

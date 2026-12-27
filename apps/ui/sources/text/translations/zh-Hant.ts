@@ -860,6 +860,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
     },
 
     transcript: {
+        messageReference: ({ seq, title }) => `「${title}」中的訊息 ${seq}`,
 
       quote: {
 

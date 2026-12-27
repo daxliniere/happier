@@ -715,6 +715,7 @@ export const pt: TranslationStructure = {
   },
 
   transcript: {
+    messageReference: ({ seq, title }) => `Mensagem ${seq} em “${title}”`,
 
     quote: {
 

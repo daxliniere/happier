@@ -166,6 +166,23 @@ describe('MessageView timestamps', () => {
         });
     });
 
+    it('keeps public timestamps visible without offering private session references', async () => {
+        timestampDisplayMode = 'always';
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        for (const kind of ['user-text', 'agent-text'] as const) {
+            const screen = await renderScreen(
+                <MessageView
+                    sessionId="s1"
+                    metadata={null}
+                    interaction={{ canSendMessages: false, canApprovePermissions: false, permissionDisabledReason: 'public' }}
+                    message={{ kind, id: kind, localId: kind, seq: 42, createdAt: 1, text: 'hello' }}
+                />,
+            );
+            expect(screen.findByTestId(`transcript-message-timestamp:${kind}`)).toBeTruthy();
+            expect(screen.findByTestId(`transcript-message-timestamp-press:${kind}`)).toBeNull();
+        }
+    });
+
     it('renders always-visible web timestamps after hover action space', async () => {
         timestampDisplayMode = 'always';
         copyButtonsVisible = false;
