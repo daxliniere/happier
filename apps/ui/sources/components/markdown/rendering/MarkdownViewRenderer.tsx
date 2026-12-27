@@ -273,7 +273,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
             };
             // Only spans that name something openable get a menu; everything else copies at once.
             void resolve(text).catch(() => null).then((actions) => {
-                if (selection && !selection.isCollapsed && !originalSelection()) {
+                if (!originalSelection() && (code.isConnected || !selection?.isCollapsed)) {
                     releaseInlineCodeGesture(gesture);
                     return;
                 }
@@ -282,7 +282,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
                     return;
                 }
                 releaseInlineCodeGesture(gesture);
-                if (!actions?.length && gesture === latestInlineCodeGesture) copyWithFeedback(text, rect, isStillMounted);
+                if (gesture === latestInlineCodeGesture) copyWithFeedback(text, rect, isStillMounted);
             });
         };
 

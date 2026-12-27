@@ -269,9 +269,11 @@ describe('resolveTranscriptInlineCodeActions', () => {
     });
 
     it('falls back to null on stat timeout without caching the transient failure', async () => {
+        let finish!: () => void;
+        const slow = new Promise((resolve) => { finish = () => resolve({ success: false }); });
         const statFile = vi
             .fn()
-            .mockImplementationOnce(() => new Promise(() => {}))
+            .mockImplementationOnce(() => slow)
             .mockResolvedValueOnce({ success: true as const, exists: true, kind: 'file' as const });
 
         const timedOut = await resolveTranscriptInlineCodeActions({
@@ -285,6 +287,13 @@ describe('resolveTranscriptInlineCodeActions', () => {
             timeoutMs: 10,
         });
         expect(timedOut).toBeNull();
+        const retry = resolveTranscriptInlineCodeActions({
+            text: 'README.md', canOpenFiles: true, sessionId: 's1', workspacePath: '/work/repo',
+            openFile: vi.fn(), openFolder: vi.fn(), statFile,
+        });
+        finish();
+        expect(await retry).toBeNull();
+        expect(statFile).toHaveBeenCalledTimes(1);
 
         const recovered = await resolveTranscriptInlineCodeActions({
             text: 'README.md',
@@ -347,6 +356,7 @@ describe('resolveTranscriptInlineCodeActions', () => {
             await lookup('file-0');
             expect(statFile).toHaveBeenCalledTimes(66);
             vi.advanceTimersByTime(15_000);
+            expect(clearTranscriptInlineCodeResolutionCache()).toBe(0);
             await lookup('file-0');
             expect(statFile).toHaveBeenCalledTimes(67);
         } finally {
@@ -456,10 +466,11 @@ describe('resolveTranscriptInlineCodeActions', () => {
         expect(openFolder).toHaveBeenCalledWith('My Folder');
     });
 
-    it('does not substitute a nested index match for a missing explicit UNC file', async () => {
+    it.each(['//trusted/share/work/repo/README.md', './README.md', '/work/repo/README.md', 'file:///work/repo/README.md'])(
+        'does not substitute a nested index match for missing explicit %s', async (text) => {
         const actions = await resolveTranscriptInlineCodeActions({
-            text: '//trusted/share/work/repo/README.md',
-            canOpenFiles: true, sessionId: 's1', workspacePath: '//trusted/share/work/repo',
+            text,
+            canOpenFiles: true, sessionId: 's1', workspacePath: text.startsWith('//') ? '//trusted/share/work/repo' : '/work/repo',
             openFile: vi.fn(), openFolder: vi.fn(),
             statFile: async () => ({ success: true, exists: false }),
             resolveFileSuggestionScope: () => SCOPE,

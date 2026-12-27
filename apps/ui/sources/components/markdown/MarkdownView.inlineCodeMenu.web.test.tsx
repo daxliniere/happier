@@ -75,7 +75,7 @@ it('offers Copy plus the resolved actions for an openable span and copies everyt
     }
 });
 
-it('still copies a miss when the transcript row scrolls out during lookup', async () => {
+it.each([true, false])('copies when the row scrolls out during lookup (hit: %s)', async (hit) => {
     const { MarkdownView } = await import('./MarkdownView');
     const container = document.createElement('div');
     document.body.append(container);
@@ -83,7 +83,8 @@ it('still copies a miss when the transcript row scrolls out during lookup', asyn
     setStringAsync.mockClear();
     try {
         await act(async () => root.render(
-            <MarkdownView markdown="Run `git status`." resolveInlineCodeActions={async () => null} />,
+            <MarkdownView markdown="Run `git status`." resolveInlineCodeActions={async () =>
+                hit ? [{ id: 'open-file', label: 'Open file', onPress: vi.fn() }] : null} />,
         ));
         await act(async () => {
             container.querySelector('code:last-of-type')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
