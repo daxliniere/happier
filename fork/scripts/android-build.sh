@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local Android build of the fork as "Happier" (Linux; needs the Android SDK, JDK 21, Bun and Yarn).
-# Produces a debug-signed APK (sideload) and an AAB signed with the upload key.
+# Produces a debug-signed arm64-only APK (sideload) and an AAB signed with the upload key.
 # Pass --apk-only to build the sideload APK without requiring the upload key.
 # Never uploads anything. Publishing is manual and INTERNAL TESTING ONLY; never publish publicly.
 #
@@ -67,7 +67,8 @@ fi
 python3 "$SCRIPT_DIR/verify-android-assets.py" --android-project "$PWD" "${ARCHIVES[@]}"
 
 mkdir -p "$OUTDIR"
-cp app/build/outputs/apk/release/*.apk "$OUTDIR/Happier-$VERSION-debugsigned.apk"
+bash "$SCRIPT_DIR/apk-arm64-only.sh" app/build/outputs/apk/release/*.apk \
+  "$OUTDIR/Happier-$VERSION-debugsigned.apk" app/debug.keystore
 if [[ "$APK_ONLY" == false ]]; then
   cp app/build/outputs/bundle/release/app-release.aab "$OUTDIR/Happier-upload-signed.aab"
   jarsigner -keystore "$KEYDIR/happier-upload.p12" -storetype PKCS12 \
