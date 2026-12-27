@@ -162,7 +162,7 @@ if [[ "$only" != linux ]]; then
   export SENTRY_DISABLE_AUTO_UPLOAD=true
   export CI=1
   if stage android bash "$repo/fork/scripts/android-build.sh"; then
-    apks=("$output"/android/*/Happier-debugsigned.apk)
+    apks=("$output"/android/*/Happier-*-debugsigned.apk)
     aabs=("$output"/android/*/Happier-upload-signed.aab)
     if [[ ${#apks[@]} != 1 || ${#aabs[@]} != 1 || ! -s "${apks[0]}" || ! -s "${aabs[0]}" ]] ||
       ! "$apksigner" verify "${apks[0]}" >> "$output/logs/android.log" 2>&1 ||

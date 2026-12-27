@@ -37,7 +37,8 @@ umask 000
 
 KEYDIR="${HAPPIER_KEY_DIR:-/GGGG/projects/CONCIERGE/HAPPIER/.release-private/happier}"
 BUILDS="${HAPPIER_FORK_BUILDS_DIR:-$REPO_ROOT/dist/fork-builds}"
-OUTDIR="$BUILDS/android-happier-$(cat "$REPO_ROOT/fork/VERSION")-$(date -u +%Y%m%d-%H%M%S)"
+VERSION="$(cat "$REPO_ROOT/fork/VERSION")"
+OUTDIR="$BUILDS/android-happier-$VERSION-$(date -u +%Y%m%d-%H%M%S)"
 
 cd "$REPO_ROOT/apps/ui"
 # Keep generated native configuration in sync with this build's APP_ENV and
@@ -66,7 +67,7 @@ fi
 python3 "$SCRIPT_DIR/verify-android-assets.py" --android-project "$PWD" "${ARCHIVES[@]}"
 
 mkdir -p "$OUTDIR"
-cp app/build/outputs/apk/release/*.apk "$OUTDIR/Happier-debugsigned.apk"
+cp app/build/outputs/apk/release/*.apk "$OUTDIR/Happier-$VERSION-debugsigned.apk"
 if [[ "$APK_ONLY" == false ]]; then
   cp app/build/outputs/bundle/release/app-release.aab "$OUTDIR/Happier-upload-signed.aab"
   jarsigner -keystore "$KEYDIR/happier-upload.p12" -storetype PKCS12 \

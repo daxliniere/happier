@@ -53,7 +53,7 @@ set -eu
 echo android >> "$CALLS"
 mkdir -p "$HAPPIER_FORK_BUILDS_DIR/android-test"
 label=$(cat fork/VERSION); [ "$STALE_LABEL" != 1 ] || label=0.2.19-fork.39
-python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("assets/app.config", "{\\"extra\\":{\\"app\\":{\\"forkVersion\\":\\"%s\\",\\"forkRelease\\":\\"%s\\"}}}" % (sys.argv[2], sys.argv[2])); z.close()' "$HAPPIER_FORK_BUILDS_DIR/android-test/Happier-debugsigned.apk" "$label"
+python3 -I -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1],"w"); z.writestr("assets/app.config", "{\\"extra\\":{\\"app\\":{\\"forkVersion\\":\\"%s\\",\\"forkRelease\\":\\"%s\\"}}}" % (sys.argv[2], sys.argv[2])); z.close()' "$HAPPIER_FORK_BUILDS_DIR/android-test/Happier-$label-debugsigned.apk" "$label"
 printf aab > "$HAPPIER_FORK_BUILDS_DIR/android-test/Happier-upload-signed.aab"
 `, true);
   put(join(root, 'jdk/bin/java'), '#!/bin/sh\nexit 0\n', true);
@@ -79,7 +79,7 @@ test('one invocation produces all deliverables, logs and verifiable checksums', 
   const result = f.run();
   assert.equal(result.status, 0, result.stdout + result.stderr);
   for (const name of ['server/happier-server-v0.2.17-linux-x64.tar.gz',
-    'cli/happier-v0.2.17-linux-x64.tar.gz', 'android/android-test/Happier-debugsigned.apk',
+    'cli/happier-v0.2.17-linux-x64.tar.gz', `android/android-test/Happier-${readFileSync(join(f.repo, 'fork/VERSION'), 'utf8').trim()}-debugsigned.apk`,
     'android/android-test/Happier-upload-signed.aab', 'logs/server.log', 'logs/cli.log', 'logs/android.log']) {
     assert.ok(existsSync(join(f.output, name)), name);
   }
@@ -93,7 +93,7 @@ test('a failed server does not suppress independent CLI/Android builds or report
   assert.notEqual(result.status, 0);
   assert.match(readFileSync(f.calls, 'utf8'), /release:build:binaries:cli/);
   assert.match(readFileSync(f.calls, 'utf8'), /android/);
-  assert.ok(existsSync(join(f.output, 'android/android-test/Happier-debugsigned.apk')));
+  assert.ok(existsSync(join(f.output, `android/android-test/Happier-${readFileSync(join(f.repo, 'fork/VERSION'), 'utf8').trim()}-debugsigned.apk`)));
   assert.match(readFileSync(join(f.output, 'RESULT.txt'), 'utf8'), /FAILED/);
 });
 
