@@ -666,6 +666,7 @@ export const es: TranslationStructure = {
   },
 
   transcript: {
+    messageReference: ({ seq, title }) => `Mensaje ${seq} en «${title}»`,
 
     quote: {
 

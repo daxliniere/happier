@@ -649,6 +649,7 @@ export const ja: TranslationStructure = {
   },
 
   transcript: {
+    messageReference: ({ seq, title }) => `「${title}」のメッセージ ${seq}`,
 
     quote: {
 

@@ -664,6 +664,7 @@ export const zhHans: TranslationStructure = {
   },
 
   transcript: {
+    messageReference: ({ seq, title }) => `“${title}”中的消息 ${seq}`,
 
     quote: {
 

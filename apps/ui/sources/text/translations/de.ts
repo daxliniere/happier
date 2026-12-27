@@ -482,6 +482,7 @@ export const de: TranslationStructure = {
     },
 
     transcript: {
+        messageReference: ({ seq, title }) => `Nachricht ${seq} in „${title}“`,
         quote: {
             action: 'Zitieren',
             actionA11y: 'Ausgewählten Text in deiner Nachricht zitieren',
