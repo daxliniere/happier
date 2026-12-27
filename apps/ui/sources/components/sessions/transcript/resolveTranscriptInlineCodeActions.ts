@@ -40,15 +40,14 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | nul
  */
 function mapUncToWorkspaceRelative(text: string, workspacePath: string | null | undefined): string | null {
     if (!workspacePath) return null;
-    const rest = text.replace(/\\/g, '/').split('/').filter(Boolean).slice(2);
-    const root = workspacePath.replace(/\\/g, '/').split('/').filter(Boolean).map((segment) => segment.toLowerCase());
-    for (let start = 0; start < root.length; start += 1) {
-        const span = root.slice(start);
-        if (rest.length > span.length && span.every((segment, index) => rest[index]?.toLowerCase() === segment)) {
-            return rest.slice(span.length).join('/');
-        }
-    }
-    return null;
+    const workspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '');
+    // CT100 exposes /GGGG/projects to Windows under the GGGG share on GGGG.
+    const root = /^\/GGGG\/projects(?:\/|$)/i.test(workspace) ? `//GGGG${workspace}` : workspace;
+    if (!/^\/\/[^/]+\/[^/]+/.test(root)) return null;
+    const path = text.replace(/\\/g, '/');
+    if (path.slice(0, root.length + 1).toLowerCase() !== `${root.toLowerCase()}/`) return null;
+    const child = path.slice(root.length + 1).replace(/\/+$/, '');
+    return isSafeWorkspaceRelativePath(child) ? child : null;
 }
 
 function withFilePath(reference: ResolvedWorkspaceFileReference, filePath: string): ResolvedWorkspaceFileReference {
@@ -86,20 +85,21 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
 }>): Promise<readonly TranscriptInlineCodeAction[] | null> {
     if (!params.canOpenFiles) return null;
     const original = params.text.trim();
-    const mapped = /^[\\/]{2}[^\\/]/.test(original) ? mapUncToWorkspaceRelative(original, params.workspacePath) : null;
-    const text = mapped ?? original;
-    if (!text || text.length > MAX_TEXT_LENGTH || /[\r\n]/.test(text) || /^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^file:\/\//i.test(text)) return null;
+    if (!original || original.length > MAX_TEXT_LENGTH || /[\r\n]/.test(original)) return null;
+    const fromUnc = /^[\\/]{2}/.test(original);
+    const text = fromUnc ? mapUncToWorkspaceRelative(original, params.workspacePath) : original;
+    if (!text || (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^file:\/\//i.test(text))) return null;
     const candidate = text.length > 1 ? text.replace(/\/+$/, '') : text;
     if (candidate === '.' || candidate === '..' || candidate === '') return null;
 
     // Inline code is literal text, not a URL: keep `%41` as written instead of decoding it to `A`.
     const literal = /^file:\/\//i.test(candidate) ? candidate : candidate.replace(/%/g, '%25');
     const resolved = resolveWorkspaceFileReference({ url: literal, workspacePath: params.workspacePath });
-    if (!resolved) return null;
+    if (!resolved || (fromUnc && !isSafeWorkspaceRelativePath(resolved.filePath))) return null;
     // Network shares are never contacted on a double click; the viewer must open them deliberately.
     if (/^[\\/]{2}/.test(text) || /^[\\/]{2}/.test(resolved.filePath)) return null;
     // Prose and commands never reach the machine; only a spaced span that contains a separator can be a path.
-    if (/\s/.test(text) && !/[\\/]/.test(text)) return null;
+    if (/\s/.test(original) && !/[\\/]/.test(original)) return null;
 
     const timeoutMs = params.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const scope = params.resolveFileSuggestionScope?.() ?? null;
@@ -133,7 +133,7 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
 
     const kind = await lookup(resolved.filePath);
     if (kind) return toActions(resolved, kind);
-    if (kind === undefined || resolved.filePath.includes('/')) return null;
+    if (kind === undefined || fromUnc || resolved.filePath.includes('/')) return null;
 
     if (!scope) return null;
     const indexed = (params.getIndexedFiles ?? ((s) => fileSearchCache.getAllFiles(s)))(scope);

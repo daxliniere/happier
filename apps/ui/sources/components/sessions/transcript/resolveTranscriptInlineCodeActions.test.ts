@@ -417,6 +417,37 @@ describe('resolveTranscriptInlineCodeActions', () => {
         expect(statFile).toHaveBeenCalledTimes(2);
     });
 
+    it('requires the full UNC workspace identity and a contained child before lookup', async () => {
+        const statFile = vi.fn(async () => ({ success: true, exists: true, kind: 'directory' }));
+        const openFolder = vi.fn();
+        const base = { canOpenFiles: true, sessionId: 's1', workspacePath: '//trusted/share/work/repo', openFile: vi.fn(), openFolder, statFile };
+        for (const text of [
+            '//other/share/work/repo/file',
+            '//trusted/other/work/repo/file',
+            '//trusted/share/repo/file',
+            '//trusted/share/work/repo/../file',
+            '//trusted/share/work/repo/sub/../../file',
+        ]) {
+            expect(await resolveTranscriptInlineCodeActions({ ...base, text })).toBeNull();
+        }
+        expect(statFile).not.toHaveBeenCalled();
+        const actions = await resolveTranscriptInlineCodeActions({ ...base, text: '//TRUSTED/share/work/repo/My Folder' });
+        actions?.[0]?.onPress();
+        expect(openFolder).toHaveBeenCalledWith('My Folder');
+    });
+
+    it('does not substitute a nested index match for a missing explicit UNC file', async () => {
+        const actions = await resolveTranscriptInlineCodeActions({
+            text: '//trusted/share/work/repo/README.md',
+            canOpenFiles: true, sessionId: 's1', workspacePath: '//trusted/share/work/repo',
+            openFile: vi.fn(), openFolder: vi.fn(),
+            statFile: async () => ({ success: true, exists: false }),
+            resolveFileSuggestionScope: () => SCOPE,
+            getIndexedFiles: () => [{ fileName: 'README.md', filePath: 'docs/', fullPath: 'docs/README.md', fileType: 'file' }],
+        });
+        expect(actions).toBeNull();
+    });
+
     it('maps a Windows UNC path that points inside the workspace onto the workspace-relative path', async () => {
         const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'directory' as const }));
         const openFolder = vi.fn();
@@ -440,6 +471,7 @@ describe('resolveTranscriptInlineCodeActions', () => {
         expect(openFolder).toHaveBeenCalledWith('Builds/compression-test');
 
         statFile.mockClear();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '//other/GGGG/PROJECTS/Get Bent Games/Pizza Parlour/Builds' })).resolves.toBeNull();
         await expect(resolveTranscriptInlineCodeActions({ ...base, text: '\\\\GGGG\\GGGG\\PROJECTS\\Other\\Builds' })).resolves.toBeNull();
         expect(statFile).not.toHaveBeenCalled();
     });
