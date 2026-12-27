@@ -16,6 +16,12 @@ const TranscriptQuoteContext = React.createContext<TranscriptQuoteHandler | null
 
 export const TranscriptQuoteProvider = TranscriptQuoteContext.Provider;
 
+/** The quote handler for an eligible row, for surfaces that offer Quote in their own menu. */
+export function useTranscriptQuote(eligible: boolean): TranscriptQuoteHandler | null {
+    const quote = React.useContext(TranscriptQuoteContext);
+    return eligible ? quote : null;
+}
+
 type TranscriptQuoteMarkdownProps = Readonly<{
     selectionActions?: readonly MarkdownSelectionAction[];
     testID?: string;

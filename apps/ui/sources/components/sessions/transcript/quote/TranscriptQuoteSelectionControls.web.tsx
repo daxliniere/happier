@@ -3,6 +3,7 @@ import { Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { FloatingOverlay } from '@/components/ui/overlays/FloatingOverlay';
+import { isInlineCodeGestureClaimed, subscribeInlineCodeGestureClaim } from '@/components/markdown/rendering/inlineCodeGestureClaim';
 import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
 import { usePressFeedback } from '@/components/ui/interaction/usePressFeedback';
 import { Popover } from '@/components/ui/popover';
@@ -22,6 +23,7 @@ export function TranscriptQuoteSelectionControls(props: TranscriptQuoteSelection
     const { theme } = useUnistyles();
     const pressFeedback = usePressFeedback({ tone: 'control' });
     const { sessionId, onQuote } = props;
+    const claimedByInlineCode = React.useSyncExternalStore(subscribeInlineCodeGestureClaim, isInlineCodeGestureClaimed);
     const [selection, setSelection] = React.useState<TranscriptQuoteSelection | null>(null);
 
     React.useEffect(() => {
@@ -72,7 +74,7 @@ export function TranscriptQuoteSelectionControls(props: TranscriptQuoteSelection
         onQuote(selection.text);
     }, [onQuote, selection]);
 
-    if (!selection || !onQuote) return null;
+    if (!selection || !onQuote || claimedByInlineCode) return null;
 
     return (
         <Popover
