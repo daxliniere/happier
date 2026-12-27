@@ -57,7 +57,7 @@ import { normalizeVoiceAgentTurnTranscriptText } from '@happier-dev/agents';
 import { MessageSelectionCheckbox } from '@/components/sessions/transcript/messageSelection/MessageSelectionCheckbox';
 import { SelectMessageButton } from '@/components/sessions/transcript/messageSelection/SelectMessageButton';
 import { useOptionalTranscriptSelectionRow } from '@/components/sessions/transcript/messageSelection/TranscriptMessageSelectionContext';
-import { useTranscriptQuoteMarkdownProps } from '@/components/sessions/transcript/quote/TranscriptQuoteContext';
+import { useTranscriptQuote, useTranscriptQuoteMarkdownProps } from '@/components/sessions/transcript/quote/TranscriptQuoteContext';
 import {
   resolveSelectableMessageText,
   stripLegacyAttachmentsBlock,
@@ -180,9 +180,11 @@ function useTranscriptInlineCodeActions(params: Readonly<{
   sessionId: string;
   workspacePath: string | null | undefined;
   router: SessionFileDeepLinkRouter;
+  quoteEligible: boolean;
 }>): MarkdownInlineCodeActionsResolver | undefined {
   const openTarget = useOpenSessionTarget({ sessionId: params.sessionId });
   const { canOpenFiles, sessionId, workspacePath, router } = params;
+  const quote = useTranscriptQuote(params.quoteEligible);
   return React.useMemo(() => {
     if (!canOpenFiles || Platform.OS !== 'web') return undefined;
     return async (text) => {
@@ -200,13 +202,18 @@ function useTranscriptInlineCodeActions(params: Readonly<{
         }),
         openFolder: (path) => openTarget({ kind: 'fileBrowser', revealPath: path, revealDirectory: true }),
       });
-      return actions?.map((action) => ({
+      // No actions means copy immediately; Quote alone does not earn a menu (the Quote bubble covers that).
+      if (!actions || actions.length === 0) return null;
+      const openActions = actions.map((action) => ({
         id: action.id,
         label: action.id === 'open-folder' ? t('files.openFolder') : t('files.openFile'),
         onPress: action.onPress,
-      })) ?? null;
+      }));
+      return quote
+        ? [...openActions, { id: 'quote', label: t('transcript.quote.action'), onPress: () => quote(text) }]
+        : openActions;
     };
-  }, [canOpenFiles, openTarget, router, sessionId, workspacePath]);
+  }, [canOpenFiles, openTarget, quote, router, sessionId, workspacePath]);
 }
 
 function useStructuredMessageJumpHandler(
@@ -637,6 +644,7 @@ function UserTextBlock(props: {
   });
   const resolveInlineCodeActions = useTranscriptInlineCodeActions({
     sessionId: props.sessionId,
+    quoteEligible: !isDiscarded && props.historical !== true,
     canOpenFiles: props.canOpenFiles,
     workspacePath: props.messageDisplayCommon.workspacePath,
     router,
@@ -1081,6 +1089,7 @@ function AgentTextBlock(props: {
   });
   const resolveInlineCodeActions = useTranscriptInlineCodeActions({
     sessionId: props.sessionId,
+    quoteEligible: props.historical !== true && !props.message.isThinking,
     canOpenFiles: props.canOpenFiles,
     workspacePath: props.messageDisplayCommon.workspacePath,
     router,

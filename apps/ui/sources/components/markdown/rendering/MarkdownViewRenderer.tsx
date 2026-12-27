@@ -16,6 +16,7 @@ import { usePreparedStreamingMarkdown, type MarkdownStreamingMode } from '../str
 import type { StreamingTextRevealPreset } from '../streaming/streamingTextRevealConfig';
 import type { MarkdownRenderingProfile } from './MarkdownRenderingProfile';
 import type { MarkdownRenderSegment } from './markdownRenderSegmentTypes';
+import { claimInlineCodeGesture, releaseInlineCodeGesture } from './inlineCodeGestureClaim';
 import { MarkdownInlineCodeMenu } from './MarkdownInlineCodeMenu';
 import { MarkdownSegmentView } from './MarkdownSegmentView';
 import { MarkdownCodeBlockWrapKeyProvider } from '../MarkdownCodeBlockWrapState';
@@ -217,6 +218,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
     const [anchor, setAnchor] = React.useState<DOMRect | null>(null);
     const [position, setPosition] = React.useState<{ left: number; top: number } | null>(null);
     const [menu, setMenu] = React.useState<Readonly<{
+        gesture: number;
         text: string;
         rect: DOMRect;
         actions: readonly MarkdownInlineCodeAction[];
@@ -237,6 +239,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
         const content = contentRef.current as unknown as HTMLElement | null;
         if (!content?.addEventListener) return;
 
+        let ownGesture = 0;
         // RN Web's View does not forward an onDoubleClick prop.
         const copyInlineCode = (event: MouseEvent) => {
             if (!(event.target instanceof Element)) return;
@@ -247,6 +250,8 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
 
             event.stopPropagation();
             const gesture = ++latestInlineCodeGesture;
+            releaseInlineCodeGesture(ownGesture);
+            ownGesture = gesture;
             setMenu(null);
             const rect = code.getBoundingClientRect();
             const isStillMounted = () => gesture === latestInlineCodeGesture && content.isConnected && content.contains(code);
@@ -255,19 +260,33 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
                 copyWithFeedback(text, rect, isStillMounted);
                 return;
             }
+            claimInlineCodeGesture(gesture);
             // Only spans that name something openable get a menu; everything else copies at once.
             void resolve(text).catch(() => null).then((actions) => {
-                if (!isStillMounted()) return;
-                if (actions && actions.length > 0) setMenu({ text, rect, actions });
-                else copyWithFeedback(text, rect, isStillMounted);
+                if (isStillMounted() && actions && actions.length > 0) {
+                    setMenu({ gesture, text, rect, actions });
+                    return;
+                }
+                releaseInlineCodeGesture(gesture);
+                if (isStillMounted()) copyWithFeedback(text, rect, isStillMounted);
             });
         };
 
         content.addEventListener('dblclick', copyInlineCode);
-        return () => content.removeEventListener('dblclick', copyInlineCode);
+        return () => {
+            content.removeEventListener('dblclick', copyInlineCode);
+            releaseInlineCodeGesture(ownGesture);
+        };
     }, [contentRef, copyWithFeedback]);
 
-    const closeMenu = React.useCallback(() => setMenu(null), []);
+    const closeMenu = React.useCallback(() => {
+        // Drop the double-clicked word so the Quote bubble does not appear once the menu goes away.
+        const content = contentRef.current as unknown as HTMLElement | null;
+        const selection = content?.ownerDocument.getSelection();
+        if (selection?.anchorNode && content?.contains(selection.anchorNode)) selection.removeAllRanges();
+        if (menu) releaseInlineCodeGesture(menu.gesture);
+        setMenu(null);
+    }, [contentRef, menu]);
     const menuActions = React.useMemo<ActionListItem[]>(() => {
         if (!menu) return [];
         return [
@@ -276,7 +295,7 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
                 testID: 'markdown-inline-code-menu-copy',
                 label: t('common.copy'),
                 onPress: () => {
-                    setMenu(null);
+                    closeMenu();
                     copyWithFeedback(menu.text, menu.rect, () => true);
                 },
             },
@@ -285,12 +304,12 @@ function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
                 testID: `markdown-inline-code-menu-${action.id}`,
                 label: action.label,
                 onPress: () => {
-                    setMenu(null);
+                    closeMenu();
                     action.onPress();
                 },
             })),
         ];
-    }, [copyWithFeedback, menu]);
+    }, [closeMenu, copyWithFeedback, menu]);
 
     React.useLayoutEffect(() => {
         const content = contentRef.current as unknown as HTMLElement | null;
