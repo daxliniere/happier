@@ -335,6 +335,26 @@ describe('resolveTranscriptInlineCodeActions', () => {
         });
     });
 
+    it('bounds cached paths and drops them after the reuse interval even when idle', async () => {
+        vi.useFakeTimers();
+        try {
+            const statFile = vi.fn(async () => ({ success: true, exists: false }));
+            const lookup = (text: string) => resolveTranscriptInlineCodeActions({
+                text, canOpenFiles: true, sessionId: 's1', workspacePath: '/repo',
+                openFile: vi.fn(), openFolder: vi.fn(), statFile,
+            });
+            for (let i = 0; i < 65; i++) await lookup(`file-${i}`);
+            await lookup('file-0');
+            expect(statFile).toHaveBeenCalledTimes(66);
+            vi.advanceTimersByTime(15_000);
+            await lookup('file-0');
+            expect(statFile).toHaveBeenCalledTimes(67);
+        } finally {
+            clearTranscriptInlineCodeResolutionCache();
+            vi.useRealTimers();
+        }
+    });
+
     it('keeps literal percent sequences instead of decoding them as URL escapes', async () => {
         const statFile = vi.fn(async () => ({ success: true as const, exists: true, kind: 'file' as const }));
 
