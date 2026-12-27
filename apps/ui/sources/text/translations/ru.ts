@@ -681,6 +681,7 @@ export const ru: TranslationStructure = {
   },
 
   transcript: {
+    messageReference: ({ seq, title }) => `Сообщение ${seq} в «${title}»`,
 
     quote: {
 

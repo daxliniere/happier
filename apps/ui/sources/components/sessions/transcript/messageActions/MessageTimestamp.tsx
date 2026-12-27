@@ -6,7 +6,9 @@ import { CopiedPill } from '@/components/ui/copy/CopiedPill';
 import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyFeedback';
 import { popupOutlineStyle } from '@/components/ui/overlays/popupOutlineStyle';
 import { Text } from '@/components/ui/text/Text';
+import { Modal } from '@/modal';
 import { storage } from '@/sync/domains/state/storage';
+import { resolveServerIdForSessionIdFromLocalState } from '@/sync/runtime/orchestration/serverScopedRpc/resolveServerIdForSessionIdFromLocalCache';
 import { t } from '@/text';
 import { getSessionName } from '@/utils/sessions/sessionUtils';
 import { setClipboardStringSafe } from '@/utils/ui/clipboard';
@@ -20,9 +22,13 @@ const DOUBLE_PRESS_MS = 400;
  * for the reader, and carries the session id and sequence number an agent needs to read the message.
  */
 function buildMessageReference(sessionId: string, seq: number): string {
-    const session = storage.getState().sessions[sessionId];
-    const title = (session ? getSessionName(session) : sessionId).replace(/[\\[\]]/g, '\\$&');
-    return `[Message seq ${seq} in "${title}"](/session/${encodeURIComponent(sessionId)}?jumpSeq=${seq})`;
+    const state = storage.getState();
+    const session = state.sessions[sessionId];
+    const serverId = resolveServerIdForSessionIdFromLocalState(state, sessionId);
+    const serverQuery = serverId ? `&serverId=${encodeURIComponent(serverId)}` : '';
+    const title = (session ? getSessionName(session) : sessionId).replace(/[\r\n]+/g, ' ');
+    const label = t('transcript.messageReference', { seq, title }).replace(/[\\[\]]/g, '\\$&');
+    return `[${label}](/session/${encodeURIComponent(sessionId)}?jumpSeq=${seq}${serverQuery})`;
 }
 
 export function MessageTimestamp(props: Readonly<{
@@ -32,7 +38,7 @@ export function MessageTimestamp(props: Readonly<{
     referenceTarget?: MessageReferenceTarget;
 }>): React.ReactElement {
     const { theme } = useUnistyles();
-    const { copiedKey, markCopied } = useTemporaryCopyFeedback();
+    const { copiedKey, markCopied, clearCopiedFeedback } = useTemporaryCopyFeedback();
     const lastPressAt = React.useRef(0);
     const sessionId = props.referenceTarget?.sessionId;
     const seq = props.referenceTarget?.seq ?? null;
@@ -43,8 +49,13 @@ export function MessageTimestamp(props: Readonly<{
         const isSecondPress = now - lastPressAt.current <= DOUBLE_PRESS_MS;
         lastPressAt.current = isSecondPress ? 0 : now;
         if (!isSecondPress) return;
-        if (await setClipboardStringSafe(buildMessageReference(sessionId, seq))) markCopied();
-    }, [markCopied, seq, sessionId]);
+        if (await setClipboardStringSafe(buildMessageReference(sessionId, seq))) {
+            markCopied();
+        } else {
+            clearCopiedFeedback();
+            Modal.alert(t('common.error'), t('items.failedToCopyToClipboard'));
+        }
+    }, [clearCopiedFeedback, markCopied, seq, sessionId]);
 
     const label = (
         <Text

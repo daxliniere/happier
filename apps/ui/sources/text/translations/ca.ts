@@ -656,6 +656,7 @@ export const ca: TranslationStructure = {
     },
 
     transcript: {
+        messageReference: ({ seq, title }) => `Missatge ${seq} de «${title}»`,
         quote: {
             action: 'Cita',
             actionA11y: 'Cita el text seleccionat al teu missatge',

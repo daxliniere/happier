@@ -826,7 +826,7 @@ function UserTextBlock(props: {
           <MessageActionRow
             messageId={props.message.id}
             timestampText={timestampText}
-            referenceTarget={{ sessionId: props.sessionId, seq }}
+            referenceTarget={props.interaction.permissionDisabledReason === 'public' ? undefined : { sessionId: props.sessionId, seq }}
             showActions={showMessageActions}
             showPinAction={showPinButton}
             pinAction={hasPinButton ? (
@@ -966,7 +966,7 @@ function UserTextBlock(props: {
           <MessageActionRow
             messageId={props.message.id}
             timestampText={timestampText}
-            referenceTarget={{ sessionId: props.sessionId, seq }}
+            referenceTarget={props.interaction.permissionDisabledReason === 'public' ? undefined : { sessionId: props.sessionId, seq }}
             showActions={showMessageActions}
             showPinAction={showPinButton}
             pinAction={hasPinButton ? (
@@ -1511,7 +1511,7 @@ function AgentTextBlock(props: {
         <MessageActionRow
           messageId={props.message.id}
           timestampText={timestampText}
-          referenceTarget={{ sessionId: props.sessionId, seq }}
+          referenceTarget={props.interaction.permissionDisabledReason === 'public' ? undefined : { sessionId: props.sessionId, seq }}
           showActions={showMessageActions}
           showPinAction={showPinButton}
           pinAction={hasPinButton ? (
