@@ -65,7 +65,8 @@ export function MessageTimestamp(props: Readonly<{
                 <Pressable
                     testID={`transcript-message-timestamp-press:${props.messageId}`}
                     onPress={handlePress}
-                    style={Platform.OS === 'web' ? styles.webPressable : null}
+                    // Never null: the native Unistyles Pressable wrapper runs Object.keys on this value.
+                    style={Platform.OS === 'web' ? styles.webPressable : undefined}
                 >
                     {label}
                 </Pressable>
