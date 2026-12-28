@@ -100,6 +100,10 @@ pub fn run() {
         std::process::exit(0);
     }
 
+    // Must precede the single-instance plugin, which exits this process when the app already runs.
+    #[cfg(target_os = "windows")]
+    single_instance::allow_running_desktop_to_take_foreground(&context.config().identifier);
+
     let mut builder = tauri::Builder::default();
 
     // First, as the plugin requires: a second launch hands its arguments to this process and exits
