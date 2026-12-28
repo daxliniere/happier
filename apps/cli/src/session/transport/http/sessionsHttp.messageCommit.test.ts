@@ -13,7 +13,7 @@ describe('sessionControl.sessionsHttp message commits', () => {
     vi.resetModules();
   });
 
-  it('posts plaintext stored content for commitSessionStoredMessage', async () => {
+  it.each([undefined, 4])('posts plaintext stored content with metadata precondition %s', async (expectedMetadataVersion) => {
     process.env.HAPPIER_SERVER_URL = 'http://server.example.test';
     vi.resetModules();
     const { commitSessionStoredMessage } = await import('./sessionsHttp');
@@ -30,6 +30,7 @@ describe('sessionControl.sessionsHttp message commits', () => {
       commitSessionStoredMessage({
         token: 'token-1',
         sessionId: 'sess-1',
+        expectedMetadataVersion,
         content: { t: 'plain', v: { type: 'user', text: 'hello' } },
         localId: 'local-1',
       }),
@@ -38,7 +39,9 @@ describe('sessionControl.sessionsHttp message commits', () => {
     expect(postSpy).toHaveBeenCalledWith(
       'http://server.example.test/v2/sessions/sess-1/messages',
       {
-        content: { t: 'plain', v: { type: 'user', text: 'hello' } },
+        ...(expectedMetadataVersion === undefined
+          ? { content: { t: 'plain', v: { type: 'user', text: 'hello' } } }
+          : { history: { expectedMetadataVersion: 4, content: { t: 'plain', v: { type: 'user', text: 'hello' } } } }),
         localId: 'local-1',
       },
       expect.objectContaining({

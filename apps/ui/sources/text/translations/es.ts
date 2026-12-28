@@ -6815,7 +6815,7 @@ export const es: TranslationStructure = {
     workspaceIconNotFound: 'No se pudo leer esa imagen dentro de este espacio de trabajo.',
     stopAllSessions: 'Detener todo',
     importHistory: 'Importar historial de sesiones',
-    importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `¿Importar el historial disponible de hasta ${count} sesiones directas de ${project}? Happier guardará las sesiones sin iniciar agentes.`,
+    importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `¿Importar el historial disponible de hasta ${count} ${plural({ count, singular: 'sesión directa', plural: 'sesiones directas' })} de ${project}? Happier guardará el historial sin iniciar agentes.`,
     stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `¿Detener ${count} ${plural({ count, singular: 'sesión activa', plural: 'sesiones activas' })} en ${project}?`,
     deleteWorkspace: "Eliminar espacio de trabajo",
     deleteWorkspacePromptTitle: "Eliminar espacio de trabajo",

@@ -1260,7 +1260,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         const state = storage.getState();
         const source = serverId && (serverId === selection.activeServerId
             ? state.sessionListViewData : state.sessionListViewDataByServerId[serverId]);
-        return listProjectHistoryTargets(source || workspaceMembershipRef.current, item);
+        return listProjectHistoryTargets(source || workspaceMembershipRef.current, item, state.settings.sessionListGroupGitWorktreesV1);
     }, [props.storageKind, selection.activeServerId]);
     const hasProjectHistory = React.useCallback(async (item: Extract<SessionListViewItem, { type: 'header' }>, signal: AbortSignal) => {
         if (!item.groupKey || importingProjects.current.has(item.groupKey)) return false;
@@ -1283,7 +1283,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                     { confirmText: title, cancelText: t('common.cancel') }),
                 async ({ serverId, ...target }) => {
                     const response = await machineDirectSessionImportHistory(
-                        { ...target, preview: false, requestId: randomUUID() }, { serverId, timeoutMs: 900_000 },
+                        { ...target, preview: false, requestId: randomUUID() }, { serverId },
                     );
                     if (!response.ok && response.errorCode !== 'invalid_request') throw new Error(response.error);
                     return response.ok && response.converted === true;

@@ -452,8 +452,14 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
       expect(await importHistory!(input)).toMatchObject({ ok: true, converted: false });
       expect(commitSessionStoredMessageMock).not.toHaveBeenCalled();
       expect(updateSessionMetadataWithRetryMock).not.toHaveBeenCalled();
-      expect(await importHistory!({ ...input, preview: false })).toEqual({ ok: true, converted: true });
+      const [first, conflicting] = await Promise.all([
+        importHistory!({ ...input, preview: false, requestId: 'first' }),
+        importHistory!({ ...input, preview: false, requestId: 'second', path: '/other' }),
+      ]);
+      expect(first).toEqual({ ok: true, converted: true });
+      expect(conflicting).toMatchObject({ ok: false });
       expect(commitSessionStoredMessageMock).toHaveBeenCalledTimes(2);
+      expect(commitSessionStoredMessageMock).toHaveBeenCalledWith(expect.objectContaining({ expectedMetadataVersion: 1 }));
       expect(spawnSession).not.toHaveBeenCalled();
       expect(stopSession).not.toHaveBeenCalled();
       const converted = updateSessionMetadataWithRetryMock.mock.calls[0]?.[0].updater(metadata);

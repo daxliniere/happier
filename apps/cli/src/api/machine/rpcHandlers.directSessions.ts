@@ -642,7 +642,7 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
     return { ...loaded, alreadyRunning: false as const, spawnOptions: null, readPreview: () =>
       loadDirectSessionTranscriptItems({
         preview: true,
-        readPage: cursor => readPage({ ...input, cursor, direction: 'older', maxBytes: resolveDefaultMaxBytes(), maxItems: 32 }),
+        readPage: cursor => readPage({ ...input, cursor, direction: 'older', maxBytes: resolveDefaultMaxBytes(), maxItems: resolveDefaultMaxItems() }),
       }) };
   };
 
@@ -696,6 +696,7 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
         credentials,
         sessionId: request.sessionId,
         workingDirectory: directSpawnOptions?.directory ?? historyPath,
+        ...(historyPath ? { expectedMetadataVersion: linked.rawSession.metadataVersion } : {}),
         signal: control.signal,
         onProgress: (progress) => control.update({ phase: 'importing', ...progress }),
       });
@@ -759,6 +760,7 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
       },
       scope, scopeSessionId: request.sessionId,
       exclusiveKey: JSON.stringify(['direct-session-takeover', request.sessionId]),
+      requireMatchingInputForJoin: Boolean(historyPath),
       title: mode === 'persisted' ? 'Import session history' : 'Take over session',
       cancellation: mode === 'persisted' ? 'supported' : 'unsupported',
       execute: async ({ signal, update }) => {
