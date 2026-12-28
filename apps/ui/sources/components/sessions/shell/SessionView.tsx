@@ -370,6 +370,8 @@ import { readDirectSessionLink } from '@/sync/domains/session/directSessions/rea
 import type { SessionParticipantTarget } from '@/sync/domains/session/participants/participantTargets';
 import type { PendingMessage } from '@/sync/domains/state/storageTypes';
 import { resolvePendingActivationBanner } from '@/components/sessions/pending/resolvePendingActivationBanner';
+import { resolveSessionStartBlockedNotice } from '@/components/sessions/connectedServices/diagnostics/resolveSessionStartBlockedNotice';
+import { translateConnectedServiceUxDiagnosticBody } from '@/components/sessions/connectedServices/diagnostics/connectedServiceUxDiagnostics';
 import type { StorageState } from '@/sync/store/types';
 
 /**
@@ -2679,6 +2681,7 @@ function SessionViewLoaded({
         });
     }, [hasWriteAccess, isComposerSendPending, isMachineReachable, pendingMessages, session.active, session.activeAt, session.pendingActivationAuthorization, sessionRuntimeStatusSource.resumingAt]);
     const [pendingActivationActionBusy, setPendingActivationActionBusy] = React.useState(false);
+    const startBlockedNotice = resolveSessionStartBlockedNotice(session);
     const providerSupportsEditableSessionGoals = React.useMemo(
         () => supportsEditableSessionGoals({ agentId, session, daemonGoalControlsSupported }),
         [agentId, daemonGoalControlsSupported, session],
@@ -6185,7 +6188,9 @@ function SessionViewLoaded({
                         testID="session-pendingActivation"
                         tone={pendingActivationPresentation.kind === 'failed' ? 'warning' : 'neutral'}
                         title={t(`session.pendingActivation.${pendingActivationPresentation.kind}.title`)}
-                        body={t(`session.pendingActivation.${pendingActivationPresentation.kind}.body`)}
+                        body={startBlockedNotice
+                                    ? translateConnectedServiceUxDiagnosticBody({ presentation: startBlockedNotice, translate: t })
+                                    : t(`session.pendingActivation.${pendingActivationPresentation.kind}.body`)}
                         {...(pendingActivationPresentation.primaryAction && pendingActivationPresentation.row
                             ? {
                                 actionTestID: `session-pendingActivation-${pendingActivationPresentation.primaryAction}`,

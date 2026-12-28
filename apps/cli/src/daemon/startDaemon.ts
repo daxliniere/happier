@@ -298,6 +298,7 @@ import {
   readConnectedServiceSpawnFailureLogFields,
 } from './connectedServices/diagnostics/buildConnectedServiceDiagnosticSpawnErrorResult';
 import { buildConnectedServiceUxDiagnostic } from './connectedServices/diagnostics/connectedServiceUxDiagnostics';
+import { recordConnectedServiceSpawnFailureRuntimeIssue } from './connectedServices/diagnostics/recordConnectedServiceSpawnFailureRuntimeIssue';
 import { shouldResolveConnectedServiceAuthForSpawn } from './connectedServices/shouldResolveConnectedServiceAuthForSpawn';
 import { ConnectedServiceRefreshCoordinator } from './connectedServices/refresh/ConnectedServiceRefreshCoordinator';
 import { applyRefreshedConnectedServiceAuthToTargets } from './connectedServices/refresh/applyRefreshedConnectedServiceAuthToTargets';
@@ -3178,7 +3179,7 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
           }
           const key = computeDaemonSpawnRequestKey(normalizedOptions);
           let transitionLaunch: ReturnType<typeof observeTransitionTargetSpawn>;
-          return await spawnRequestCoalescer.run(key, async () => {
+          const spawnResult = await spawnRequestCoalescer.run(key, async () => {
             if (typeof normalizedOptions.accountSettingsVersionHint === 'number') {
               try {
                 await refreshDaemonAccountSettingsForHint({
@@ -4959,6 +4960,19 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
                   }
               });
           }).finally(() => transitionLaunch?.finish());
+          const spawnFailureSessionId = typeof normalizedOptions.existingSessionId === 'string'
+            ? normalizedOptions.existingSessionId.trim()
+            : '';
+          if (spawnResult.type === 'error' && spawnFailureSessionId && credentials?.token) {
+            void recordConnectedServiceSpawnFailureRuntimeIssue({
+              token: credentials.token,
+              sessionId: spawnFailureSessionId,
+              result: spawnResult,
+            }).catch((recordError) => {
+              logger.debug('[DAEMON RUN] Failed to record connected-service spawn failure runtime issue', serializeAxiosErrorForLog(recordError));
+            });
+          }
+          return spawnResult;
                 };
 
         const temporaryThrottleResumeSnapshotsBySessionId = new Map<string, TrackedSession>();

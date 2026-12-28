@@ -59,6 +59,8 @@ import { setClipboardStringSafe } from '@/utils/ui/clipboard';
 import { SessionMessageMedia } from '@/components/sessions/sessionMedia/SessionMessageMedia';
 import { parseSessionMediaMessageMeta } from '@/sync/domains/sessionMedia/sessionMediaMessageMeta';
 import { readPendingMessageMeta, resolvePendingMessageDisplayText } from './pendingMessageDisplayText';
+import { resolveSessionStartBlockedNotice } from '@/components/sessions/connectedServices/diagnostics/resolveSessionStartBlockedNotice';
+import { translateConnectedServiceUxDiagnosticBody } from '@/components/sessions/connectedServices/diagnostics/connectedServiceUxDiagnostics';
 
 function getPendingText(message: PendingMessage | DiscardedPendingMessage): string {
     return resolvePendingMessageDisplayText(message);
@@ -249,6 +251,7 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
             ?? session?.agentState?.capabilities?.inFlightSteer,
     }, Date.now());
     const canSteerNow = canSteerUserMessageNow({ session });
+    const startBlockedNotice = resolveSessionStartBlockedNotice(session);
     const pendingQueueDeliveryTiming = useSetting('sessionPendingQueueDeliveryTiming');
 
     // Join the canonical runtime working state into the pending presentation so a message queued
@@ -1008,7 +1011,9 @@ export function PendingMessagesTranscriptBlock(props: Readonly<{
                             >
                                 <Icon name="clock" size={14} color={theme.colors.text.secondary} />
                                 <Text style={[styles.queuedReasonNoticeText, { color: theme.colors.text.secondary }]}>
-                                    {getPendingQueuedReasonNotice(deliveryVisualState, queuedBehindTurnMinutes)}
+                                    {startBlockedNotice && deliveryVisualState.queuedBehindTurn?.reason === 'waiting_for_runtime'
+                                        ? translateConnectedServiceUxDiagnosticBody({ presentation: startBlockedNotice, translate: t })
+                                        : getPendingQueuedReasonNotice(deliveryVisualState, queuedBehindTurnMinutes)}
                                 </Text>
                             </View>
                         ) : null}

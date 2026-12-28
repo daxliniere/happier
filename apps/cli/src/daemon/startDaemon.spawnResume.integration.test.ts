@@ -224,6 +224,7 @@ const resolveConnectedServiceAuthForSpawnMock = vi.hoisted(() => vi.fn(async ():
   cleanupOnFailure: null,
   cleanupOnExit: null,
 })));
+const recordConnectedServiceSpawnFailureRuntimeIssueMock = vi.hoisted(() => vi.fn(async () => {}));
 const updateSessionMetadataWithRetryMock = vi.hoisted(() => vi.fn(async (params: {
   rawSession: { metadataVersion?: number };
   updater: (metadata: Record<string, unknown>) => Record<string, unknown>;
@@ -773,6 +774,10 @@ vi.mock('./connectedServices/resolveConnectedServiceAuthForSpawn', async (import
   };
 });
 
+vi.mock('./connectedServices/diagnostics/recordConnectedServiceSpawnFailureRuntimeIssue', () => ({
+  recordConnectedServiceSpawnFailureRuntimeIssue: recordConnectedServiceSpawnFailureRuntimeIssueMock,
+}));
+
 vi.mock('./controlClient', () => ({
   cleanupDaemonState: vi.fn(async () => {}),
   forceStopKnownDaemonPid: vi.fn(async () => {}),
@@ -1191,6 +1196,7 @@ describe('startDaemon spawn resume wiring (integration)', () => {
     orphanedStartupSessionEndsCapture.publishOrphanedStartupSessionEnds.mockClear();
     providerActivityRecorderCapture.createConnectedServiceProviderActivityProofRecorder.mockClear();
     providerActivityRecorderCapture.record.mockClear();
+    recordConnectedServiceSpawnFailureRuntimeIssueMock.mockClear();
     updateSessionMetadataWithRetryMock.mockReset();
     updateSessionMetadataWithRetryMock.mockImplementation(async (params) => ({
       version: (params.rawSession.metadataVersion ?? 0) + 1,
@@ -7131,6 +7137,10 @@ describe('startDaemon spawn resume wiring (integration)', () => {
       }));
       expect(resolveConnectedServiceAuthForSpawnMock).not.toHaveBeenCalled();
       expect(spawnHappyCLI).not.toHaveBeenCalled();
+      expect(recordConnectedServiceSpawnFailureRuntimeIssueMock).toHaveBeenCalledWith(expect.objectContaining({
+        sessionId: 'sess_missing_identity_no_resume',
+        result: expect.objectContaining({ type: 'error' }),
+      }));
 
       shutdownRequested = true;
       harness.requestShutdown('happier-cli');

@@ -1277,6 +1277,34 @@ describe('PendingMessagesTranscriptBlock', () => {
         )).toBeTruthy();
     });
 
+    it('says why the session cannot start instead of waiting for a reconnect that will never come', async () => {
+        const PendingMessagesTranscriptBlock = await loadPendingMessagesTranscriptBlock();
+        sessionValue = {
+            active: false,
+            presence: 1,
+            agentStateVersion: 1,
+            latestTurnStatus: 'failed',
+            lastRuntimeIssue: {
+                v: 1,
+                scope: 'primary_session',
+                status: 'failed',
+                code: 'connected_service_profile_missing',
+                source: 'auth_error',
+                occurredAt: 1,
+            },
+        };
+
+        const screen = await renderScreen(React.createElement(PendingMessagesTranscriptBlock, {
+            sessionId: 's1',
+            pendingMessages: [serverPendingRow('blocked-head')],
+            discardedMessages: [],
+        }));
+
+        const text = screen.getTextContent();
+        expect(text).toContain(t('connectedServices.diagnostics.body.connected_service_profile_missing'));
+        expect(text).not.toContain(t('session.pendingMessages.waitingForRuntimeNotice'));
+    });
+
     it('does not project a FIFO predecessor wait for a later exact urgent action', async () => {
         const PendingMessagesTranscriptBlock = await loadPendingMessagesTranscriptBlock();
         sessionValue = {
