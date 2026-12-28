@@ -4,6 +4,17 @@ import { describe, expect, it, vi } from 'vitest';
 import { loadDirectSessionTranscriptItems } from './loadDirectSessionTranscriptItems';
 
 describe('loadDirectSessionTranscriptItems', () => {
+  it('previews past an empty tail page and stops at the first readable message', async () => {
+    const message = { id: 'available', createdAtMs: 2, raw: { role: 'user' } };
+    const readPage = vi.fn()
+      .mockResolvedValueOnce({ items: [], nextCursor: 'previous', hasMore: true })
+      .mockResolvedValueOnce({ items: [message], nextCursor: 'older', hasMore: true })
+      .mockRejectedValue(new Error('preview read the rest of the transcript'));
+
+    await expect(loadDirectSessionTranscriptItems({ readPage, preview: true })).resolves.toEqual([message]);
+    expect(readPage).toHaveBeenLastCalledWith('previous');
+  });
+
   it('continues page-limited history from its adjacent cursor', async () => {
     const readPage = vi.fn()
       .mockResolvedValueOnce({

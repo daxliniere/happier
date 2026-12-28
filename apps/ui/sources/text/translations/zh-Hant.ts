@@ -5846,6 +5846,8 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         workspaceIconUploadFailed: '上傳失敗',
         workspaceIconNotFound: '無法在此工作區內讀取該圖片。',
         stopAllSessions: '全部停止',
+        importHistory: '匯入工作階段歷程記錄',
+        importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `要匯入 ${project} 中最多 ${count} 個直接工作階段的可用歷程記錄嗎？工作階段將儲存到 Happier，不會啟動代理程式。`,
         stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `要停止 ${project} 中的 ${count} 個使用中工作階段嗎？`,
         deleteWorkspace: "刪除工作區",
         deleteWorkspacePromptTitle: "刪除工作區",

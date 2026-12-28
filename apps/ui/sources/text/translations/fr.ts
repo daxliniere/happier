@@ -6437,6 +6437,8 @@ export const fr: TranslationStructure = {
         workspaceIconUploadFailed: 'Échec du téléversement',
         workspaceIconNotFound: 'Cette image n’a pas pu être lue dans ce workspace.',
         stopAllSessions: 'Tout arrêter',
+        importHistory: 'Importer l’historique des sessions',
+        importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Importer l’historique disponible de ${project} (jusqu’à ${count} sessions directes) ? Happier enregistrera les sessions sans démarrer d’agent.`,
         stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Arrêter ${count} ${plural({ count, singular: 'session active', plural: 'sessions actives' })} dans ${project} ?`,
         deleteWorkspace: "Supprimer le workspace",
         deleteWorkspacePromptTitle: "Supprimer le workspace",

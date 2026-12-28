@@ -339,7 +339,7 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     }
   });
 
-  it('converts a direct session to persisted mode by importing transcript, then respawning before flipping persisted metadata', async () => {
+  it.each(['takeover', 'history'] as const)('persists a direct transcript in %s mode', async (mode) => {
     const root = await mkdtemp(join(tmpdir(), 'happier-directSessions-rpc-persist-'));
     const configDir = join(root, '.claude');
     const sessionFile = join(configDir, 'projects', 'proj-persist', 'sess-claude-persist.jsonl');
@@ -375,7 +375,7 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     vi.stubEnv('HAPPIER_CLAUDE_CONFIG_DIR', configDir);
 
     const metadata = {
-      path: '',
+      path: mode === 'history' ? '/project' : '',
       machineId: 'm1',
       flavor: 'claude',
       claudeSessionId: 'sess-claude-persist',
@@ -424,6 +424,44 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
 
     registerWithActionOperations({ rpcHandlerManager, spawnSession, stopSession });
 
+    if (mode === 'history') {
+      const importHistory = registered.get('daemon.directSessions.importHistory');
+      expect(importHistory).toBeDefined();
+      const input = { sessionId: 'sess_happy_persist', machineId: 'm1', path: '/project', preview: true };
+      const credentials = { token: 'token-direct', encryption: { type: 'legacy', secret: new Uint8Array([1, 2, 3]) } };
+      const record = { id: input.sessionId, metadataVersion: 1, encryptionMode: 'plain', metadata: JSON.stringify(metadata) };
+      readCredentialsMock.mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials);
+      fetchSessionByIdMock.mockResolvedValueOnce({ ...record, share: { accessLevel: 'view' } })
+        .mockResolvedValueOnce({ ...record, active: true });
+      expect(await importHistory!(input)).toMatchObject({ ok: true });
+      expect(await importHistory!(input)).toMatchObject({ ok: false });
+      expect(await importHistory!({ ...input, preview: false })).toMatchObject({ ok: false });
+      await writeFile(sessionFile, '', 'utf8');
+      readCredentialsMock.mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials);
+      fetchSessionByIdMock.mockResolvedValueOnce(record).mockResolvedValueOnce(record);
+      expect(await importHistory!(input)).toMatchObject({ ok: false });
+      expect(await importHistory!({ ...input, preview: false })).toMatchObject({ ok: false });
+      await writeFile(sessionFile, [
+        jsonlLine({ type: 'user', uuid: 'u1', message: { content: 'hello' } }),
+        jsonlLine({ type: 'assistant', uuid: 'a1', message: { model: 'm', content: [] } }),
+        jsonlLine({ type: 'file-history-snapshot', messageId: 'a1' }),
+      ].join(''), 'utf8');
+      readCredentialsMock.mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials);
+      fetchSessionByIdMock.mockResolvedValueOnce(record).mockResolvedValueOnce(record).mockResolvedValueOnce(record);
+      expect(await importHistory!({ ...input, preview: false, path: '/other' })).toMatchObject({ ok: false });
+      expect(await importHistory!(input)).toMatchObject({ ok: true, converted: false });
+      expect(commitSessionStoredMessageMock).not.toHaveBeenCalled();
+      expect(updateSessionMetadataWithRetryMock).not.toHaveBeenCalled();
+      expect(await importHistory!({ ...input, preview: false })).toEqual({ ok: true, converted: true });
+      expect(commitSessionStoredMessageMock).toHaveBeenCalledTimes(2);
+      expect(spawnSession).not.toHaveBeenCalled();
+      expect(stopSession).not.toHaveBeenCalled();
+      const converted = updateSessionMetadataWithRetryMock.mock.calls[0]?.[0].updater(metadata);
+      expect(converted.directSessionV1).toBeUndefined();
+      expect(converted.path).toBe('/project');
+      expect(converted.externalHistoryImportV1.remoteSessionId).toBe('sess-claude-persist');
+      return;
+    }
     const handler = registered.get(RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER_PERSIST);
     expect(handler).toBeDefined();
 

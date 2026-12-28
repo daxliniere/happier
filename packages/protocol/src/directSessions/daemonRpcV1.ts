@@ -449,6 +449,16 @@ export const DIRECT_SESSION_TAKEOVER_ACTION_IDS = Object.freeze({
   persisted: 'session.direct.takeover_persist',
 } as const);
 
+// A separate method is essential: older takeover handlers would ignore a new flag and launch an agent.
+export const DirectSessionHistoryImportRequestSchema = lazySchema(() => z.object({
+  machineId: z.string().trim().min(1),
+  sessionId: z.string().trim().min(1),
+  path: z.string().trim().min(1),
+  preview: z.boolean(),
+  requestId: z.string().trim().min(1).optional(),
+}).strict());
+export type DirectSessionHistoryImportRequest = z.infer<typeof DirectSessionHistoryImportRequestSchema>;
+
 export const DirectSessionTakeoverRequestSchema = lazySchema(() => z
   .object({
     machineId: z.string().min(1),

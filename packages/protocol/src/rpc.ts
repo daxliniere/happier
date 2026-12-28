@@ -66,6 +66,7 @@ export const RPC_METHODS = {
   DAEMON_DIRECT_SESSION_TAKEOVER: 'daemon.directSessions.takeover',
   DAEMON_DIRECT_SESSION_TAKEOVER_PERSIST: 'daemon.directSessions.takeoverPersist',
   DAEMON_DIRECT_SESSION_TAKEOVER_PERSIST_START: 'daemon.directSessions.takeoverPersist.start',
+  DAEMON_DIRECT_SESSION_IMPORT_HISTORY: 'daemon.directSessions.importHistory',
   DAEMON_SESSION_GOAL_GET: 'daemon.sessionGoal.get',
   DAEMON_SESSION_GOAL_SET: 'daemon.sessionGoal.set',
   DAEMON_SESSION_GOAL_CLEAR: 'daemon.sessionGoal.clear',
@@ -224,6 +225,7 @@ const SOCKET_RPC_PROVIDER_STARTING_METHODS = new Set<string>([
   RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER,
   RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER_PERSIST,
   RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER_PERSIST_START,
+  RPC_METHODS.DAEMON_DIRECT_SESSION_IMPORT_HISTORY,
 ]);
 
 function normalizeSocketRpcSessionId(value: unknown): string | null {
