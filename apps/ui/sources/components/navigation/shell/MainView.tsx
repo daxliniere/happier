@@ -12,6 +12,7 @@ import { usePathname, useRouter } from 'expo-router';
 import { SessionGettingStartedGuidance } from '@/components/sessions/guidance/SessionGettingStartedGuidance';
 import { HiddenInactiveSessionsEmptyState } from '@/components/sessions/guidance/HiddenInactiveSessionsEmptyState';
 import { SessionsListContent } from '@/components/sessions/shell/SessionsList';
+import { useSessionTimeFilter } from '@/components/sessions/shell/SessionTimeFilterModal';
 import { readSessionIdFromPathname } from '@/components/sessions/shell/readSessionIdFromPathname';
 import { useSessionListStorageKind } from '@/components/sessions/model/useSessionListStorageKind';
 import {
@@ -303,6 +304,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
 }>) {
     const { theme } = useUnistyles();
     const { storageKind } = useSessionListStorageKind();
+    const timeFilter = useSessionTimeFilter();
     const router = useRouter();
     const resolveNewSessionOrdinaryEntryRoute = useResolveNewSessionOrdinaryEntryRoute();
     const activeSessionId = React.useMemo(() => readSessionIdFromPathname(pathname), [pathname]);
@@ -320,6 +322,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
         visibleSessionCount,
         hasHiddenInactiveSessions,
     } = useVisibleSessionListPaneState(storageKind, {
+        ...timeFilter.listOptions,
         activeSessionId,
         sessionListSurfaceDataActive: surfaceOwnership.dataActive,
     });
@@ -350,7 +353,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
                 <View style={styles.sidebarContentContainer}>
                     <View style={styles.emptyStateContainer}>
                         {hasHiddenInactiveSessions ? (
-                            <HiddenInactiveSessionsEmptyState />
+                            <HiddenInactiveSessionsEmptyState onFilterByTime={timeFilter.edit} />
                         ) : suppressSidebarGuidance ? (
                             <View style={styles.sidebarEmptyHintContainer}>
                                 <Text style={styles.sidebarEmptyHintTitle}>{t('components.emptySessionsTablet.noActiveSessions')}</Text>
@@ -368,6 +371,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
             <View style={styles.sidebarContainer}>
                 <View style={styles.sidebarContentContainer}>
                     <SessionsListContent
+                        timeFilter={timeFilter}
                         storageKind={storageKind}
                         data={sessionListViewData}
                         pathname={pathname}

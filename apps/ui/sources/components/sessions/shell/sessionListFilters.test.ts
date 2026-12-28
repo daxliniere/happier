@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
 
 import { filterSessionListItemsForHeaderControls } from './sessionListFilters';
+import { filterSessionsByTime, sessionTimeCutoff } from './sessionTimeFilter';
 
 function sessionItem(
     id: string,
@@ -49,6 +50,36 @@ const inactiveHeader: Extract<SessionListViewItem, { type: 'header' }> = {
     groupKey: 'inactive',
     serverId: 'server-a',
 };
+
+describe('session creation time filter', () => {
+    it('uses elapsed time or local midnight and rejects impossible ranges', () => {
+        const now = new Date(2026, 11, 28, 13).getTime();
+        const duration = { mode: 'duration', days: '1', hours: '2', minutes: '3', date: '' } as const;
+        expect(sessionTimeCutoff(duration, now)).toBe(now - 1563 * 60_000);
+        expect(sessionTimeCutoff({ ...duration, days: '', hours: '', minutes: '0' }, now)).toBeNull();
+        expect(sessionTimeCutoff({ ...duration, minutes: '-1' }, now)).toBeNull();
+        const date = { ...duration, mode: 'date', date: '2026-12-28' } as const;
+        expect(sessionTimeCutoff(date, now)).toBe(new Date(2026, 11, 28).getTime());
+        expect(sessionTimeCutoff({ ...date, date: '2026-02-29' }, now)).toBeNull();
+        expect(sessionTimeCutoff({ ...date, date: '2026-12-29' }, now)).toBeNull();
+    });
+
+    it('mixes projects and activity, ignoring headings, repeated placements and updates', () => {
+        const row = (id: string, createdAt: number, section: 'active' | 'inactive') => {
+            const item = sessionItem(id, { path: '/' + id }, { section, groupKind: 'folder', folderDepth: 2 });
+            return { ...item, session: { ...item.session, createdAt, updatedAt: 100, active: section === 'active' } };
+        };
+        const first = row('a', 50, 'active');
+        const last = row('b', 100, 'inactive');
+        const rows = filterSessionsByTime([
+            activeHeader, first, row('old', 49, 'active'), inactiveHeader, last,
+            { ...first, repeat: 'otherSection' }, row('future', 101, 'inactive'),
+        ], 50, 100);
+        expect(rows.map(item => item.session.id)).toEqual(['b', 'a']);
+        expect(rows[0].folderDepth).toBeUndefined();
+        expect(rows[0].groupKey).toBeUndefined();
+    });
+});
 
 describe('filterSessionListItemsForHeaderControls', () => {
     it('does not reintroduce transcript-excluded sessions through metadata matches', () => {
