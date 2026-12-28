@@ -11,6 +11,13 @@ from the repository root with:
 node scripts/pipeline/release/build-windows-service-launcher.mjs
 ```
 
+On Linux x64 the same command cross-compiles with `clang-cl` and `lld-link`
+(LLVM/Clang plus lld on `PATH`) against the `cargo-xwin` CRT/SDK cache. Prime
+the cache once with `cargo install --locked cargo-xwin` followed by
+`cargo xwin cache xwin --xwin-arch x86_64` (override the cache location with
+`HAPPIER_XWIN_ROOT`). The build writes the same output path and applies the
+same PE32+ validation.
+
 The build writes
 `packages/cli-common/native/windows/bin/windows-x64/happier-service-launcher.exe`
 and rejects artifacts that are not x64 PE32+ GUI executables. Run the isolated
