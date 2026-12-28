@@ -1,4 +1,5 @@
-//! Cleanup reads the existing single-instance owner's Windows mutex without forwarding argv.
+//! Windows adapters around the single-instance owner: cleanup reads its mutex without forwarding
+//! argv, and a second launch hands it the right to take the foreground.
 
 use std::io;
 
@@ -37,6 +38,36 @@ pub(crate) fn ensure_no_running_desktop(identifier: &str) -> Result<(), String> 
             Err(error)
         }
     })
+}
+
+/// Lets the already-running app come to the front when this launch is forwarded to it.
+///
+/// Windows gives the right to take the foreground to the process the user just started (by a toast
+/// click, the Start menu or a link), not to the one already running, and the single-instance plugin
+/// forwards argv and exits without passing it on. Without this the running app handles the click but
+/// stays behind other windows. Call before the plugin is initialized. Does nothing when no app is
+/// running yet.
+#[cfg(target_os = "windows")]
+pub(crate) fn allow_running_desktop_to_take_foreground(identifier: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, FindWindowW, GetWindowThreadProcessId,
+    };
+    let wide = |value: String| -> Vec<u16> { value.encode_utf16().chain(Some(0)).collect() };
+    // tauri-plugin-single-instance 2.3.6, windows.rs: the receiving window's class and title.
+    let class_name = wide(format!("{identifier}-sic"));
+    let window_name = wide(format!("{identifier}-siw"));
+    // Plain lookups on NUL-terminated strings; a missing window or a refused grant changes nothing.
+    unsafe {
+        let window = FindWindowW(class_name.as_ptr(), window_name.as_ptr());
+        if window.is_null() {
+            return;
+        }
+        let mut process_id = 0;
+        GetWindowThreadProcessId(window, &mut process_id);
+        if process_id != 0 {
+            AllowSetForegroundWindow(process_id);
+        }
+    }
 }
 
 #[cfg(test)]
