@@ -7301,7 +7301,7 @@ export const it: TranslationStructure = {
         duration: 'Ultimo periodo',
         date: 'Data di inizio',
         durationHint: 'Inserisci una durata di almeno un minuto.',
-        dateHint: 'Inserisci la data di oggi o una precedente (YYYY-MM-DD).',
+        dateHint: 'Inserisci la data di oggi o una precedente (AAAA-MM-GG).',
         clear: 'Rimuovi filtro temporale',
         empty: 'Nessuna sessione corrispondente in questo periodo.',
     },

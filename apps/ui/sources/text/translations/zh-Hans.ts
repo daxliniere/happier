@@ -6749,7 +6749,7 @@ export const zhHans: TranslationStructure = {
         duration: '最近',
         date: '开始日期',
         durationHint: '请输入至少一分钟的时长。',
-        dateHint: '请输入今天或更早的日期 (YYYY-MM-DD)。',
+        dateHint: '请输入今天或更早的日期 (年-月-日)。',
         clear: '清除时间筛选',
         empty: '此时间段内没有匹配的会话。',
     },

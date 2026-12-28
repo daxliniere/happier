@@ -346,7 +346,7 @@ const SidebarMainViewContent = React.memo(function SidebarMainViewContent({
                 </View>
             </View>
         );
-    } else if (visibleSessionCount === 0) {
+    } else if (visibleSessionCount === 0 && !timeFilter.value) {
         const suppressSidebarGuidance = isTablet && pathname === '/';
         content = (
             <View style={styles.sidebarContainer}>

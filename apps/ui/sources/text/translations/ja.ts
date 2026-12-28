@@ -7222,7 +7222,7 @@ localTailscale: {
         duration: '直近の期間',
         date: '開始日',
         durationHint: '1分以上の期間を入力してください。',
-        dateHint: '今日以前の日付を入力してください（YYYY-MM-DD）。',
+        dateHint: '今日以前の日付を入力してください（年-月-日）。',
         clear: '期間の絞り込みを解除',
         empty: 'この期間に一致するセッションはありません。',
     },

@@ -5982,7 +5982,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
             duration: '最近',
             date: '開始日期',
             durationHint: '請輸入至少一分鐘的時長。',
-            dateHint: '請輸入今天或更早的日期 (YYYY-MM-DD)。',
+            dateHint: '請輸入今天或更早的日期 (年-月-日)。',
             clear: '清除時間篩選',
             empty: '此期間沒有符合的工作階段。',
         },

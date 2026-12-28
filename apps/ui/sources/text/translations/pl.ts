@@ -6967,7 +6967,7 @@ export const pl: TranslationStructure = {
         duration: 'Ostatni okres',
         date: 'Data początkowa',
         durationHint: 'Podaj okres co najmniej jednej minuty.',
-        dateHint: 'Podaj dzisiejszą lub wcześniejszą datę (YYYY-MM-DD).',
+        dateHint: 'Podaj dzisiejszą lub wcześniejszą datę (RRRR-MM-DD).',
         clear: 'Usuń filtr czasu',
         empty: 'Brak pasujących sesji w tym okresie.',
     },

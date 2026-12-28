@@ -3,6 +3,7 @@ import { act } from 'react-test-renderer';
 import { expect, it, vi } from 'vitest';
 
 import { renderHook, renderScreen } from '@/dev/testkit';
+import { sessionListRuntimeClock } from '@/hooks/session/sessionListRuntimeClock';
 import type { SessionListViewItem } from '@/sync/domains/session/listing/sessionListViewData';
 import { SessionTimeFilterModal } from './SessionTimeFilterModal';
 import { useTimeFilteredSessions } from './useTimeFilteredSessions';
@@ -20,8 +21,12 @@ it('ages the oldest session out without a store update', async () => {
         }];
         const filter = { mode: 'duration', days: '', hours: '', minutes: '1', date: '' } as const;
         const hook = await renderHook(() => useTimeFilteredSessions(rows, filter, true));
-        expect(hook.getCurrent()).toHaveLength(1);
-        await act(async () => { vi.advanceTimersByTime(1001); });
+        const initial = hook.getCurrent();
+        expect(initial).toHaveLength(1);
+        sessionListRuntimeClock.requestWake({}, now + 500);
+        await act(async () => { vi.advanceTimersByTime(500); });
+        expect(hook.getCurrent()).toBe(initial);
+        await act(async () => { vi.advanceTimersByTime(501); });
         expect(hook.getCurrent()).toEqual([]);
         await hook.unmount();
     } finally {

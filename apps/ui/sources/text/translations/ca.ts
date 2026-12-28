@@ -6587,7 +6587,7 @@ deps: {
             duration: 'Últim període',
             date: 'Data inicial',
             durationHint: 'Introdueix una durada mínima d’un minut.',
-            dateHint: 'Introdueix la data d’avui o una d’anterior (YYYY-MM-DD).',
+            dateHint: 'Introdueix la data d’avui o una d’anterior (AAAA-MM-DD).',
             clear: 'Treu el filtre de temps',
             empty: 'No hi ha sessions coincidents en aquest període.',
         },

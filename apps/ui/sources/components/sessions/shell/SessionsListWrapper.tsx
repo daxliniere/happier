@@ -247,7 +247,7 @@ const SessionsListWrapperContent = React.memo((props: { pathname: string; surfac
                 </View>
             </View>
         );
-    } else if (visibleSessionCount === 0 && newSessionDrafts.length === 0) {
+    } else if (visibleSessionCount === 0 && newSessionDrafts.length === 0 && !timeFilter.value) {
         content = (
             <View style={styles.container}>
                 <View style={styles.emptyStateContainer}>

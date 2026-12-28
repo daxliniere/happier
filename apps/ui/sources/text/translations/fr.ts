@@ -6573,7 +6573,7 @@ export const fr: TranslationStructure = {
             duration: 'Période récente',
             date: 'Date de début',
             durationHint: 'Saisissez une durée d’au moins une minute.',
-            dateHint: 'Saisissez la date du jour ou une date antérieure (YYYY-MM-DD).',
+            dateHint: 'Saisissez la date du jour ou une date antérieure (AAAA-MM-JJ).',
             clear: 'Effacer le filtre temporel',
             empty: 'Aucune session correspondante sur cette période.',
         },
