@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { lstat, mkdir, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -303,6 +303,7 @@ function buildStoredFileName(input: Readonly<{
 
 export async function persistSessionMediaItem(params: Readonly<{
     workingDirectory: string;
+    onAdopt?: (cleanup: () => Promise<void>) => void;
     accessPolicy?: FilesystemAccessPolicy;
     pathAllowanceRegistry: TransferPathAllowanceRegistry;
     config?: SessionMediaTransferConfig;
@@ -377,6 +378,15 @@ export async function persistSessionMediaItem(params: Readonly<{
         });
     }
 
+    if (params.onAdopt) {
+        const destination = uploadTarget.target.destPath;
+        const created = await lstat(destination);
+        params.onAdopt(async () => {
+            const current = await lstat(destination);
+            if (current.isFile() && current.dev === created.dev && current.ino === created.ino
+                && current.ctimeMs === created.ctimeMs) await unlink(destination);
+        });
+    }
     const sha256 = prepared.kind === 'buffer'
         ? createHash('sha256').update(prepared.bytes).digest('hex')
         : await hashFile(uploadTarget.target.destPath);

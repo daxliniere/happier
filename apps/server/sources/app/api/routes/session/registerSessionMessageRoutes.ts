@@ -414,14 +414,6 @@ export function registerSessionMessageRoutes(app: Fastify) {
             }),
             body: z.union([
                 z.object({
-                    history: z.object({
-                        content: SessionStoredMessageContentSchema,
-                        expectedMetadataVersion: z.number().int().nonnegative(),
-                    }),
-                    localId: z.string().min(1),
-                    messageRole: z.unknown().optional(),
-                }),
-                z.object({
                     ciphertext: z.string().min(1),
                     localId: z.string().optional(),
                     sidechainId: z.string().min(1).nullable().optional(),
@@ -463,8 +455,7 @@ export function registerSessionMessageRoutes(app: Fastify) {
             sidechainId?: string | null;
             messageRole?: unknown;
             sessionEventType?: "ready";
-        } & ({ ciphertext: string } | { content: SessionStoredMessageContent }
-            | { history: { content: SessionStoredMessageContent; expectedMetadataVersion: number } })>;
+        } & ({ ciphertext: string } | { content: SessionStoredMessageContent })>;
         const localId = typeof body.localId === "string" ? body.localId : undefined;
         const trustedSessionEventType = body.sessionEventType === "ready" ? "ready" : undefined;
         const parsedSidechainId = parseSessionMessageSidechainId(body.sidechainId, { emptyString: "invalid" });
@@ -489,12 +480,11 @@ export function registerSessionMessageRoutes(app: Fastify) {
             return reply.code(400).send({ error: "Invalid parameters", code: "reserved-local-id" });
         }
         const result =
-            "content" in body || "history" in body
+            "content" in body
                 ? await createSessionMessage({
                       actorUserId: userId,
                       sessionId,
-                      content: "history" in body ? body.history.content : body.content,
-                      ...("history" in body ? { expectedMetadataVersion: body.history.expectedMetadataVersion } : {}),
+                      content: body.content,
                       localId: effectiveLocalId,
                       sidechainId,
                       messageRole: body.messageRole,

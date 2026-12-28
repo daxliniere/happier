@@ -13,6 +13,7 @@ import type { RpcHandlerRegistrar } from '@/api/rpc/types';
 const readCredentialsMock = vi.fn();
 const fetchSessionByIdMock = vi.fn();
 const commitSessionStoredMessageMock = vi.fn();
+const patchSessionMetadataMock = vi.fn();
 const updateSessionMetadataWithRetryMock = vi.fn();
 
 vi.mock('@/configuration', () => ({
@@ -35,6 +36,7 @@ vi.mock('@/session/transport/http/sessionsHttp', async () => {
     ...actual,
     fetchSessionById: (...args: unknown[]) => fetchSessionByIdMock(...args),
     commitSessionStoredMessage: (...args: unknown[]) => commitSessionStoredMessageMock(...args),
+    patchSessionMetadata: (...args: unknown[]) => patchSessionMetadataMock(...args),
   };
 });
 
@@ -452,17 +454,24 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
       expect(await importHistory!(input)).toMatchObject({ ok: true, converted: false });
       expect(commitSessionStoredMessageMock).not.toHaveBeenCalled();
       expect(updateSessionMetadataWithRetryMock).not.toHaveBeenCalled();
+      patchSessionMetadataMock.mockImplementationOnce(async ({ ciphertext }) => {
+        fetchSessionByIdMock.mockResolvedValueOnce({ ...record, metadataVersion: 2, metadata: ciphertext });
+        throw new Error('lost acknowledgement');
+      });
       const [first, conflicting] = await Promise.all([
         importHistory!({ ...input, preview: false, requestId: 'first' }),
         importHistory!({ ...input, preview: false, requestId: 'second', path: '/other' }),
       ]);
       expect(first).toEqual({ ok: true, converted: true });
       expect(conflicting).toMatchObject({ ok: false });
-      expect(commitSessionStoredMessageMock).toHaveBeenCalledTimes(2);
-      expect(commitSessionStoredMessageMock).toHaveBeenCalledWith(expect.objectContaining({ expectedMetadataVersion: 1 }));
+      expect(commitSessionStoredMessageMock).not.toHaveBeenCalled();
+      expect(patchSessionMetadataMock).toHaveBeenCalledTimes(1);
+      const patch = patchSessionMetadataMock.mock.calls[0]![0];
+      expect(patch.expectedVersion).toBe(1);
+      expect(patch.historyMessages).toHaveLength(2);
       expect(spawnSession).not.toHaveBeenCalled();
       expect(stopSession).not.toHaveBeenCalled();
-      const converted = updateSessionMetadataWithRetryMock.mock.calls[0]?.[0].updater(metadata);
+      const converted = JSON.parse(patch.ciphertext);
       expect(converted.directSessionV1).toBeUndefined();
       expect(converted.path).toBe('/project');
       expect(converted.externalHistoryImportV1.remoteSessionId).toBe('sess-claude-persist');

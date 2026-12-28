@@ -217,17 +217,18 @@ export async function machineDirectSessionImportHistory(
         // request, never start a second conversion or join another user's retry.
         const address = { machineId: input.machineId, serverId: opts?.serverId };
         const page = await listActionOperations({ ...address, request: { sessionId: input.sessionId } });
-        let operation = page.items.find(item => item.actionId === 'session.direct.import_history'
+        const summary = page.items.find(item => item.actionId === 'session.direct.import_history'
             && item.scope.sessionId === input.sessionId && item.requestId === input.requestId);
-        if (!operation) throw error;
-        while (operation.state === 'accepted' || operation.state === 'running') {
-            await delay(2000);
-            const current = await getActionOperation({ ...address, operationId: operation.operationId });
+        if (!summary) throw error;
+        // Even a settled list entry omits the result.
+        for (;;) {
+            const current = await getActionOperation({ ...address, operationId: summary.operationId });
             if (current.kind !== 'found') throw error;
-            operation = current.operation;
+            const operation = current.operation;
+            if (operation.state === 'succeeded') return DirectSessionTakeoverPersistResponseSchema.parse(operation.result);
+            if (operation.state !== 'accepted' && operation.state !== 'running') throw error;
+            await delay(2000);
         }
-        if (operation.state !== 'succeeded') throw error;
-        return DirectSessionTakeoverPersistResponseSchema.parse(operation.result);
     }
 }
 

@@ -688,6 +688,18 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
     if (!prepared.ok) return prepared;
     if (prepared.alreadyRunning) return { ok: true };
     const { linked, credentials, spawnOptions: directSpawnOptions } = prepared;
+    const convertedMetadata = (current: Record<string, unknown>) => {
+      const next = { ...current };
+      delete next.directSessionV1;
+      if (directSpawnOptions && (typeof next.path !== 'string' || !next.path.trim())) {
+        next.path = directSpawnOptions.directory;
+      }
+      next.externalHistoryImportV1 = {
+        v: 1, providerId: linked.providerId, remoteSessionId: linked.remoteSessionId,
+        importedAtMs: Date.now(), source: linked.source,
+      };
+      return next;
+    };
     control.signal.throwIfAborted();
     control.update({ phase: 'reading' });
     try {
@@ -696,11 +708,16 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
         credentials,
         sessionId: request.sessionId,
         workingDirectory: directSpawnOptions?.directory ?? historyPath,
-        ...(historyPath ? { expectedMetadataVersion: linked.rawSession.metadataVersion } : {}),
+        conversion: historyPath ? {
+          metadata: convertedMetadata(linked.metadata),
+          onCommit: () => control.update({ phase: 'converting' }),
+        } : undefined,
         signal: control.signal,
         onProgress: (progress) => control.update({ phase: 'importing', ...progress }),
       });
-      if (historyPath && result.importedCount === 0) return err('invalid_request', 'direct_session_empty');
+      if (historyPath) return result.importedCount === 0
+        ? err('invalid_request', 'direct_session_empty')
+        : { ok: true, converted: true };
     } catch (error) {
       if (control.signal.aborted && error instanceof Error && error.name === 'AbortError') throw error;
       return err('internal_error', 'direct_session_import_failed') satisfies DirectSessionTakeoverPersistResponse;
@@ -714,32 +731,13 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
       }
     }
 
-    if (historyPath) control.signal.throwIfAborted();
     control.update({ phase: 'converting' });
     await updateSessionMetadataWithRetry({
       token: credentials.token,
       credentials,
       sessionId: request.sessionId,
       rawSession: linked.rawSession,
-      updater: (current) => {
-        if (historyPath && (current.path !== linked.metadata.path ||
-            JSON.stringify(current.directSessionV1) !== JSON.stringify(linked.metadata.directSessionV1))) {
-          throw new Error('direct_session_link_changed');
-        }
-        const next: Record<string, unknown> = { ...current };
-        delete next.directSessionV1;
-        if (directSpawnOptions && (typeof next.path !== 'string' || !next.path.trim())) {
-          next.path = directSpawnOptions.directory;
-        }
-        next.externalHistoryImportV1 = {
-          v: 1,
-          providerId: linked.providerId,
-          remoteSessionId: linked.remoteSessionId,
-          importedAtMs: Date.now(),
-          source: linked.source,
-        };
-        return next;
-      },
+      updater: convertedMetadata,
     });
 
     return { ok: true, converted: true } satisfies DirectSessionTakeoverPersistResponse;

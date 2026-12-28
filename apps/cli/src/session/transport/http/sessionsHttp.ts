@@ -198,23 +198,28 @@ export async function fetchSessionByIdCompat(params: Readonly<{ token: string; s
   return parseSessionByIdResponse(response.data, params.sessionId);
 }
 
+export type SessionHistoryMessage = Readonly<{
+  content: SessionStoredMessageContent;
+  localId: string;
+  messageRole?: SessionMessageRole;
+}>;
+
 export async function patchSessionMetadata(params: Readonly<{
   token: string;
   sessionId: string;
   ciphertext: string;
   expectedVersion: number;
+  historyMessages?: readonly SessionHistoryMessage[];
 }>): Promise<
   | Readonly<{ success: true; version: number }>
   | Readonly<{ success: false; error: 'version-mismatch'; current: { version: number; value: string | null } }>
 > {
   const serverUrl = resolveServerHttpBaseUrl();
   const encodedSessionId = encodeSessionIdPathSegment(params.sessionId);
-  const response = await axios.patch(`${serverUrl}/v2/sessions/${encodedSessionId}`, {
-    metadata: {
-      ciphertext: params.ciphertext,
-      expectedVersion: params.expectedVersion,
-    },
-  }, {
+  const metadata = { ciphertext: params.ciphertext, expectedVersion: params.expectedVersion };
+  // Do not send a standalone metadata patch that an older server could apply without the rows.
+  const body = params.historyMessages ? { historyImport: { ...metadata, messages: params.historyMessages } } : { metadata };
+  const response = await axios.patch(`${serverUrl}/v2/sessions/${encodedSessionId}`, body, {
     headers: {
       Authorization: `Bearer ${params.token}`,
       'Content-Type': 'application/json',
@@ -341,7 +346,6 @@ export async function commitSessionStoredMessage(params: Readonly<{
   token: string;
   sessionId: string;
   content: SessionStoredMessageContent;
-  expectedMetadataVersion?: number;
   localId: string;
   messageRole?: SessionMessageRole;
   attentionImpact?: SessionMessageAttentionImpact;
@@ -349,10 +353,7 @@ export async function commitSessionStoredMessage(params: Readonly<{
   const serverUrl = resolveServerHttpBaseUrl();
   const encodedSessionId = encodeSessionIdPathSegment(params.sessionId);
   const response = await axios.post(`${serverUrl}/v2/sessions/${encodedSessionId}/messages`, {
-    // Older servers must reject the guarded shape, not discard an unknown precondition.
-    ...(params.expectedMetadataVersion === undefined
-      ? { content: params.content }
-      : { history: { content: params.content, expectedMetadataVersion: params.expectedMetadataVersion } }),
+    content: params.content,
     localId: params.localId,
     ...(params.messageRole ? { messageRole: params.messageRole } : {}),
     ...(params.attentionImpact ? { attentionImpact: params.attentionImpact } : {}),

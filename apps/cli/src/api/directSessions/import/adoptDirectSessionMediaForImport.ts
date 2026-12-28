@@ -53,6 +53,7 @@ function readMediaRole(value: unknown): PersistSessionMediaInput['role'] {
 
 async function adoptDirectSessionMediaEnvelope(params: Readonly<{
   envelope: unknown;
+  onAdopt?: (cleanup: () => Promise<void>) => void;
   sessionId: string;
   messageLocalId: string;
   workingDirectory: string;
@@ -79,6 +80,7 @@ async function adoptDirectSessionMediaEnvelope(params: Readonly<{
     let result: Awaited<ReturnType<typeof persistSessionMediaItem>>;
     try {
       result = await persistSessionMediaItem({
+        onAdopt: params.onAdopt,
         workingDirectory: params.workingDirectory,
         pathAllowanceRegistry,
         input: {
@@ -120,6 +122,7 @@ async function adoptDirectSessionMediaEnvelope(params: Readonly<{
 
 export async function adoptDirectSessionMediaForImport(params: Readonly<{
   raw: Record<string, unknown>;
+  onAdopt?: (cleanup: () => Promise<void>) => void;
   sessionId: string;
   messageLocalId: string;
   workingDirectory: string | null;
@@ -131,12 +134,14 @@ export async function adoptDirectSessionMediaForImport(params: Readonly<{
   const nextMeta: Record<string, unknown> = { ...meta };
   const primary = await adoptDirectSessionMediaEnvelope({
     envelope: nextMeta.happier,
+    onAdopt: params.onAdopt,
     sessionId: params.sessionId,
     messageLocalId: params.messageLocalId,
     workingDirectory: params.workingDirectory,
   });
   const secondary = await adoptDirectSessionMediaEnvelope({
     envelope: nextMeta.happierMedia,
+    onAdopt: params.onAdopt,
     sessionId: params.sessionId,
     messageLocalId: params.messageLocalId,
     workingDirectory: params.workingDirectory,
