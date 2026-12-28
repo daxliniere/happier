@@ -6950,7 +6950,7 @@ export const es: TranslationStructure = {
         duration: 'Último período',
         date: 'Fecha de inicio',
         durationHint: 'Introduce una duración de al menos un minuto.',
-        dateHint: 'Introduce la fecha de hoy o una anterior (YYYY-MM-DD).',
+        dateHint: 'Introduce la fecha de hoy o una anterior (AAAA-MM-DD).',
         clear: 'Quitar filtro de tiempo',
         empty: 'No hay sesiones coincidentes en este período.',
     },

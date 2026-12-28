@@ -252,6 +252,26 @@ describe('SessionsListWrapper (empty state)', () => {
         await screen.unmount();
     });
 
+    it('keeps the filter menu available if the last session disappears until the filter is cleared', async () => {
+        const { Modal } = await import('@/modal');
+        sessionListState.data = [{ type: 'session', session: { id: 'last' } }];
+        const screen = await renderSessionsListWrapper();
+        const control = () => screen.findByType('SessionsListContent' as never).props.timeFilter;
+        await act(async () => { control().edit(); });
+        const config = vi.mocked(Modal.show).mock.lastCall?.[0];
+        await act(async () => {
+            config?.props?.onApply({ mode: 'duration', days: '1', hours: '', minutes: '', date: '' });
+        });
+        await act(async () => {
+            sessionListState.data = [];
+            sessionListState.paneVersion++;
+            sessionListState.paneListeners.forEach(listener => listener());
+        });
+        expect(control().value.days).toBe('1');
+        await act(async () => { control().clear(); });
+        expect(screen.findByType('SessionGettingStartedGuidance' as never)).toBeTruthy();
+    });
+
     it('renders the real list surface when drafts exist without sessions', async () => {
         draftListState.count = 2;
 

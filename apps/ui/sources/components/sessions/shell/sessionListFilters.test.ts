@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
 
 import { filterSessionListItemsForHeaderControls } from './sessionListFilters';
-import { filterSessionsByTime, sessionTimeCutoff } from './sessionTimeFilter';
+import { projectSessionsByCreationTime, sessionTimeCutoff, sessionTimeWindow } from './sessionTimeFilter';
 
 function sessionItem(
     id: string,
@@ -71,10 +71,12 @@ describe('session creation time filter', () => {
         };
         const first = row('a', 50, 'active');
         const last = row('b', 100, 'inactive');
-        const rows = filterSessionsByTime([
+        const projected = projectSessionsByCreationTime([
             activeHeader, first, row('old', 49, 'active'), inactiveHeader, last,
             { ...first, repeat: 'otherSection' }, row('future', 101, 'inactive'),
-        ], 50, 100);
+        ]);
+        const { start, end } = sessionTimeWindow(projected, 50, 100);
+        const rows = projected.slice(start, end);
         expect(rows.map(item => item.session.id)).toEqual(['b', 'a']);
         expect(rows[0].folderDepth).toBeUndefined();
         expect(rows[0].groupKey).toBeUndefined();

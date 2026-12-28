@@ -6587,7 +6587,7 @@ export const de: TranslationStructure = {
             duration: 'Letzter Zeitraum',
             date: 'Startdatum',
             durationHint: 'Gib mindestens eine Minute ein.',
-            dateHint: 'Gib heute oder ein früheres Datum ein (YYYY-MM-DD).',
+            dateHint: 'Gib heute oder ein früheres Datum ein (JJJJ-MM-TT).',
             clear: 'Zeitfilter entfernen',
             empty: 'Keine passenden Sessions in diesem Zeitraum.',
         },

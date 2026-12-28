@@ -49,7 +49,7 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
                 testID={`session-time-${key}`}
                 accessibilityLabel={label}
                 keyboardType={dateMode ? 'default' : 'number-pad'}
-                placeholder={dateMode ? 'YYYY-MM-DD' : '0'}
+                placeholder={dateMode ? t('sessionsList.reminders.datePlaceholder') : '0'}
                 value={draft[key]}
                 onChangeText={value => setDraft(current => ({ ...current, [key]: value }))}
                 style={{

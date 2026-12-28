@@ -25,15 +25,28 @@ export function sessionTimeCutoff(filter: SessionTimeFilter, now: number): numbe
 
 type SessionRow = Extract<SessionListViewItem, { type: 'session' }>;
 
-export function filterSessionsByTime(items: readonly SessionListViewItem[], since: number, now: number): SessionRow[] {
+export function projectSessionsByCreationTime(items: readonly SessionListViewItem[], previous?: SessionRow[]): SessionRow[] {
     const rows: SessionRow[] = [];
+    const prior = new Map(previous?.map(row => [row.session, row]));
     for (const item of items) {
-        if (item.type !== 'session' || item.repeat) continue;
+        if (item.type !== 'session' || item.repeat || !Number.isFinite(item.session.createdAt)) continue;
         const { session, serverId, serverName, workspace } = item;
-        if (session.createdAt >= since && session.createdAt <= now) {
+        const cached = prior.get(session);
+        if (cached && cached.serverId === serverId && cached.serverName === serverName && cached.workspace === workspace) {
+            rows.push(cached);
+        } else {
             // Keep identity and workspace actions, not the original section's indentation or placement.
             rows.push({ type: 'session', session, serverId, serverName, workspace, variant: 'default' });
         }
     }
-    return rows.sort((a, b) => b.session.createdAt - a.session.createdAt);
+    rows.sort((a, b) => b.session.createdAt - a.session.createdAt);
+    return previous && previous.length === rows.length && rows.every((row, i) => row === previous[i]) ? previous : rows;
+}
+
+export function sessionTimeWindow(rows: readonly SessionRow[], since: number, now: number) {
+    let start = 0;
+    while (start < rows.length && rows[start].session.createdAt > now) start++;
+    let end = start;
+    while (end < rows.length && rows[end].session.createdAt >= since) end++;
+    return { start, end };
 }

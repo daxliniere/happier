@@ -2149,6 +2149,20 @@ describe('SessionsList (native virtualization)', () => {
         expect(navigateToSessionSpy).toHaveBeenCalledWith('sess_next', { serverId: 'server_b' });
     });
 
+    it('retains older sessions in MRU history while a time window excludes them', async () => {
+        const { SessionsListContent } = await import('./SessionsList');
+        mockPathname = '/session/sess_b';
+        sessionMruOrderV1 = ['server_a:stale', 'server_a:sess_a'];
+        const data = (mockVisibleSessionListViewData ?? []).map(item => item.session === sessionB
+            ? { ...item, session: { ...sessionB, createdAt: Date.now() } }
+            : item);
+        await renderScreen(<SessionsListContent data={data} timeFilter={{
+            value: { mode: 'duration', days: '1', hours: '', minutes: '', date: '' },
+            clear: vi.fn(), edit: vi.fn(), listOptions: {},
+        }} />);
+        expect(setSessionMruOrderV1).toHaveBeenCalledWith(['server_a:sess_b', 'server_a:sess_a']);
+    });
+
     it('records active session changes into the server-scoped MRU order', async () => {
         mockPathname = '/session/sess_b';
         sessionMruOrderV1 = ['server_a:stale', 'server_a:sess_a'];

@@ -1637,6 +1637,11 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         () => visibleSessionNavigationEntries.map((entry) => entry.sessionKey),
         [visibleSessionNavigationEntries],
     );
+    // Navigation follows the visible rows; a temporary filter must not erase saved history.
+    const membershipKeys = React.useMemo(
+        () => flatTimeView && data ? buildVisibleSessionNavigationEntries(data).map(entry => entry.sessionKey) : knownSessionKeys,
+        [data, flatTimeView, knownSessionKeys],
+    );
     // Freezing the lateral-navigation order is a side effect of this surface going data-inactive:
     // on phone that happens on every `/session/*` route, so the last published order is exactly
     // the one the user was looking at when they opened a session.
@@ -1754,11 +1759,11 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         const nextOrder = moveSessionMruEntryToFront({
             order: currentOrder,
             activeSessionKey,
-            knownSessionKeys,
+            knownSessionKeys: membershipKeys,
         });
         if (stringArraysEqual(currentOrder, nextOrder)) return;
         setSessionMruOrderV1(nextOrder);
-    }, [activeSessionKey, knownSessionKeys, sessionMruOrderV1, setSessionMruOrderV1, surfaceOwnership.dataActive]);
+    }, [activeSessionKey, membershipKeys, sessionMruOrderV1, setSessionMruOrderV1, surfaceOwnership.dataActive]);
     const navigateToSessionTarget = React.useCallback((target: VisibleSessionNavigationEntry | null) => {
         if (!target) return;
         void navigateToSession(target.sessionId, target.serverId ? { serverId: target.serverId } : undefined);
