@@ -1,5 +1,9 @@
 import {
     DirectSessionLinkEnsureRequestSchema,
+    DirectSessionHistoryImportRequestSchema,
+    DirectSessionTakeoverPersistResponseSchema,
+    type DirectSessionHistoryImportRequest,
+    type DirectSessionTakeoverPersistResponse,
     DirectSessionLinkEnsureResponseSchema,
     DirectSessionCandidateDeleteRequestSchema,
     DirectSessionCandidateDeleteResponseSchema,
@@ -190,6 +194,20 @@ function withTakeoverTerminalSettings(input: DirectSessionTakeoverRequest): Dire
         machineId: readReplacementAwareMachineRpcTarget(input.machineId)?.machineId ?? input.machineId,
     });
     return terminal ? { ...input, terminal } : input;
+}
+
+export async function machineDirectSessionImportHistory(
+    input: DirectSessionHistoryImportRequest,
+    opts?: MachineDirectSessionsOpts,
+): Promise<DirectSessionTakeoverPersistResponse> {
+    return callDirectSessionMachineRpc({
+        machineId: input.machineId,
+        method: RPC_METHODS.DAEMON_DIRECT_SESSION_IMPORT_HISTORY,
+        input,
+        requestSchema: DirectSessionHistoryImportRequestSchema,
+        responseSchema: DirectSessionTakeoverPersistResponseSchema,
+        opts,
+    });
 }
 
 export async function machineDirectSessionTakeover(

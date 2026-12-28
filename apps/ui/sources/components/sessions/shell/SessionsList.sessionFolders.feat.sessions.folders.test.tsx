@@ -223,6 +223,12 @@ vi.mock('@/sync/ops/sessionOrganization', () => ({
     upsertSessionFolder: upsertSessionFolderSpy,
 }));
 
+const historyRpc = vi.hoisted(() => vi.fn());
+vi.mock('@/sync/runtime/orchestration/serverScopedRpc/serverScopedMachineRpc', async (original) => ({
+    ...await original<typeof import('@/sync/runtime/orchestration/serverScopedRpc/serverScopedMachineRpc')>(),
+    machineRpcWithServerScope: historyRpc,
+}));
+
 // Stopping crosses the machine RPC boundary; everything above it stays real.
 vi.mock('@/sync/ops/sessions', async (importOriginal) => ({
     ...await importOriginal<typeof import('@/sync/ops/sessions')>(),
@@ -492,6 +498,36 @@ describe('SessionsList session folders shell', () => {
 
         expect(menuItemsFor('add-folder')).toBe(workspaceItems);
         expect(menuItemsFor('add-subfolder')).toBe(folderItems);
+    });
+
+    it('imports from an active project header even when the direct history is in its inactive section', async () => {
+        const { SessionsListContent } = await import('./SessionsList');
+        sessionFoldersV1 = { v: 1, folders: [] };
+        const [active, project, , , root] = mockVisibleSessionListViewData;
+        const direct = { ...sessionB, id: 'history', active: false, metadata: {
+            path: '/repo', machineId: 'machine_a', directSessionV1: { v: 1, providerId: 'codex' },
+        } };
+        mockVisibleSessionListViewData = [
+            active, { ...project, section: 'active' }, { ...root, section: 'active' },
+            { type: 'header', title: 'Inactive', headerKind: 'inactive', groupKey: 'inactive', serverId: 'server_a' },
+            { ...project, section: 'inactive' }, { ...root, section: 'inactive', session: direct },
+        ];
+        historyRpc.mockReset().mockImplementation(async ({ method, payload }) =>
+            method === 'daemon.directSessions.importHistory' ? { ok: true, converted: !payload.preview } : null);
+        const imports = () => historyRpc.mock.calls.filter(([rpc]) => rpc.method === 'daemon.directSessions.importHistory');
+        const screen = await renderScreen(<SessionsListContent data={mockVisibleSessionListViewData.slice(0, 3)}
+            workspaceMembershipData={mockVisibleSessionListViewData} />);
+        const menu = () => screen.findAllByType('DropdownMenu' as React.ElementType)
+            .find(m => m.props.items.some((item: { id: string }) => item.id === 'stop-all'))!;
+        await act(async () => { menu().props.onOpenChange(true); });
+        expect(imports().map(([rpc]) => rpc.payload.preview)).toEqual([true]);
+        expect(menu().props.items.some((item: { id: string }) => item.id === 'import-history')).toBe(true);
+        modalConfirmSpy.mockResolvedValue(true);
+        await act(async () => { await menu().props.onSelect('import-history'); });
+        expect(imports().map(([rpc]) => [rpc.method, rpc.serverId, rpc.payload.sessionId, rpc.payload.preview])).toEqual([
+            ['daemon.directSessions.importHistory', 'server_a', 'history', true],
+            ['daemon.directSessions.importHistory', 'server_a', 'history', false],
+        ]);
     });
 
     it('stops every active session under a collapsed project header, and nothing outside it', async () => {
