@@ -72,8 +72,10 @@ describe('adoptDirectSessionMediaForImport', () => {
       const providerImagePath = join(providerDirectory, 'provider-owned.png');
       await writeFile(providerImagePath, pngBytes);
 
+      const rollback: Array<() => Promise<void>> = [];
       const adoptedRaw = await adoptDirectSessionMediaForImport({
         raw: directMediaRaw([providerImagePath]),
+        onAdopt: cleanup => rollback.push(cleanup),
         sessionId: 'sess_direct_import',
         messageLocalId: 'direct-item-1',
         workingDirectory,
@@ -90,6 +92,9 @@ describe('adoptDirectSessionMediaForImport', () => {
       expect(JSON.stringify(adoptedRaw)).not.toContain(providerImagePath);
       expect(JSON.stringify(adoptedRaw)).not.toContain('file://');
       await expect(readFile(resolve(workingDirectory, adoptedPath))).resolves.toEqual(pngBytes);
+      expect(rollback).toHaveLength(1);
+      await rollback[0]!();
+      await expect(readFile(resolve(workingDirectory, adoptedPath))).rejects.toMatchObject({ code: 'ENOENT' });
       await expect(readFile(providerImagePath)).resolves.toEqual(pngBytes);
     } finally {
       await rm(workingDirectory, { recursive: true, force: true });

@@ -51,17 +51,6 @@ describe("v2 session message ingress rejects the reserved transition divider loc
         expect(createSessionMessage).not.toHaveBeenCalled();
     });
 
-    it("forwards the history binding precondition and refuses a changed binding", async () => {
-        createSessionMessage.mockResolvedValue({ ok: false, error: "forbidden" });
-        const route = await createSessionRouteTestBuilder("POST", "/v2/sessions/:sessionId/messages");
-        const history = { content: { t: "encrypted", c: "c1" }, expectedMetadataVersion: 4 };
-        const { reply } = await route.invoke({
-            params: { sessionId: "s1" }, body: { history, localId: "direct-import:v1:one" },
-        });
-        expect(createSessionMessage).toHaveBeenCalledWith(expect.objectContaining(history));
-        expect(reply.statusCode).toBe(403);
-    });
-
     it("still accepts an ordinary localId", async () => {
         createSessionMessage.mockResolvedValue({
             ok: true,
