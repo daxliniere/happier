@@ -48,7 +48,7 @@ windows-registry = "0.5"
 # The notification plugin already resolves this Windows SDK version. Protocol activation
 # lets both banners and retained Notification Center entries use the existing app-link owner.
 windows = { version = "0.61", features = ["Data_Xml_Dom", "UI_Notifications"] }
-windows-sys = { version = "0.60.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.60.2", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
