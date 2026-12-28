@@ -110,6 +110,7 @@ export async function importDirectSessionTranscript(params: Readonly<{
   credentials: Credentials;
   sessionId: string;
   workingDirectory?: string;
+  expectedMetadataVersion?: number;
   signal?: AbortSignal;
   onProgress?: (progress: Readonly<{ importedCount: number; totalCount: number }>) => void;
 }>): Promise<Readonly<{ importedCount: number }>> {
@@ -139,6 +140,7 @@ export async function importDirectSessionTranscript(params: Readonly<{
       token: params.credentials.token,
       sessionId: params.sessionId,
       content,
+      expectedMetadataVersion: params.expectedMetadataVersion,
       messageRole: item.messageRole ?? undefined,
       localId: makeImportLocalId({
         providerId: params.linked.providerId,

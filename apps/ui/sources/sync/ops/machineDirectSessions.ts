@@ -46,6 +46,8 @@ import { isRpcMethodNotAvailableError, isRpcMethodNotFoundError } from '@/sync/r
 import { storage } from '@/sync/domains/state/storage';
 import { resolveTerminalSpawnOptions } from '@/sync/domains/settings/terminalSettings';
 import { readReplacementAwareMachineRpcTarget } from './machineRpcTarget';
+import { getActionOperation, listActionOperations } from './actionOperations';
+import { delay } from '@/utils/timing/time';
 
 type MachineDirectSessionsOpts = Readonly<{
     serverId?: string | null;
@@ -200,14 +202,33 @@ export async function machineDirectSessionImportHistory(
     input: DirectSessionHistoryImportRequest,
     opts?: MachineDirectSessionsOpts,
 ): Promise<DirectSessionTakeoverPersistResponse> {
-    return callDirectSessionMachineRpc({
-        machineId: input.machineId,
-        method: RPC_METHODS.DAEMON_DIRECT_SESSION_IMPORT_HISTORY,
-        input,
-        requestSchema: DirectSessionHistoryImportRequestSchema,
-        responseSchema: DirectSessionTakeoverPersistResponseSchema,
-        opts,
-    });
+    try {
+        return await callDirectSessionMachineRpc({
+            machineId: input.machineId,
+            method: RPC_METHODS.DAEMON_DIRECT_SESSION_IMPORT_HISTORY,
+            input,
+            requestSchema: DirectSessionHistoryImportRequestSchema,
+            responseSchema: DirectSessionTakeoverPersistResponseSchema,
+            opts,
+        });
+    } catch (error) {
+        if (input.preview || !input.requestId) throw error;
+        // A lost completion response does not stop the daemon. Recover only this
+        // request, never start a second conversion or join another user's retry.
+        const address = { machineId: input.machineId, serverId: opts?.serverId };
+        const page = await listActionOperations({ ...address, request: { sessionId: input.sessionId } });
+        let operation = page.items.find(item => item.actionId === 'session.direct.import_history'
+            && item.scope.sessionId === input.sessionId && item.requestId === input.requestId);
+        if (!operation) throw error;
+        while (operation.state === 'accepted' || operation.state === 'running') {
+            await delay(2000);
+            const current = await getActionOperation({ ...address, operationId: operation.operationId });
+            if (current.kind !== 'found') throw error;
+            operation = current.operation;
+        }
+        if (operation.state !== 'succeeded') throw error;
+        return DirectSessionTakeoverPersistResponseSchema.parse(operation.result);
+    }
 }
 
 export async function machineDirectSessionTakeover(

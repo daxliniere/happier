@@ -6452,7 +6452,7 @@ deps: {
         workspaceIconNotFound: 'No s’ha pogut llegir aquesta imatge dins d’aquest espai de treball.',
         stopAllSessions: 'Atura-ho tot',
         importHistory: 'Importa l’historial de sessions',
-        importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Vols importar l’historial disponible de fins a ${count} sessions directes de ${project}? Happier desarà les sessions sense iniciar cap agent.`,
+        importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Vols importar l’historial disponible de fins a ${count} ${plural({ count, singular: 'sessió directa', plural: 'sessions directes' })} de ${project}? Happier desarà l’historial sense iniciar cap agent.`,
         stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Vols aturar ${count} ${plural({ count, singular: 'sessió activa', plural: 'sessions actives' })} a ${project}?`,
         deleteWorkspace: "Suprimeix l'espai de treball",
         deleteWorkspacePromptTitle: "Suprimeix l'espai de treball",

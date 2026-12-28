@@ -931,6 +931,7 @@ export type CreateSessionMessageResult =
 type CreateSessionMessageParamsBase = Readonly<{
     actorUserId: string;
     sessionId: string;
+    expectedMetadataVersion?: number;
     localId?: string | null;
     /**
      * A reserved local-ID operation may opt out of ordinary content correction:
@@ -1013,6 +1014,17 @@ export async function createSessionMessage(
                 source: "session-message",
             },
         }).messageRole;
+
+    // Lock the admitted binding through both message creation and local-ID correction.
+    const lockHistoryBinding = async (tx: Tx): Promise<boolean> => {
+        const metadataVersion = params.expectedMetadataVersion;
+        if (metadataVersion === undefined) return true;
+        const locked = await tx.session.updateMany({
+            where: { id: sessionId, accountId: actorUserId, metadataVersion, active: false, archivedAt: null },
+            data: { metadataVersion },
+        });
+        return locked.count === 1;
+    };
 
     const reconcileExistingLocalId = async (args: Readonly<{
         tx: Tx;
@@ -1164,6 +1176,7 @@ export async function createSessionMessage(
             if (!access.ok) {
                 return { ok: false, error: access.error };
             }
+            if (!await lockHistoryBinding(tx)) return { ok: false, error: "forbidden" };
             const resolvedRole = resolveRoleForStorageMode(access.sessionEncryptionMode);
             const trustedLocalIdAttentionImpact = access.sessionOwnerId === actorUserId && resolvedRole === "event"
                 ? agentEventLocalIdAttentionImpact(localId)
@@ -1357,6 +1370,7 @@ export async function createSessionMessage(
                     }
                     const access = await ensureSessionEditAccess(tx, { actorUserId, sessionId });
                     if (!access.ok) return { ok: false, error: access.error };
+                    if (!await lockHistoryBinding(tx)) return { ok: false, error: "forbidden" } as const;
                     const resolvedRole = resolveRoleForStorageMode(access.sessionEncryptionMode);
                     const trustedLocalIdAttentionImpact = access.sessionOwnerId === actorUserId && resolvedRole === "event"
                         ? agentEventLocalIdAttentionImpact(localId)

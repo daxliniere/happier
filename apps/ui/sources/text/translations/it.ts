@@ -7166,7 +7166,7 @@ export const it: TranslationStructure = {
     workspaceIconNotFound: 'Impossibile leggere quell’immagine dentro questo spazio di lavoro.',
     stopAllSessions: 'Ferma tutto',
     importHistory: 'Importa cronologia delle sessioni',
-    importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Importare la cronologia disponibile di un massimo di ${count} sessioni dirette in ${project}? Happier salverà le sessioni senza avviare agenti.`,
+    importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Importare la cronologia disponibile di un massimo di ${count} ${plural({ count, singular: 'sessione diretta', plural: 'sessioni dirette' })} in ${project}? Happier salverà la cronologia senza avviare agenti.`,
     stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Fermare ${count} ${plural({ count, singular: 'sessione attiva', plural: 'sessioni attive' })} in ${project}?`,
     deleteWorkspace: "Elimina area di lavoro",
     deleteWorkspacePromptTitle: "Elimina area di lavoro",

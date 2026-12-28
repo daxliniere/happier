@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import type { SessionListViewItem } from '@/sync/domains/session/listing/sessionListViewData';
+import { buildSessionListViewData, type SessionListViewItem } from '@/sync/domains/session/listing/sessionListViewData';
 import { listProjectHistoryTargets, importProjectHistory } from './projectHistoryImport';
 
 const header = {
@@ -20,6 +20,17 @@ function row(id: string, groupKey: string = header.groupKey): Extract<SessionLis
 }
 
 describe('project history import', () => {
+    it('includes only matching project members when inactive sessions are grouped by date', () => {
+        const active = { ...row('active').session, active: true };
+        const other = row('other').session;
+        const items = buildSessionListViewData({
+            active, history: row('history').session, other: { ...other, metadata: { ...other.metadata!, path: '/ab' } },
+        }, {}, { serverScope: { serverId: 's' }, groupInactiveSessionsByProject: false });
+        const project = items.find(item => item.type === 'header' && item.headerKind === 'project');
+        if (project?.type !== 'header') throw new Error('Missing active project');
+        expect(listProjectHistoryTargets(items, project).map(t => t.sessionId)).toEqual(['active', 'history']);
+    });
+
     it.each(['active', 'inactive'] as const)('uses the same whole project from the %s header', (section) => {
         const items: SessionListViewItem[] = [
             { ...row('one'), section: 'active' }, row('two', `${header.groupKey}:folder:f`), row('one'),

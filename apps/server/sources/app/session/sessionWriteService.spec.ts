@@ -192,6 +192,21 @@ describe("sessionWriteService", () => {
     });
 
     describe("createSessionMessage", () => {
+        it("refuses stale history before creating or correcting a message", async () => {
+            currentTx.session.findUnique.mockResolvedValue({ accountId: "u1" });
+            currentTx.session.updateMany.mockResolvedValue({ count: 0 });
+            const result = await createSessionMessage({
+                actorUserId: "u1", sessionId: "s1", localId: "direct-import:v1:one",
+                content: { t: "encrypted", c: "test" }, expectedMetadataVersion: 4,
+            });
+            expect(result).toEqual({ ok: false, error: "forbidden" });
+            expect(currentTx.session.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                where: { id: "s1", accountId: "u1", metadataVersion: 4, active: false, archivedAt: null },
+            }));
+            expect(currentTx.sessionMessage.create).not.toHaveBeenCalled();
+            expect(currentTx.sessionMessage.update).not.toHaveBeenCalled();
+        });
+
         it("rejects a trusted transcript observation when the publisher fence was replaced before the write transaction", async () => {
             currentTx.accessKey.findUnique.mockResolvedValue({
                 machine: { revokedAt: null, replacedByMachineId: null },

@@ -341,6 +341,7 @@ export async function commitSessionStoredMessage(params: Readonly<{
   token: string;
   sessionId: string;
   content: SessionStoredMessageContent;
+  expectedMetadataVersion?: number;
   localId: string;
   messageRole?: SessionMessageRole;
   attentionImpact?: SessionMessageAttentionImpact;
@@ -348,7 +349,10 @@ export async function commitSessionStoredMessage(params: Readonly<{
   const serverUrl = resolveServerHttpBaseUrl();
   const encodedSessionId = encodeSessionIdPathSegment(params.sessionId);
   const response = await axios.post(`${serverUrl}/v2/sessions/${encodedSessionId}/messages`, {
-    content: params.content,
+    // Older servers must reject the guarded shape, not discard an unknown precondition.
+    ...(params.expectedMetadataVersion === undefined
+      ? { content: params.content }
+      : { history: { content: params.content, expectedMetadataVersion: params.expectedMetadataVersion } }),
     localId: params.localId,
     ...(params.messageRole ? { messageRole: params.messageRole } : {}),
     ...(params.attentionImpact ? { attentionImpact: params.attentionImpact } : {}),
