@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import test from 'node:test';
 
 import {
@@ -81,7 +81,7 @@ test('findOnPath resolves executables on PATH only', () => {
   try {
     writeFileSync(join(dir, 'clang-cl'), '#!/bin/sh\n');
     assert.equal(findOnPath('clang-cl', dir), join(dir, 'clang-cl'));
-    assert.equal(findOnPath('clang-cl', `/nonexistent:${dir}`), join(dir, 'clang-cl'));
+    assert.equal(findOnPath('clang-cl', `/nonexistent${delimiter}${dir}`), join(dir, 'clang-cl'));
     assert.equal(findOnPath('lld-link-missing', dir), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
