@@ -5723,7 +5723,7 @@ export const es: TranslationStructure = {
         active: "Activo",
         pending: "Pendiente",
         blockedPaused: "Bloqueado o en pausa",
-        done: "Completado o cancelado",
+        done: "Completado",
       },
     activity: {
         sectionTitle: "En ejecución ahora",

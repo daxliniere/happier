@@ -5544,7 +5544,7 @@ export const zhHans: TranslationStructure = {
         active: "进行中",
         pending: "待处理",
         blockedPaused: "已阻塞或已暂停",
-        done: "已完成或已取消",
+        done: "已完成",
       },
     activity: {
         sectionTitle: "正在运行",

@@ -5395,7 +5395,7 @@ export const en = {
                 active: 'Active',
                 pending: 'Pending',
                 blockedPaused: 'Blocked or paused',
-                done: 'Complete or cancelled',
+                done: 'Completed',
             },
             activity: {
                 sectionTitle: 'Running now',

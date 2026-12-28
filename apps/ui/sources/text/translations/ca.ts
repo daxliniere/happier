@@ -5390,7 +5390,7 @@ deps: {
                 active: 'Actiu',
                 pending: 'Pendent',
                 blockedPaused: 'Bloquejat o en pausa',
-                done: 'Completat o cancel·lat',
+                done: 'Completat',
             },
             activity: {
                 sectionTitle: "En execució ara",

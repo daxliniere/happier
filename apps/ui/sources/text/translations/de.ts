@@ -5374,7 +5374,7 @@ export const de: TranslationStructure = {
                 active: 'Aktiv',
                 pending: 'Offen',
                 blockedPaused: 'Blockiert oder pausiert',
-                done: 'Erreicht oder abgebrochen',
+                done: 'Abgeschlossen',
             },
             activity: {
                 sectionTitle: 'Läuft gerade',

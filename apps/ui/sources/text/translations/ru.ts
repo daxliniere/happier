@@ -6322,7 +6322,7 @@ export const ru: TranslationStructure = {
         active: "Активные",
         pending: "Ожидающие",
         blockedPaused: "Заблокированы или приостановлены",
-        done: "Выполнены или отменены",
+        done: "Завершены",
       },
     activity: {
         sectionTitle: "Сейчас выполняется",

@@ -6005,7 +6005,7 @@ localTailscale: {
         active: "進行中",
         pending: "保留中",
         blockedPaused: "ブロック中または一時停止中",
-        done: "完了またはキャンセル",
+        done: "完了",
       },
     activity: {
         sectionTitle: "実行中",

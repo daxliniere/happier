@@ -5074,7 +5074,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
               active: '進行中',
               pending: '待處理',
               blockedPaused: '已阻塞或已暫停',
-              done: '已完成或已取消',
+              done: '已完成',
             },
           activity: {
               sectionTitle: "正在執行",
