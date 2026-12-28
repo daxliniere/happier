@@ -8,7 +8,7 @@ import type { SessionListViewItem } from '@/sync/domains/session/listing/session
 import { SessionTimeFilterModal } from './SessionTimeFilterModal';
 import { useTimeFilteredSessions } from './useTimeFilteredSessions';
 
-it('ages the oldest session out without a store update', async () => {
+it.each([false, true])('ages the oldest session out only while visible (hidden at expiry: %s)', async hidden => {
     vi.useFakeTimers();
     try {
         const now = Date.now();
@@ -20,13 +20,24 @@ it('ages the oldest session out without a store update', async () => {
             },
         }];
         const filter = { mode: 'duration', days: '', hours: '', minutes: '1', date: '' } as const;
-        const hook = await renderHook(() => useTimeFilteredSessions(rows, filter, true));
+        let active = true;
+        const hook = await renderHook(() => useTimeFilteredSessions(rows, filter, active));
         const initial = hook.getCurrent();
         expect(initial).toHaveLength(1);
         sessionListRuntimeClock.requestWake({}, now + 500);
         await act(async () => { vi.advanceTimersByTime(500); });
         expect(hook.getCurrent()).toBe(initial);
+        if (hidden) {
+            active = false;
+            await hook.rerender();
+        }
         await act(async () => { vi.advanceTimersByTime(501); });
+        if (hidden) {
+            await hook.rerender();
+            expect(hook.getCurrent()).toBe(initial);
+            active = true;
+            await hook.rerender();
+        }
         expect(hook.getCurrent()).toEqual([]);
         await hook.unmount();
     } finally {
