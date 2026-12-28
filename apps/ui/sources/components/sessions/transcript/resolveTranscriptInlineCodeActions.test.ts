@@ -503,7 +503,34 @@ describe('resolveTranscriptInlineCodeActions', () => {
 
         statFile.mockClear();
         await expect(resolveTranscriptInlineCodeActions({ ...base, text: '//other/GGGG/PROJECTS/Get Bent Games/Pizza Parlour/Builds' })).resolves.toBeNull();
-        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '\\\\GGGG\\GGGG\\PROJECTS\\Other\\Builds' })).resolves.toBeNull();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: '\\\\GGGG\\GGGG\\PROJECTS\\Other\\..\\..\\secret' })).resolves.toBeNull();
+        expect(statFile).not.toHaveBeenCalled();
+    });
+
+    it('opens a file elsewhere on the projects share by its local path, but not a folder', async () => {
+        const statFile = vi.fn(async (_sessionId: string, path: string) =>
+            ({ success: true as const, exists: true, kind: path.endsWith('.zip') ? 'file' as const : 'directory' as const }));
+        const openFile = vi.fn();
+        const base = {
+            canOpenFiles: true,
+            sessionId: 's1',
+            workspacePath: '/GGGG/projects/Get Bent Games/Perfect Slice',
+            openFile,
+            openFolder: vi.fn(),
+            statFile,
+        };
+        const folder = '\\\\GGGG\\GGGG\\PROJECTS\\Get Bent Games\\Odd 0ne Out\\Builds';
+
+        const actions = await resolveTranscriptInlineCodeActions({ ...base, text: `${folder}\\game.zip` });
+        actions?.[0]?.onPress();
+
+        const local = '/GGGG/projects/Get Bent Games/Odd 0ne Out/Builds';
+        expect(statFile).toHaveBeenCalledWith('s1', `${local}/game.zip`);
+        expect(openFile).toHaveBeenCalledWith({ filePath: `${local}/game.zip` });
+        await expect(resolveTranscriptInlineCodeActions({ ...base, text: folder })).resolves.toBeNull();
+
+        statFile.mockClear();
+        await expect(resolveTranscriptInlineCodeActions({ ...base, workspacePath: '/work/repo', text: `${folder}\\game.zip` })).resolves.toBeNull();
         expect(statFile).not.toHaveBeenCalled();
     });
 });
