@@ -52,21 +52,33 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | und
     });
 }
 
-/**
- * Maps `\\host\share\...` onto a workspace-relative path when it points inside the session's workspace
- * (agents hand Windows users UNC paths for files that live under the workspace). The share is never
- * contacted: only the mapped relative path reaches the machine. Anything else stays rejected.
- */
-function mapUncToWorkspaceRelative(text: string, workspacePath: string | null | undefined): string | null {
-    if (!workspacePath) return null;
-    const workspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '');
-    // CT100 exposes /GGGG/projects to Windows under the GGGG share on GGGG.
-    const root = /^\/GGGG\/projects(?:\/|$)/i.test(workspace) ? `//GGGG${workspace}` : workspace;
-    if (!/^\/\/[^/]+\/[^/]+/.test(root)) return null;
-    const path = text.replace(/\\/g, '/');
+// CT100 exposes /GGGG/projects to Windows as the PROJECTS folder of the GGGG share on GGGG.
+const PROJECTS_ROOT = '/GGGG/projects';
+const PROJECTS_SHARE = '//GGGG/GGGG/PROJECTS';
+
+function childOf(path: string, root: string): string | null {
     if (path.slice(0, root.length + 1).toLowerCase() !== `${root.toLowerCase()}/`) return null;
     const child = path.slice(root.length + 1).replace(/\/+$/, '');
     return isSafeWorkspaceRelativePath(child) ? child : null;
+}
+
+/**
+ * Maps `\\host\share\...` onto a local path: workspace-relative when it points inside the session's
+ * workspace, or an absolute path for anything else on this machine's projects share (agents hand
+ * Windows users UNC paths). The share is never contacted: only the mapped local path reaches the
+ * machine. Anything else stays rejected.
+ */
+function mapUncToLocal(text: string, workspacePath: string | null | undefined): string | null {
+    if (!workspacePath) return null;
+    const workspace = workspacePath.replace(/\\/g, '/').replace(/\/+$/, '');
+    const onProjectsShare = /^\/GGGG\/projects(?:\/|$)/i.test(workspace);
+    const root = onProjectsShare ? `//GGGG${workspace}` : workspace;
+    if (!/^\/\/[^/]+\/[^/]+/.test(root)) return null;
+    const path = text.replace(/\\/g, '/');
+    const child = childOf(path, root);
+    if (child !== null) return child;
+    const shared = onProjectsShare ? childOf(path, PROJECTS_SHARE) : null;
+    return shared === null ? null : `${PROJECTS_ROOT}/${shared}`;
 }
 
 function withFilePath(reference: ResolvedWorkspaceFileReference, filePath: string): ResolvedWorkspaceFileReference {
@@ -106,7 +118,7 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     const original = params.text.trim();
     if (!original || original.length > MAX_TEXT_LENGTH || /[\r\n]/.test(original)) return null;
     const fromUnc = /^[\\/]{2}/.test(original);
-    const text = fromUnc ? mapUncToWorkspaceRelative(original, params.workspacePath) : original;
+    const text = fromUnc ? mapUncToLocal(original, params.workspacePath) : original;
     if (!text || (/^[a-z][a-z0-9+.-]*:\/\//i.test(text) && !/^file:\/\//i.test(text))) return null;
     const candidate = text.length > 1 ? text.replace(/\/+$/, '') : text;
     if (candidate === '.' || candidate === '..' || candidate === '') return null;
@@ -114,7 +126,7 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     // Inline code is literal text, not a URL: keep `%41` as written instead of decoding it to `A`.
     const literal = /^file:\/\//i.test(candidate) ? candidate : candidate.replace(/%/g, '%25');
     const resolved = resolveWorkspaceFileReference({ url: literal, workspacePath: params.workspacePath });
-    if (!resolved || (fromUnc && !isSafeWorkspaceRelativePath(resolved.filePath))) return null;
+    if (!resolved) return null;
     // Network shares are never contacted on a double click; the viewer must open them deliberately.
     if (/^[\\/]{2}/.test(text) || /^[\\/]{2}/.test(resolved.filePath)) return null;
     // Prose and commands never reach the machine; only a spaced span that contains a separator can be a path.
