@@ -623,6 +623,27 @@ describe('SessionsList web virtualization', () => {
         expect(preloadEnrichedMarkdownRuntimeSpy).toHaveBeenCalledOnce();
     });
 
+    it('renders only recent sessions newest first and restores the grouped list on clear', async () => {
+        const { SessionsListContent } = await import('./SessionsList');
+        const now = Date.now();
+        const data: SessionListViewItem[] = [
+            projectHeaderItem(),
+            { type: 'session', serverId: 'server_a', session: makeSession('old') },
+            { type: 'session', serverId: 'server_a', session: makeSession('first', { createdAt: now - 1000, active: true }) },
+            { type: 'session', serverId: 'server_a', session: makeSession('last', { createdAt: now }) },
+        ];
+        const timeFilter = {
+            value: { mode: 'duration', days: '', hours: '1', minutes: '', date: '' } as const,
+            clear: vi.fn(), edit: vi.fn(), listOptions: {},
+        };
+        const screen = await renderScreen(<SessionsListContent data={data} timeFilter={timeFilter} />);
+        expect(capturedWebFlashListProps.data.map((item: SessionListViewItem) =>
+            item.type === 'session' ? item.session.id : item.title)).toEqual(['last', 'first']);
+        await screen.update(<SessionsListContent data={data} timeFilter={{ ...timeFilter, value: null }} />);
+        expect(capturedWebFlashListProps.data).toHaveLength(4);
+        expect(capturedWebFlashListProps.data[0].type).toBe('header');
+    });
+
     it('preserves the search input while filtering a large list down to no results and back', async () => {
         mockVisibleSessionListViewData = mockVisibleSessionListViewData.map((item) => item.type === 'header'
             ? { ...item, headerKind: 'active' }

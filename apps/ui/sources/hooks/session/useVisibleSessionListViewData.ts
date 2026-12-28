@@ -78,6 +78,7 @@ const EMPTY_SELECTED_SESSION_LIST_SERVER_IDS: ReadonlyArray<string> = Object.fre
 const EMPTY_OPEN_APPROVAL_SESSION_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 export type VisibleSessionListViewDataOptions = Readonly<{
+    includeInactiveForTimeFilter?: boolean;
     activeSessionId?: string | null;
     retainedSessionListViewData?: ReadonlyArray<SessionListViewItem> | null;
     sessionListSurfaceDataActive?: boolean;
@@ -794,7 +795,7 @@ function reuseStableVisibleSessionListRows(
 
 function useSessionListDataState(
     storageFilter: SessionListStorageFilter,
-    options: Pick<VisibleSessionListViewDataOptions, 'sessionListSurfaceDataActive'> = {},
+    options: Pick<VisibleSessionListViewDataOptions, 'sessionListSurfaceDataActive' | 'includeInactiveForTimeFilter'> = {},
 ): SessionListDataState {
     const sessionListSurfaceDataActive = options.sessionListSurfaceDataActive !== false;
     const appearances = storage((state) => state.sessionOrganizationAppearancesBySessionKey);
@@ -806,7 +807,7 @@ function useSessionListDataState(
     const workspacePathDisplayModeV1 = useSetting('workspacePathDisplayModeV1');
     const activeData = useSessionListViewData();
     const openApprovalSessionIdList = useOpenApprovalSessionIds();
-    const hideInactiveSessions = useSetting('hideInactiveSessions') === true;
+    const hideInactiveSessions = useSetting('hideInactiveSessions') === true && !options.includeInactiveForTimeFilter;
     const showAllProjectSessions = useSetting('sessionListShowAllProjectSessions') === true;
     const sessionListWorkingPlacementMode = normalizeSessionListWorkingPlacementMode(useSetting('sessionListWorkingPlacementModeV1'));
     const backgroundWorkAttentionMode = normalizeSessionListBackgroundWorkAttentionMode(useSetting('sessionListBackgroundWorkAttentionModeV1'));

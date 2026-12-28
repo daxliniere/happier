@@ -154,6 +154,7 @@ function measureSessionListRenderDerivation<T>(
 }
 
 export type UseSessionListViewStateInput = Readonly<{
+    flatTimeView?: boolean;
     data: SessionListViewItem[] | null;
     pathname: string;
     headerFilters?: SessionListHeaderFilterInput;
@@ -161,6 +162,7 @@ export type UseSessionListViewStateInput = Readonly<{
 }>;
 
 export function useSessionListViewState({
+    flatTimeView = false,
     data,
     headerFilters,
     pathname,
@@ -195,7 +197,7 @@ export function useSessionListViewState({
     }), [activeOrganizationServerId, organizationProjection]);
     const sessionFoldersDecision = useFeatureDecision('sessions.folders');
 
-    const hideInactiveSessions = hideInactiveSessionsSetting === true;
+    const hideInactiveSessions = !flatTimeView && hideInactiveSessionsSetting === true;
     const compactSessionView = sessionListDensity === 'cozy' || sessionListDensity === 'narrow';
     const compactSessionViewMinimal = sessionListDensity === 'narrow';
     const currentUserId = typeof profile?.id === 'string' ? profile.id : null;
@@ -206,12 +208,12 @@ export function useSessionListViewState({
     const folderActionsEnabled = sessionFoldersDecision?.state === 'enabled';
     const sessionFolderViewMode: SessionFolderViewModeV1 = sessionFolderViewModeRaw === 'tree' ? 'tree' : 'off';
     const sessionListSavedFolderSortMode = normalizeSessionListFolderSortMode(sessionListFolderSortModeRaw);
-    const sessionListOrderingMode = normalizeSessionListOrderingModeV1(sessionListOrderingModeRaw);
+    const sessionListOrderingMode = flatTimeView ? 'created' : normalizeSessionListOrderingModeV1(sessionListOrderingModeRaw);
     const sessionListFolderSortMode = resolveEffectiveSessionListFolderSortMode({
         orderingMode: sessionListOrderingMode,
         folderSortMode: sessionListSavedFolderSortMode,
     });
-    const folderViewEnabled = folderActionsEnabled && sessionFolderViewMode === 'tree';
+    const folderViewEnabled = !flatTimeView && folderActionsEnabled && sessionFolderViewMode === 'tree';
     const sessionFoldersV1 = organizationListViewState.sessionFoldersV1;
     const sessionTagsV1 = organizationListViewState.sessionTagsV1 as Record<string, string[]>;
     const sessionFolderAssignmentsBySessionKey = organizationListViewState.sessionFolderAssignmentsBySessionKey;
@@ -477,7 +479,7 @@ export function useSessionListViewState({
         });
     }, [data, folderViewEnabled, sessionFolderAssignmentsBySessionKey, sessionFoldersV1, workspaceLabelsByLabelKey]);
 
-    const headerFiltersActive = hasActiveSessionListHeaderFilters(headerFilters);
+    const headerFiltersActive = flatTimeView || hasActiveSessionListHeaderFilters(headerFilters);
 
     const collapsedListItems = React.useMemo(() => {
         return measureSessionListRenderDerivation(

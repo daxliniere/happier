@@ -4,6 +4,7 @@ import { useUnistyles } from 'react-native-unistyles';
 
 import { DropdownMenu, type DropdownMenuItem } from '@/components/ui/forms/dropdown/DropdownMenu';
 import { t } from '@/text';
+import type { SessionTimeFilterControl } from './SessionTimeFilterModal';
 import type { SessionFolderViewModeV1 } from './sessionFolderShellTypes';
 import type { SessionListFolderSortModeV1 } from '@/sync/domains/session/listing/sessionListFolderSortMode';
 import { Icon, ICON_SIZE } from '@/components/ui/icons/Icon';
@@ -32,6 +33,7 @@ function getOrderingModeTitle(mode: SessionListOrderingModeV1): string {
 }
 
 export function SessionListViewMenuButton(props: Readonly<{
+    timeFilter?: SessionTimeFilterControl;
     folderViewMode: SessionFolderViewModeV1;
     onFolderViewModeChange: (mode: SessionFolderViewModeV1) => void;
     orderingMode: SessionListOrderingModeV1;
@@ -54,7 +56,7 @@ export function SessionListViewMenuButton(props: Readonly<{
     });
     const folderSortLockedByOrdering = props.orderingMode !== 'custom';
 
-    const items = React.useMemo((): DropdownMenuItem[] => [
+    const normalItems = React.useMemo((): DropdownMenuItem[] => [
         ...SESSION_LIST_ORDERING_MODES_V1.map((mode): DropdownMenuItem => ({
             id: mode,
             testID: `session-list-ordering-mode-${mode}`,
@@ -136,7 +138,34 @@ export function SessionListViewMenuButton(props: Readonly<{
         selectedIconColor,
     ]);
 
+    const items = React.useMemo((): DropdownMenuItem[] => {
+        if (!props.timeFilter) return normalItems;
+        const edit = {
+            id: 'time-filter',
+            testID: 'session-list-time-filter',
+            category: t('sessionsList.filters'),
+            title: t('sessionsList.timeFilter.title'),
+            icon: <Icon name="clock" size={ICON_SIZE.sm} color={iconColor} />,
+        };
+        if (!props.timeFilter.value) return [...normalItems, edit];
+        return [edit, {
+            id: 'clear-time-filter',
+            testID: 'session-list-clear-time-filter',
+            category: t('sessionsList.filters'),
+            title: t('sessionsList.timeFilter.clear'),
+            icon: <Icon name="x" size={ICON_SIZE.sm} color={iconColor} />,
+        }];
+    }, [iconColor, normalItems, props.timeFilter]);
+
     const handleSelect = React.useCallback((itemId: string) => {
+        if (itemId === 'time-filter') {
+            props.timeFilter?.edit();
+            return;
+        }
+        if (itemId === 'clear-time-filter') {
+            props.timeFilter?.clear();
+            return;
+        }
         const orderingMode = resolveOrderingModeAction(itemId);
         if (orderingMode) {
             props.onOrderingModeChange(orderingMode);
@@ -197,7 +226,7 @@ export function SessionListViewMenuButton(props: Readonly<{
                     }}
                     hitSlop={8}
                 >
-                    <Icon name="funnel-simple" size={ICON_SIZE.sm} color={iconColor} />
+                    <Icon name={props.timeFilter?.value ? 'clock' : 'funnel-simple'} size={ICON_SIZE.sm} color={props.timeFilter?.value ? selectedIconColor : iconColor} />
                 </Pressable>
             )}
         />

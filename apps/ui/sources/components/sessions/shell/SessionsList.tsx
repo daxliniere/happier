@@ -83,6 +83,9 @@ import {
 } from './row/sessionListVisibleRowStoreScopes';
 import { treeRowId } from './drop-resolution/treeRowId';
 import { SessionListViewMenuButton } from './sessionListViewMenu';
+import { useSessionTimeFilter, type SessionTimeFilterControl } from './SessionTimeFilterModal';
+import { useTimeFilteredSessions } from './useTimeFilteredSessions';
+import { Text } from '@/components/ui/text/Text';
 import { buildNewSessionTempDataFromSessionConfiguration } from '@/components/sessions/authoring/draft/sessionConfigurationSeed';
 import { storeTempData } from '@/utils/sessions/tempDataStore';
 import { resolveNewSessionDraftRouteIdentity } from '@/components/sessions/new/navigation/newSessionDraftRouteIdentity';
@@ -494,12 +497,15 @@ export function SessionsList(props: Readonly<{
     React.useEffect(() => {
         fireAndForget(preloadEnrichedMarkdownRuntime(), { tag: 'SessionsList.preloadEnrichedMarkdownRuntime' });
     }, []);
+    const timeFilter = useSessionTimeFilter();
     const sessionListData = useVisibleSessionListViewDataWithSource(props.storageKind ?? 'all', {
+        ...timeFilter.listOptions,
         activeSessionId,
         sessionListSurfaceDataActive: surfaceOwnership.dataActive,
     });
     return (
         <SessionsListContent
+            timeFilter={timeFilter}
             storageKind={props.storageKind}
             data={sessionListData.visible}
             workspaceMembershipData={sessionListData.source}
@@ -510,6 +516,7 @@ export function SessionsList(props: Readonly<{
 }
 
 export const SessionsListContent = React.memo(function SessionsListContent(props: Readonly<{
+    timeFilter?: SessionTimeFilterControl;
     storageKind?: SessionListStorageFilter;
     data: SessionListViewItem[] | null;
     workspaceMembershipData?: SessionListViewItem[] | null;
@@ -522,6 +529,9 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
     const liveData = props.data;
     const surfaceOwnership = normalizeSessionListSurfaceOwnership(props.surfaceOwnership);
     const data = useSessionListSnapshotWhenInactive(liveData, surfaceOwnership.dataActive);
+    const timeFilter = props.timeFilter;
+    const flatTimeView = !!timeFilter?.value;
+    const displayData = useTimeFilteredSessions(data, timeFilter?.value, surfaceOwnership.dataActive);
     const surfaceDataActiveRef = React.useRef(surfaceOwnership.dataActive);
     surfaceDataActiveRef.current = surfaceOwnership.dataActive;
     const sessionListPaneSourceScopeKey = useSessionListPaneSourceScopeKey();
@@ -546,12 +556,12 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
     const [refreshingSessions, setRefreshingSessions] = React.useState(false);
     const refreshingSessionsRef = React.useRef(false);
     const searchableTextBySessionKey = useSessionListSearchTextByKey(
-        data ?? EMPTY_SESSION_LIST_VIEW_ITEMS,
+        displayData ?? EMPTY_SESSION_LIST_VIEW_ITEMS,
         searchQuery.trim().length > 0,
     );
     const transcriptSearch = useSessionListTranscriptSearch({
         searchQuery,
-        items: data ?? EMPTY_SESSION_LIST_VIEW_ITEMS,
+        items: displayData ?? EMPTY_SESSION_LIST_VIEW_ITEMS,
         searchableTextBySessionKey,
         enabled: surfaceOwnership.dataActive,
         loadHistory: props.storageKind === 'direct' ? undefined : sync.fetchSessionListSearchHistory,
@@ -633,7 +643,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         hasMultipleMachines,
         reachableSessionDisplayByKey,
     } = useSessionListViewState({
-        data,
+        data: displayData,
+        flatTimeView,
         headerFilters,
         pathname,
         sessionListSurfaceDataActive: surfaceOwnership.dataActive,
@@ -660,7 +671,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         () => normalizeSessionFolders(sessionFoldersV1).folders.length > 0,
         [sessionFoldersV1],
     );
-    const showStructuralDragHandles = sessionFolderViewMode === 'tree' && hasAnySessionFolderInAccount;
+    const showStructuralDragHandles = !flatTimeView && sessionFolderViewMode === 'tree' && hasAnySessionFolderInAccount;
     React.useEffect(() => {
         if (selectedHeaderTags.length === 0) return;
         const known = new Set(allKnownTags);
@@ -1940,6 +1951,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
     const headerControls = React.useMemo(() => {
         const menu = (
             <SessionListViewMenuButton
+                timeFilter={timeFilter}
                 folderViewMode={sessionFolderViewMode}
                 onFolderViewModeChange={setSessionFolderViewModeV1}
                 orderingMode={sessionListOrderingMode}
@@ -1968,6 +1980,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             />
         );
     }, [
+        timeFilter,
         allKnownTags,
         selectedHeaderTags,
         searchQuery,
@@ -2260,7 +2273,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             groupKind: item.groupKind,
             userOrderingMode: sessionListOrderingMode,
         });
-        const dragEnabled = effectiveOrderingMode === 'custom' || showStructuralDragHandles;
+        const dragEnabled = !flatTimeView && (effectiveOrderingMode === 'custom' || showStructuralDragHandles);
         const rowStoreScopeKey = resolveSessionListRowStoreScopeKey({
             sessionId: item.session.id,
             serverId: item.serverId ?? null,
@@ -2326,6 +2339,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         getRowNativeContextMenuOpenChangeHandler,
         getRowSetTagsHandler,
         getRowTogglePinnedHandler,
+        flatTimeView,
         setSessionAppearance,
         resolveStableDropResult,
         registerTreeRowBounds,
@@ -2363,7 +2377,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         });
     }, []);
 
-    const renderVirtualizedHeader = React.useCallback(() => (
+    const renderVirtualizedHeader = React.useCallback(() => flatTimeView ? null : (
         <SessionsListHeader>
             <NewSessionDraftsSection density={rowPresentationSettings.density} />
             <SessionFolderScopeBreadcrumb
@@ -2373,9 +2387,10 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 rootTitle={folderBreadcrumbRootTitle}
             />
         </SessionsListHeader>
-    ), [folderBreadcrumbRootTitle, folderBreadcrumbs, handleClearSessionFolderFocus, handleSelectSessionFolderBreadcrumb, rowPresentationSettings.density]);
+    ), [flatTimeView, folderBreadcrumbRootTitle, folderBreadcrumbs, handleClearSessionFolderFocus, handleSelectSessionFolderBreadcrumb, rowPresentationSettings.density]);
 
     const renderVirtualizedFooter = React.useCallback(() => {
+        if (flatTimeView) return null;
         return (
             <ItemGroup style={styles.footerContainer}>
                 <Item
@@ -2387,7 +2402,7 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                 />
             </ItemGroup>
         );
-    }, [hideInactiveSessions, router, styles.footerContainer, theme.colors.text.secondary]);
+    }, [flatTimeView, hideInactiveSessions, router, styles.footerContainer, theme.colors.text.secondary]);
 
     const onEndReached = surfaceOwnership.dataActive ? handleLoadMoreSessions : undefined;
     const nativeRefreshControl = React.useMemo(() => {
@@ -2471,6 +2486,11 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             <View ref={focusReturnFallbackRef} style={styles.container} {...keyboardZoneProps}>
                 <View style={styles.column}>
                     {headerControls}
+                    {flatTimeView && listItems.length === 0 && (
+                        <Text style={{ color: theme.colors.text.secondary, padding: 16 }}>
+                            {t('sessionsList.timeFilter.empty')}
+                        </Text>
+                    )}
                     <View
                         ref={listViewportRef}
                         style={styles.contentContainer}

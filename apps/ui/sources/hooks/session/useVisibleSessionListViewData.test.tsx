@@ -941,6 +941,10 @@ describe('useVisibleSessionListViewData', () => {
 
         expect(paneState.visibleSessionCount).toBe(1);
         expect(paneState.hasHiddenInactiveSessions).toBe(false);
+        const timePane = await renderHook(() => useVisibleSessionListPaneState('all', { includeInactiveForTimeFilter: true }));
+        expect(timePane.getCurrent().visibleSessionCount).toBe(2);
+        expect(hook.getCurrent().visibleSessionCount).toBe(1);
+        await timePane.unmount();
         await hook.unmount();
     });
 

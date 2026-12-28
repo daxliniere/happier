@@ -25,6 +25,37 @@ afterEach(() => {
 });
 
 describe('SessionListViewMenuButton', () => {
+    it('opens and clears a time filter without changing saved grouping or visibility', async () => {
+        const edit = vi.fn();
+        const clear = vi.fn();
+        const changeSetting = vi.fn();
+        const menu = (active: boolean) => <SessionListViewMenuButton
+            folderViewMode="tree" onFolderViewModeChange={changeSetting}
+            orderingMode="updated" onOrderingModeChange={changeSetting}
+            folderSortMode="foldersFirst" onFolderSortModeChange={changeSetting}
+            hideInactiveSessions onHideInactiveSessionsChange={changeSetting}
+            showAllProjectSessions onShowAllProjectSessionsChange={changeSetting}
+            timeFilter={{
+                edit, clear, listOptions: {},
+                value: active ? { mode: 'duration', days: '1', hours: '', minutes: '', date: '' } : null,
+            }}
+        />;
+        const screen = await renderScreen(menu(false));
+        const select = async (testID: string) => {
+            const dropdown = screen.root.findByType('DropdownMenu' as never);
+            const item = (dropdown.props.items as DropdownMenuItem[]).find(entry => entry.testID === testID);
+            expect(item?.category).toBe('sessionsList.filters');
+            await act(async () => dropdown.props.onSelect(item!.id));
+        };
+        await select('session-list-time-filter');
+        expect(edit).toHaveBeenCalledOnce();
+        expect(clear).not.toHaveBeenCalled();
+        await screen.update(menu(true));
+        await select('session-list-clear-time-filter');
+        expect(clear).toHaveBeenCalledOnce();
+        expect(changeSetting).not.toHaveBeenCalled();
+    });
+
     it.each([
         { enabled: false, title: 'sessionsList.showAllProjectSessions', next: true },
         { enabled: true, title: 'sessionsList.hideAllProjectSessions', next: false },
