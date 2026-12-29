@@ -6572,7 +6572,7 @@ export const fr: TranslationStructure = {
         hideInactiveSessions: 'Masquer les sessions inactives',
         showInactiveSessions: 'Afficher les sessions inactives',
         timeFilter: {
-            title: 'Filtrer par date de création',
+            title: 'Filtrer par dernière activité',
             duration: 'Période récente',
             date: 'Date de début',
             durationHint: 'Saisissez une durée d’au moins une minute.',

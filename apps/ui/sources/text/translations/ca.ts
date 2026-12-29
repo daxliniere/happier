@@ -6586,7 +6586,7 @@ deps: {
         hideInactiveSessions: 'Amaga sessions inactives',
         showInactiveSessions: 'Mostra sessions inactives',
         timeFilter: {
-            title: 'Filtra per hora de creació',
+            title: 'Filtra per última activitat',
             duration: 'Últim període',
             date: 'Data inicial',
             durationHint: 'Introdueix una durada mínima d’un minut.',

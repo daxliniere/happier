@@ -212,7 +212,7 @@ export function SessionListViewMenuButton(props: Readonly<{
             placement="left"
             variant="slim"
             matchTriggerWidth={false}
-            maxWidthCap={260}
+            maxWidthCap={340}
             showCategoryTitles={true}
             popoverPortalWebTarget="body"
             trigger={({ toggle }) => (

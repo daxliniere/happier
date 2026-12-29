@@ -5868,7 +5868,7 @@ export const ru: TranslationStructure = {
     hideInactiveSessions: 'Скрыть неактивные сессии',
     showInactiveSessions: 'Показать неактивные сессии',
     timeFilter: {
-        title: 'Фильтр по времени создания',
+        title: 'Фильтр по последней активности',
         duration: 'За последние',
         date: 'Начальная дата',
         durationHint: 'Укажите период не менее одной минуты.',

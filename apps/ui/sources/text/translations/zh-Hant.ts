@@ -5981,7 +5981,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         hideInactiveSessions: '隱藏非使用中工作階段',
         showInactiveSessions: '顯示非使用中工作階段',
         timeFilter: {
-            title: '依建立時間篩選',
+            title: '依最近活動時間篩選',
             duration: '最近',
             date: '開始日期',
             durationHint: '請輸入至少一分鐘的時長。',
