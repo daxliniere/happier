@@ -148,7 +148,8 @@ export function SessionListViewMenuButton(props: Readonly<{
             icon: <Icon name="clock" size={ICON_SIZE.sm} color={iconColor} />,
         };
         if (!props.timeFilter.value) return [...normalItems, edit];
-        return [edit, {
+        // The flat time list ignores these options, so show them greyed out.
+        return [...normalItems.map((item) => ({ ...item, disabled: true })), edit, {
             id: 'clear-time-filter',
             testID: 'session-list-clear-time-filter',
             category: t('sessionsList.filters'),

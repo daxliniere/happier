@@ -47,10 +47,14 @@ describe('SessionListViewMenuButton', () => {
             expect(item?.category).toBe('sessionsList.filters');
             await act(async () => dropdown.props.onSelect(item!.id));
         };
+        const items = () => screen.root.findByType('DropdownMenu' as never).props.items as DropdownMenuItem[];
+        const normalIds = items().map(entry => entry.id).filter(id => id !== 'time-filter');
         await select('session-list-time-filter');
         expect(edit).toHaveBeenCalledOnce();
         expect(clear).not.toHaveBeenCalled();
         await screen.update(menu(true));
+        expect(items().map(entry => entry.id)).toEqual([...normalIds, 'time-filter', 'clear-time-filter']);
+        expect(items().filter(entry => !entry.disabled).map(entry => entry.id)).toEqual(['time-filter', 'clear-time-filter']);
         await select('session-list-clear-time-filter');
         expect(clear).toHaveBeenCalledOnce();
         expect(changeSetting).not.toHaveBeenCalled();
