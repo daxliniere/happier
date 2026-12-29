@@ -208,7 +208,7 @@ export function useSessionListViewState({
     const folderActionsEnabled = sessionFoldersDecision?.state === 'enabled';
     const sessionFolderViewMode: SessionFolderViewModeV1 = sessionFolderViewModeRaw === 'tree' ? 'tree' : 'off';
     const sessionListSavedFolderSortMode = normalizeSessionListFolderSortMode(sessionListFolderSortModeRaw);
-    const sessionListOrderingMode = flatTimeView ? 'created' : normalizeSessionListOrderingModeV1(sessionListOrderingModeRaw);
+    const sessionListOrderingMode = flatTimeView ? 'updated' : normalizeSessionListOrderingModeV1(sessionListOrderingModeRaw);
     const sessionListFolderSortMode = resolveEffectiveSessionListFolderSortMode({
         orderingMode: sessionListOrderingMode,
         folderSortMode: sessionListSavedFolderSortMode,

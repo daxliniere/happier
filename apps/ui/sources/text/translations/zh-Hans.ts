@@ -6745,7 +6745,7 @@ export const zhHans: TranslationStructure = {
     hideInactiveSessions: '隐藏非活动会话',
     showInactiveSessions: '显示非活动会话',
     timeFilter: {
-        title: '按创建时间筛选',
+        title: '按最近活动时间筛选',
         duration: '最近',
         date: '开始日期',
         durationHint: '请输入至少一分钟的时长。',

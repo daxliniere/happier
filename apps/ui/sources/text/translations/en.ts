@@ -6614,7 +6614,7 @@ export const en = {
         hideInactiveSessions: 'Hide inactive sessions',
         showInactiveSessions: 'Show inactive sessions',
         timeFilter: {
-            title: 'Filter by creation time',
+            title: 'Filter by last activity',
             duration: 'Last',
             date: 'Start date',
             durationHint: 'Enter a duration of at least one minute.',

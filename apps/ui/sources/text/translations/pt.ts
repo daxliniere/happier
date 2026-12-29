@@ -7063,7 +7063,7 @@ export const pt: TranslationStructure = {
     hideInactiveSessions: 'Ocultar sessões inativas',
     showInactiveSessions: 'Mostrar sessões inativas',
     timeFilter: {
-        title: 'Filtrar por data de criação',
+        title: 'Filtrar por última atividade',
         duration: 'Último período',
         date: 'Data inicial',
         durationHint: 'Insira uma duração de pelo menos um minuto.',

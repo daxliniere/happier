@@ -7218,7 +7218,7 @@ localTailscale: {
     hideInactiveSessions: '非アクティブなセッションを非表示',
     showInactiveSessions: '非アクティブなセッションを表示',
     timeFilter: {
-        title: '作成日時で絞り込む',
+        title: '最終アクティビティで絞り込む',
         duration: '直近の期間',
         date: '開始日',
         durationHint: '1分以上の期間を入力してください。',
