@@ -4,6 +4,9 @@ import { FloatingOverlay } from '@/components/ui/overlays/FloatingOverlay';
 import { ActionListSection, type ActionListItem } from '@/components/ui/lists/ActionListSection';
 import { Popover } from '@/components/ui/popover/Popover';
 
+// Three menu rows plus the overlay's padding and outline.
+const MENU_MIN_SPACE_BELOW = 200;
+
 export function MarkdownInlineCodeMenu(props: Readonly<{
     anchorRect: Readonly<{ left: number; top: number; width: number; height: number }>;
     actions: readonly ActionListItem[];
@@ -14,7 +17,9 @@ export function MarkdownInlineCodeMenu(props: Readonly<{
             open
             anchor={{ kind: 'rect', rect: props.anchorRect, coordinateSpace: 'window' }}
             boundaryRef={null}
-            placement="bottom"
+            // Below the span while the menu fits there, otherwise above it.
+            placement="auto-vertical"
+            placementMinSpace={MENU_MIN_SPACE_BELOW}
             edgePadding={{ horizontal: 12, vertical: 12 }}
             portal={{ web: { target: 'body' }, native: true, matchAnchorWidth: false, anchorAlign: 'start' }}
             maxWidthCap={280}
