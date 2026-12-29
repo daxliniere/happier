@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
 
 import { filterSessionListItemsForHeaderControls } from './sessionListFilters';
+import { resolveSessionListRowModelAdjacency } from './row/buildSessionListRowModels';
 import { projectSessionsByActivity, sessionTimeCutoff, sessionTimeWindow } from './sessionTimeFilter';
 
 function sessionItem(
@@ -79,7 +80,11 @@ describe('session activity time filter', () => {
         const rows = projected.slice(start, end);
         expect(rows.map(item => item.session.id)).toEqual(['b', 'a']);
         expect(rows[0].folderDepth).toBeUndefined();
-        expect(rows[0].groupKey).toBeUndefined();
+        // One shared group, so rows stack with the regular spacing instead of each standing alone.
+        expect(rows.map((_, index) => resolveSessionListRowModelAdjacency(rows, index))).toMatchObject([
+            { isFirst: true, isLast: false, isSingle: false },
+            { isFirst: false, isLast: true, isSingle: false },
+        ]);
     });
 
     it('keeps a long-running session that was active inside the period, ordered by activity', () => {
