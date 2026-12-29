@@ -533,4 +533,17 @@ describe('resolveTranscriptInlineCodeActions', () => {
         await expect(resolveTranscriptInlineCodeActions({ ...base, workspacePath: '/work/repo', text: `${folder}\\game.zip` })).resolves.toBeNull();
         expect(statFile).not.toHaveBeenCalled();
     });
+
+    it('rejects a UNC path whose dot segment only shows once the line anchor is stripped', async () => {
+        const statFile = vi.fn();
+        const base = {
+            canOpenFiles: true, sessionId: 's1', workspacePath: '/GGGG/projects/Get Bent Games/Perfect Slice',
+            openFile: vi.fn(), openFolder: vi.fn(), statFile,
+        };
+
+        for (const tail of ['..:1', '..#L1', 'Get Bent Games/..:1', 'Get Bent Games/Perfect Slice/..:1']) {
+            await expect(resolveTranscriptInlineCodeActions({ ...base, text: `//GGGG/GGGG/PROJECTS/${tail}` })).resolves.toBeNull();
+        }
+        expect(statFile).not.toHaveBeenCalled();
+    });
 });

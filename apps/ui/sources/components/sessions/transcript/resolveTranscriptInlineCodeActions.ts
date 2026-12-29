@@ -127,6 +127,8 @@ export async function resolveTranscriptInlineCodeActions(params: Readonly<{
     const literal = /^file:\/\//i.test(candidate) ? candidate : candidate.replace(/%/g, '%25');
     const resolved = resolveWorkspaceFileReference({ url: literal, workspacePath: params.workspacePath });
     if (!resolved) return null;
+    // Stripping a `:1` or `#L1` anchor can leave a dot segment the mapping never saw.
+    if (fromUnc && resolved.filePath.split('/').some((segment) => segment === '.' || segment === '..')) return null;
     // Network shares are never contacted on a double click; the viewer must open them deliberately.
     if (/^[\\/]{2}/.test(text) || /^[\\/]{2}/.test(resolved.filePath)) return null;
     // Prose and commands never reach the machine; only a spaced span that contains a separator can be a path.
