@@ -12,6 +12,8 @@ const pathnameState = vi.hoisted(() => ({
 const structuredRouterState = vi.hoisted(() => ({
     push: vi.fn(),
 }));
+// Off: the window cannot dock a details pane, so opening a file is a navigation.
+const paneState = vi.hoisted(() => ({ multiPane: false }));
 
 installMessageViewCommonModuleMocks({
     reactNative: async () => {
@@ -102,6 +104,7 @@ installMessageViewCommonModuleMocks({
     storage: async (importOriginal) =>
         createPartialStorageModuleMock(importOriginal, {
             useSession: () => null,
+            useLocalSetting: (key: string) => (key === 'uiMultiPanePanelsEnabled' ? paneState.multiPane : undefined),
             useSessionMessages: () => ({ messages: [], isLoaded: true }),
             useSetting: (key: string) => {
                 if (key === 'sessionThinkingDisplayMode') return thinkingDisplayMode;
@@ -1032,6 +1035,46 @@ describe('MessageView (structured meta)', { timeout: 60_000 }, () => {
         await screen.pressByTestIdAsync('review-comments-jump:c1');
 
         expect(routerPushSpy).toHaveBeenCalledWith('/session/s1/file?path=src%2Ffoo.ts&source=file&anchor=fileLine&startLine=12');
+    });
+
+    it('opens a Jump straight into the details pane where one fits, without navigating to /file', async () => {
+        const { MessageView } = await importMessageViewWithPaneProvider();
+        const message: any = {
+            kind: 'user-text',
+            localId: 'local-pane-review',
+            text: 'review prompt',
+            displayText: 'Review comments (1)',
+            meta: {
+                happier: {
+                    kind: 'review_comments.v1',
+                    payload: {
+                        sessionId: 's1',
+                        comments: [{
+                            id: 'pane-comment',
+                            filePath: 'src/foo.ts',
+                            source: 'file',
+                            body: 'Please refactor',
+                            createdAt: 1,
+                            anchor: { kind: 'fileLine', startLine: 12 },
+                            snapshot: { selectedLines: ['const x = 1;'], beforeContext: [], afterContext: [] },
+                        }],
+                    },
+                },
+            },
+        };
+
+        routerPushSpy.mockClear();
+        paneState.multiPane = true;
+        try {
+            const screen = await renderScreen(
+                <MessageView message={message} metadata={null} sessionId="s1" interaction={sessionInteraction} />,
+            );
+            await screen.pressByTestIdAsync('review-comments-jump:pane-comment');
+
+            expect(routerPushSpy).not.toHaveBeenCalled();
+        } finally {
+            paneState.multiPane = false;
+        }
     });
 
     it('keeps structured public file actions inert when file access is not granted', async () => {

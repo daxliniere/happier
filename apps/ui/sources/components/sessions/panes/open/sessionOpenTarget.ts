@@ -10,6 +10,8 @@ import type { TranscriptJumpScope } from '@/components/sessions/transcript/viewp
 import { resolvePaneLayout } from '@/components/ui/panels/paneBreakpoints';
 import { buildScopedSessionRouteHref } from '@/hooks/session/sessionRouteServerScope';
 import type { SessionSubagent } from '@/sync/domains/session/subagents/types';
+import type { ReviewCommentAnchor, ReviewCommentSource } from '@/sync/domains/input/reviewComments/reviewCommentTypes';
+import { buildSessionFileDeepLink } from '@/utils/url/sessionFileDeepLink';
 
 /**
  * The ONE answer to "where does this session thing open — a pane, or a whole screen?".
@@ -41,7 +43,7 @@ export type SessionPaneSlot = 'details' | 'right';
 
 export type SessionOpenTarget =
     /** A workspace file, at its details view. */
-    | Readonly<{ kind: 'file'; path: string }>
+    | Readonly<{ kind: 'file'; path: string; anchor?: ReviewCommentAnchor; source?: ReviewCommentSource }>
     /**
      * A transcript, read. A `sidechain` scope is an agent's own transcript; a `main` scope is the
      * session's own conversation, which has a screen of its own and is never a read-only pane copy.
@@ -152,8 +154,17 @@ export function resolveSessionOpenPlacement(params: Readonly<{
         case 'file': {
             const path = target.path.trim();
             if (!path) return null;
-            if (!canLayoutHostSessionPane(layout, 'details')) return route('/file', { path });
-            return { kind: 'detailsTab', tab: createSessionFileDetailsTab(path) };
+            const { anchor } = target;
+            if (!canLayoutHostSessionPane(layout, 'details')) {
+                return anchor
+                    ? { kind: 'route', href: buildSessionFileDeepLink({ sessionId, filePath: path, source: target.source ?? 'file', anchor }) }
+                    : route('/file', { path });
+            }
+            const tab = createSessionFileDetailsTab(path);
+            return {
+                kind: 'detailsTab',
+                tab: anchor ? { ...tab, resource: { ...tab.resource, deepLinkAnchor: anchor } } : tab,
+            };
         }
         case 'transcript': {
             const scope = target.scope;
