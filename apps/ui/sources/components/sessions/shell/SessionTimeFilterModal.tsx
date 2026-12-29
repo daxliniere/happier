@@ -3,7 +3,7 @@ import { ScrollView, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { RoundButton } from '@/components/ui/buttons/RoundButton';
-import { SelectionTiles } from '@/components/ui/forms/SelectionTiles';
+import { SegmentedTabBar } from '@/components/ui/navigation/SegmentedTabBar';
 import { Text, TextInput } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { Modal } from '@/modal';
@@ -61,15 +61,14 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
     );
     return (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: 16, gap: 16 }}>
-            <SelectionTiles<SessionTimeFilter['mode']>
-                density="compact"
-                testIdPrefix="session-time-mode"
-                options={[
-                    { id: 'duration', title: t('sessionsList.timeFilter.duration'), icon: 'clock' },
-                    { id: 'date', title: t('sessionsList.timeFilter.date'), icon: 'calendar' },
+            <SegmentedTabBar<SessionTimeFilter['mode']>
+                testIDPrefix="session-time-mode"
+                tabs={[
+                    { id: 'duration', label: t('sessionsList.timeFilter.duration') },
+                    { id: 'date', label: t('sessionsList.timeFilter.date') },
                 ]}
-                value={draft.mode}
-                onChange={mode => { if (mode) setDraft(current => ({ ...current, mode })); }}
+                activeTabId={draft.mode}
+                onSelectTab={mode => setDraft(current => ({ ...current, mode }))}
             />
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
                 {dateMode ? field('date', t('sessionsList.timeFilter.date')) : <>

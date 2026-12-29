@@ -50,7 +50,9 @@ it('switches to the date field and prevents confirmation of impossible dates', a
     const screen = await renderScreen(
         <SessionTimeFilterModal initial={null} onApply={onApply} onClose={vi.fn()} />
     );
+    expect(screen.findByTestId('session-time-mode:duration')?.props.accessibilityRole).toBe('tab');
     await act(async () => screen.pressByTestId('session-time-mode:date'));
+    expect(screen.findByTestId('session-time-mode:date')?.props.accessibilityState).toEqual({ selected: true });
     await act(async () => screen.changeTextByTestId('session-time-date', '2024-02-30'));
     expect(screen.findByTestId('session-time-ok')?.props.disabled).toBe(true);
     await act(async () => screen.changeTextByTestId('session-time-date', '2024-02-29'));
