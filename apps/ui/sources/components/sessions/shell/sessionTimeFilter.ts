@@ -37,7 +37,8 @@ export function projectSessionsByActivity(items: readonly SessionListViewItem[],
             rows.push(cached);
         } else {
             // Keep identity and workspace actions, not the original section's indentation or placement.
-            rows.push({ type: 'session', session, serverId, serverName, workspace, variant: 'default' });
+            // The shared groupKey stacks the flat rows like one group; without it each row gets end-of-group spacing.
+            rows.push({ type: 'session', session, serverId, serverName, workspace, variant: 'default', groupKey: 'time-filter' });
         }
     }
     rows.sort((a, b) => readSessionListMeaningfulActivityAt(b.session) - readSessionListMeaningfulActivityAt(a.session));
