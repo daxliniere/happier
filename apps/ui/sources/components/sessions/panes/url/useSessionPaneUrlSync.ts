@@ -2,11 +2,8 @@ import * as React from 'react';
 import {
     consumeSessionPaneHistoryTraversalForCurrentLocation,
     primeSessionPaneHistoryTraversalTracking,
-    readCurrentSessionPaneHistoryState,
-    scheduleCurrentSessionPaneHistoryState,
 } from './sessionPaneHistoryState';
 import { readStoredSessionPaneUrlState, writeStoredSessionPaneUrlState } from './sessionPaneStoredState';
-import { pushSessionPaneUrlParams } from './pushSessionPaneUrlParams';
 
 import type { SessionPaneUrlState } from './sessionPaneUrlState';
 import {
@@ -89,7 +86,6 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
     const prevScopeKeyRef = React.useRef<string | null>(null);
     const restoredScopeKeyRef = React.useRef<string | null>(null);
     const storedStateHydratedScopeKeyRef = React.useRef<string | null>(null);
-    const pendingStoredStateWriteSigRef = React.useRef<string | null>(null);
 
     const derivedState = React.useMemo(() => deriveSessionPaneUrlStateFromScopeState((input.scopeState ?? null) as any), [input.scopeState]);
     const derivedParams = React.useMemo(() => serializeToParamShape(derivedState), [derivedState]);
@@ -97,11 +93,8 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
     const derivedSig = React.useMemo(() => signatureFromSerialized(derivedParams), [derivedParams]);
     const urlSig = React.useMemo(() => signatureFromSerialized(urlParams), [urlParams]);
     const scopeKey = input.scopeKey ?? 'default';
-    const currentHistoryPaneState = React.useMemo(() => readCurrentSessionPaneHistoryState(scopeKey), [scopeKey, urlSig]);
-    const storedState = React.useMemo(() => {
-        if (input.urlState) return null;
-        return readStoredSessionPaneUrlState(scopeKey);
-    }, [input.urlState, scopeKey]);
+    // What this session had open last. Kept current below, whether or not the URL names it.
+    const storedState = React.useMemo(() => readStoredSessionPaneUrlState(scopeKey), [scopeKey]);
 
     React.useEffect(() => {
         if (!input.enabled) return;
@@ -112,21 +105,11 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
             return;
         }
 
-        if (currentHistoryPaneState?.urlSig === urlSig) {
-            return;
-        }
-
-        if (consumeSessionPaneHistoryTraversalForCurrentLocation()) {
-            return;
-        }
-
-        pendingStoredStateWriteSigRef.current = signatureFromSerialized(serializeToParamShape(storedState));
         applySessionPaneUrlState(input.pane, storedState);
-    }, [currentHistoryPaneState?.urlSig, input.enabled, input.pane, input.urlState, scopeKey, storedState, urlSig]);
+    }, [input.enabled, input.pane, input.urlState, scopeKey, storedState]);
 
     React.useEffect(() => {
         if (!input.enabled) return;
-        if (input.urlState) return;
 
         const firstWriteForScope = storedStateHydratedScopeKeyRef.current !== scopeKey;
         if (firstWriteForScope) {
@@ -137,7 +120,7 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
         }
 
         writeStoredSessionPaneUrlState(scopeKey, derivedState);
-    }, [derivedSig, derivedState, input.enabled, input.urlState, scopeKey, storedState]);
+    }, [derivedSig, derivedState, input.enabled, scopeKey, storedState]);
 
     React.useEffect(() => {
         if (!input.enabled) return;
@@ -146,7 +129,6 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
         if (scopeChanged) {
             pendingUrlWriteRef.current = null;
             pendingPaneReconcileRef.current = null;
-            pendingStoredStateWriteSigRef.current = null;
         }
 
         const prevUrlSig = scopeChanged ? null : prevUrlSigRef.current;
@@ -156,6 +138,21 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
         prevUrlSigRef.current = urlSig;
         prevDerivedSigRef.current = derivedSig;
 
+        // Back/Forward changes which page is shown, never what is open in a session: the URL the entry
+        // carries is stale, so keep the session's own panes and rewrite the URL from them below.
+        const isHistoryTraversal = canWriteSessionPaneParamsForCurrentBrowserUrl(scopeKey)
+            && consumeSessionPaneHistoryTraversalForCurrentLocation();
+        if (isHistoryTraversal) {
+            pendingUrlWriteRef.current = null;
+            pendingPaneReconcileRef.current = null;
+            // Nothing held in memory (first visit since a reload): bring back what was open last.
+            // With a clean URL the restore effect above already does this.
+            if (isFirstRun && input.urlState && !derivedState && storedState) {
+                applySessionPaneUrlState(input.pane, storedState);
+                return;
+            }
+        }
+
         const pending = pendingUrlWriteRef.current;
         if (pending) {
             // The URL has not yet reflected the params we wrote (still on the old signature).
@@ -164,7 +161,6 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
             }
             // The URL now reflects the params we wrote; clear pending state and ignore.
             if (urlSig === pending.toSig) {
-                scheduleCurrentSessionPaneHistoryState({ scopeKey, urlSig });
                 pendingUrlWriteRef.current = null;
                 return;
             }
@@ -190,14 +186,14 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
         // Initial mount: if the URL includes pane params, apply them into pane state.
         // Important: initial state application should be additive (open requested panes),
         // not subtractive (closing panes the URL cannot represent, e.g. `scmReview`).
-        if (isFirstRun && input.urlState) {
+        if (!isHistoryTraversal && isFirstRun && input.urlState) {
             applySessionPaneUrlState(input.pane, input.urlState);
             pendingPaneReconcileRef.current = { targetUrlSig: urlSig };
             return;
         }
 
-        // Browser back/forward: URL changed without us writing it.
-        if (prevUrlSig !== null && urlSig !== prevUrlSig) {
+        // The URL changed without us writing it (in-app navigation).
+        if (!isHistoryTraversal && prevUrlSig !== null && urlSig !== prevUrlSig) {
             reconcileSessionPaneScopeFromUrlState(input.pane, input.urlState);
             pendingPaneReconcileRef.current = { targetUrlSig: urlSig };
             return;
@@ -207,19 +203,8 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
         if (derivedSig === urlSig) return;
         if (!canWriteSessionPaneParamsForCurrentBrowserUrl(scopeKey)) return;
 
-        // Pane state changed (or initial empty URL): serialize state back into the URL.
-        const shouldReplaceHistoryEntry = isFirstRun || pendingStoredStateWriteSigRef.current === derivedSig;
-        if (shouldReplaceHistoryEntry) {
-            pendingStoredStateWriteSigRef.current = null;
-        } else {
-            pushSessionPaneUrlParams({
-                right: derivedParams.right,
-                bottom: derivedParams.bottom,
-                details: derivedParams.details,
-                path: derivedParams.path,
-                sha: derivedParams.sha,
-            });
-        }
+        // Pane state changed (or initial empty URL): serialize state back into the URL. `setParams`
+        // replaces the current history entry, so opening files never adds Back/Forward steps.
         pendingUrlWriteRef.current = { fromSig: urlSig, toSig: derivedSig };
         input.setParams({
             right: derivedParams.right,
@@ -228,7 +213,6 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
             path: derivedParams.path,
             sha: derivedParams.sha,
         });
-        scheduleCurrentSessionPaneHistoryState({ scopeKey, urlSig: derivedSig });
     }, [
         derivedParams.bottom,
         derivedParams.details,
@@ -238,6 +222,7 @@ export function useSessionPaneUrlSync(input: UseSessionPaneUrlSyncInput): void {
         derivedSig,
         input.enabled,
         scopeKey,
+        storedState,
         urlSig,
         input.pane,
         input.setParams,

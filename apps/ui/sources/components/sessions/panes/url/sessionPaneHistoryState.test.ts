@@ -1,36 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-function installSessionStorage(): Storage {
-    const values = new Map<string, string>();
-    const storage = {
-        get length() {
-            return values.size;
-        },
-        clear() {
-            values.clear();
-        },
-        getItem(key: string) {
-            return values.get(key) ?? null;
-        },
-        key(index: number) {
-            return Array.from(values.keys())[index] ?? null;
-        },
-        removeItem(key: string) {
-            values.delete(key);
-        },
-        setItem(key: string, value: string) {
-            values.set(key, value);
-        },
-    } satisfies Storage;
-
-    Object.defineProperty(globalThis, 'sessionStorage', {
-        configurable: true,
-        value: storage,
-    });
-
-    return storage;
-}
-
 function installWindow(href: string) {
     const listeners = new Map<string, Set<(event: { type: string }) => void>>();
     const windowStub = {
@@ -70,39 +39,31 @@ describe('sessionPaneHistoryState', () => {
     beforeEach(() => {
         vi.resetModules();
         delete (globalThis as { window?: unknown }).window;
-        delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
     });
 
-    it('clears stored pane state and records the traversal for pane-less session popstate urls', async () => {
-        installSessionStorage();
-        const windowStub = installWindow('http://localhost:19364/session/history-popstate?server=http%3A%2F%2Flocalhost%3A53288');
+    it('records a traversal once, for the entry it landed on', async () => {
+        const windowStub = installWindow('http://localhost:19364/session/history-popstate?details=file&path=a.ts');
+        windowStub.history.state = { id: 'one' };
 
         const { primeSessionPaneHistoryTraversalTracking, consumeSessionPaneHistoryTraversalForCurrentLocation } = await import('./sessionPaneHistoryState');
-        const { readStoredSessionPaneUrlState, writeStoredSessionPaneUrlState } = await import('./sessionPaneStoredState');
-
-        writeStoredSessionPaneUrlState('session:history-popstate', { bottomTabId: 'terminal' });
         primeSessionPaneHistoryTraversalTracking();
-
         windowStub.dispatchEvent({ type: 'popstate' });
 
-        expect(readStoredSessionPaneUrlState('session:history-popstate')).toBeNull();
+        // The router may rewrite the query of the entry it landed on.
+        windowStub.location.href = 'http://localhost:19364/session/history-popstate';
         expect(consumeSessionPaneHistoryTraversalForCurrentLocation()).toBe(true);
         expect(consumeSessionPaneHistoryTraversalForCurrentLocation()).toBe(false);
     });
 
-    it('preserves stored pane state when popstate lands on a session url that still carries pane params', async () => {
-        installSessionStorage();
-        const windowStub = installWindow('http://localhost:19364/session/history-pane?server=http%3A%2F%2Flocalhost%3A53288&bottom=terminal');
+    it('does not treat a new entry for the same address as a traversal', async () => {
+        const windowStub = installWindow('http://localhost:19364/session/history-pane');
+        windowStub.history.state = { id: 'one' };
 
         const { primeSessionPaneHistoryTraversalTracking, consumeSessionPaneHistoryTraversalForCurrentLocation } = await import('./sessionPaneHistoryState');
-        const { readStoredSessionPaneUrlState, writeStoredSessionPaneUrlState } = await import('./sessionPaneStoredState');
-
-        writeStoredSessionPaneUrlState('session:history-pane', { bottomTabId: 'terminal' });
         primeSessionPaneHistoryTraversalTracking();
-
         windowStub.dispatchEvent({ type: 'popstate' });
+        windowStub.history.state = { id: 'two' };
 
-        expect(readStoredSessionPaneUrlState('session:history-pane')).toEqual({ bottomTabId: 'terminal' });
-        expect(consumeSessionPaneHistoryTraversalForCurrentLocation()).toBe(true);
+        expect(consumeSessionPaneHistoryTraversalForCurrentLocation()).toBe(false);
     });
 });

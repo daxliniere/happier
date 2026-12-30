@@ -1,6 +1,6 @@
 import * as React from 'react';
 import renderer, { act } from 'react-test-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { useSessionPaneUrlSync } from './useSessionPaneUrlSync';
 import { renderScreen } from '@/dev/testkit';
@@ -66,21 +66,15 @@ function ensureSessionPaneTestStorage() {
     return storage;
 }
 
-function ensurePaneUrlSyncWindow() {
-    const target = globalThis as typeof globalThis & { window?: unknown };
+// One stub for the whole file: the history listener is installed once, on the first window seen.
+let sharedWindowStub: SessionPaneWindowStub | null = null;
 
-    if (target.window && typeof target.window === 'object') {
-        const candidate = target.window as unknown as Partial<SessionPaneWindowStub>;
-        if (
-            candidate.location
-            && typeof candidate.location.href === 'string'
-            && candidate.history
-            && typeof candidate.history.pushState === 'function'
-            && typeof candidate.history.replaceState === 'function'
-        ) {
-            return candidate as SessionPaneWindowStub;
-        }
+function ensurePaneUrlSyncWindow() {
+    if (sharedWindowStub) {
+        Object.defineProperty(globalThis, 'window', { configurable: true, value: sharedWindowStub });
+        return sharedWindowStub;
     }
+    const target = globalThis as typeof globalThis & { window?: unknown };
 
     const listeners = new Map<string, Set<(event: { type: string }) => void>>();
     const windowStub: SessionPaneWindowStub = {
@@ -113,17 +107,16 @@ function ensurePaneUrlSyncWindow() {
         value: windowStub,
     });
 
+    sharedWindowStub = windowStub;
     return windowStub;
 }
 
-async function flushDeferredSessionPaneHistoryStateWrite() {
-    await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-}
-
 describe('useSessionPaneUrlSync', () => {
-    it('pushes a browser history entry for pane changes after the initial mount', async () => {
+    beforeEach(() => {
+        ensurePaneUrlSyncWindow();
+    });
+
+    it('records pane changes in the URL without adding a browser history entry', async () => {
         const setParams = vi.fn();
         const pane = {
             openRight: vi.fn(),
@@ -176,12 +169,7 @@ describe('useSessionPaneUrlSync', () => {
             );
         });
 
-        expect(pushStateMock).toHaveBeenCalledTimes(1);
-        expect(pushStateMock).toHaveBeenCalledWith(
-            null,
-            '',
-            'http://localhost:19364/session/test-session?server=http%3A%2F%2Flocalhost%3A53288&bottom=terminal'
-        );
+        expect(pushStateMock).toHaveBeenCalledTimes(0);
         expect(setParams).toHaveBeenCalledWith({
             right: undefined,
             bottom: 'terminal',
@@ -424,73 +412,7 @@ describe('useSessionPaneUrlSync', () => {
         expect(pane.setBottomTab).toHaveBeenCalledTimes(0);
     });
 
-    it('does not restore stored pane state when the current history entry explicitly represents a pane-less url', async () => {
-        clearSessionPaneTestStorage();
-
-        const setParams = vi.fn();
-        const pane = {
-            openRight: vi.fn(),
-            closeRight: vi.fn(),
-            setRightTab: vi.fn(),
-            openBottom: vi.fn(),
-            closeBottom: vi.fn(),
-            setBottomTab: vi.fn(),
-            openDetailsTab: vi.fn(),
-            closeDetails: vi.fn(),
-        };
-        const windowStub = ensurePaneUrlSyncWindow();
-        windowStub.location.href = 'http://localhost:19364/session/restore-me?server=http%3A%2F%2Flocalhost%3A53288';
-
-        const openScopeState = {
-            right: { isOpen: false, activeTabId: null, tabState: {} },
-            bottom: { isOpen: true, activeTabId: 'terminal', tabState: {} },
-            details: { isOpen: false, tabs: [], activeTabKey: null },
-        };
-        const closedScopeState = {
-            right: { isOpen: false, activeTabId: null, tabState: {} },
-            bottom: { isOpen: false, activeTabId: null, tabState: {} },
-            details: { isOpen: false, tabs: [], activeTabKey: null },
-        };
-
-        let tree!: renderer.ReactTestRenderer;
-        tree = (await renderScreen(<Harness
-                    enabled={true}
-                    scopeKey="session:restore-me"
-                    scopeState={openScopeState}
-                    urlState={null}
-                    pane={pane}
-                    setParams={setParams}
-                />)).tree;
-
-        await act(async () => {
-            tree.unmount();
-        });
-
-        pane.openBottom.mockClear();
-        pane.setBottomTab.mockClear();
-
-        windowStub.history.state = {
-            id: 'session-entry',
-            happierSessionPane: {
-                scopeKey: 'session:restore-me',
-                urlSig: '||||',
-            },
-        };
-
-        tree = (await renderScreen(<Harness
-                    enabled={true}
-                    scopeKey="session:restore-me"
-                    scopeState={closedScopeState}
-                    urlState={null}
-                    pane={pane}
-                    setParams={setParams}
-                />)).tree;
-
-        expect(pane.openBottom).toHaveBeenCalledTimes(0);
-        expect(pane.setBottomTab).toHaveBeenCalledTimes(0);
-    });
-
-    it('does not overwrite the stored clean-url pane preference while replaying url-driven pane state', async () => {
+    it('stores what is open even while the URL names it', async () => {
         clearSessionPaneTestStorage();
 
         const setParams = vi.fn();
@@ -556,7 +478,7 @@ describe('useSessionPaneUrlSync', () => {
             );
         });
 
-        expect(storage.getItem('happier.sessionPaneState.v1:session:history-preference')).toBeNull();
+        expect(storage.getItem('happier.sessionPaneState.v1:session:history-preference')).toBe('{"bottom":"terminal"}');
     });
 
     it('does not immediately overwrite URL params while applying initial URL state into pane state', async () => {
@@ -745,7 +667,6 @@ describe('useSessionPaneUrlSync', () => {
                     pane={pane}
                     setParams={setParams}
                 />)).tree;
-        await flushDeferredSessionPaneHistoryStateWrite();
 
         expect(setParams).toHaveBeenCalledWith({
             right: 'files',
@@ -754,14 +675,6 @@ describe('useSessionPaneUrlSync', () => {
             path: 'src/app.ts',
             sha: undefined,
         });
-        expect(windowStub.history.state).toEqual({
-            id: 'history-entry',
-            happierSessionPane: {
-                scopeKey: 'session:history',
-                urlSig: 'files|terminal|file|src/app.ts|',
-            },
-        });
-
         // Simulate our own setParams being reflected back into the route.
         setParams.mockClear();
         await act(async () => {
@@ -783,7 +696,7 @@ describe('useSessionPaneUrlSync', () => {
         expect(pane.closeRight).toHaveBeenCalledTimes(0);
         expect(pane.closeBottom).toHaveBeenCalledTimes(0);
 
-        // Simulate a browser back navigation: URL no longer describes open panes.
+        // Simulate in-app navigation to the session without pane params.
         await act(async () => {
             tree.update(
                 <Harness
@@ -972,5 +885,95 @@ describe('useSessionPaneUrlSync', () => {
                 kind: 'file',
             })
         );
+    });
+
+    const nothingOpen = {
+        right: { isOpen: false, activeTabId: null, tabState: {} },
+        bottom: { isOpen: false, activeTabId: null, tabState: {} },
+        details: { isOpen: false, tabs: [], activeTabKey: null },
+    };
+
+    function createPane() {
+        ensurePaneUrlSyncWindow();
+        return {
+            openRight: vi.fn(),
+            closeRight: vi.fn(),
+            setRightTab: vi.fn(),
+            openBottom: vi.fn(),
+            closeBottom: vi.fn(),
+            setBottomTab: vi.fn(),
+            openDetailsTab: vi.fn(),
+            closeDetails: vi.fn(),
+        };
+    }
+
+    function traverseHistoryTo(sessionPathAndQuery: string, entryId: string) {
+        const windowStub = ensurePaneUrlSyncWindow();
+        windowStub.location.href = `http://localhost:19364${sessionPathAndQuery}`;
+        windowStub.history.state = { id: entryId };
+        windowStub.dispatchEvent?.({ type: 'popstate' });
+    }
+
+    it('keeps a closed file closed when Back or Forward lands on an entry that still names it', async () => {
+        clearSessionPaneTestStorage();
+        const setParams = vi.fn();
+        const pane = createPane();
+        // Installs the history listener, as any earlier session visit does.
+        await renderScreen(<Harness enabled={false} scopeKey="session:revisit" scopeState={nothingOpen} urlState={null} pane={pane} setParams={setParams} />);
+
+        traverseHistoryTo('/session/revisit?details=file&path=src%2Fapp.ts', 'entry-1');
+        await renderScreen(<Harness
+            enabled={true}
+            scopeKey="session:revisit"
+            scopeState={nothingOpen}
+            urlState={{ details: { kind: 'file', path: 'src/app.ts' } }}
+            pane={pane}
+            setParams={setParams}
+        />);
+
+        expect(pane.openDetailsTab).not.toHaveBeenCalled();
+        expect(setParams).toHaveBeenCalledWith({
+            right: undefined, bottom: undefined, details: undefined, path: undefined, sha: undefined,
+        });
+    });
+
+    it('restores what was open last, not what the history entry names, when Back returns to a session', async () => {
+        clearSessionPaneTestStorage();
+        const setParams = vi.fn();
+        const pane = createPane();
+        const bottomOpen = { ...nothingOpen, bottom: { isOpen: true, activeTabId: 'terminal', tabState: {} } };
+
+        // The panel was opened while the URL already carried params.
+        const first = await renderScreen(<Harness
+            enabled={true} scopeKey="session:last-state" scopeState={bottomOpen}
+            urlState={{ bottomTabId: 'terminal' }} pane={pane} setParams={setParams}
+        />);
+        await act(async () => { first.tree.unmount(); });
+        pane.openBottom.mockClear();
+
+        traverseHistoryTo('/session/last-state?details=file&path=src%2Fold.ts', 'entry-2');
+        await renderScreen(<Harness
+            enabled={true} scopeKey="session:last-state" scopeState={nothingOpen}
+            urlState={{ details: { kind: 'file', path: 'src/old.ts' } }} pane={pane} setParams={setParams}
+        />);
+
+        expect(pane.openBottom).toHaveBeenCalledWith({ tabId: 'terminal' });
+        expect(pane.openDetailsTab).not.toHaveBeenCalled();
+    });
+
+    it('still opens a file named by a new link after an earlier Back to the same address', async () => {
+        clearSessionPaneTestStorage();
+        const pane = createPane();
+        await renderScreen(<Harness enabled={false} scopeKey="session:linked" scopeState={nothingOpen} urlState={null} pane={pane} setParams={vi.fn()} />);
+        traverseHistoryTo('/session/linked?details=file&path=src%2Fapp.ts', 'entry-3');
+
+        // A link pushes a new entry for the same address.
+        ensurePaneUrlSyncWindow().history.state = { id: 'entry-4' };
+        await renderScreen(<Harness
+            enabled={true} scopeKey="session:linked" scopeState={nothingOpen}
+            urlState={{ details: { kind: 'file', path: 'src/app.ts' } }} pane={pane} setParams={vi.fn()}
+        />);
+
+        expect(pane.openDetailsTab).toHaveBeenCalledTimes(1);
     });
 });
