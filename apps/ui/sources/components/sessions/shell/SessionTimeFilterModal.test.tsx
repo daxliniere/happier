@@ -1,12 +1,34 @@
 import * as React from 'react';
 import { act } from 'react-test-renderer';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 
 import { renderHook, renderScreen } from '@/dev/testkit';
 import { sessionListRuntimeClock } from '@/hooks/session/sessionListRuntimeClock';
 import type { SessionListViewItem } from '@/sync/domains/session/listing/sessionListViewData';
 import { SessionTimeFilterModal } from './SessionTimeFilterModal';
 import { useTimeFilteredSessions } from './useTimeFilteredSessions';
+
+const saved = vi.hoisted(() => ({ value: null as unknown, set: vi.fn() }));
+vi.mock('@/sync/domains/state/storage', async () => {
+    const { createStorageModuleStub } = await import('@/dev/testkit/mocks/storage');
+    return createStorageModuleStub({ useLocalSettingMutable: () => [saved.value, saved.set] });
+});
+
+beforeEach(() => {
+    saved.value = null;
+    saved.set.mockClear();
+});
+
+it('pre-fills the last applied values and remembers new ones only on OK', async () => {
+    saved.value = { mode: 'duration', days: '', hours: '30', minutes: '', date: '' };
+    const screen = await renderScreen(<SessionTimeFilterModal initial={null} onApply={vi.fn()} onClose={vi.fn()} />);
+    expect(screen.findByTestId('session-time-hours')?.props.value).toBe('30');
+    await act(async () => screen.changeTextByTestId('session-time-hours', '12'));
+    await act(async () => screen.pressByTestId('session-time-cancel'));
+    expect(saved.set).not.toHaveBeenCalled();
+    await act(async () => screen.pressByTestId('session-time-ok'));
+    expect(saved.set).toHaveBeenCalledExactlyOnceWith({ ...(saved.value as object), hours: '12' });
+});
 
 it.each([false, true])('ages the oldest session out only while visible (hidden at expiry: %s)', async hidden => {
     vi.useFakeTimers();

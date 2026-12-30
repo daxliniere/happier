@@ -153,6 +153,18 @@ export const LOCAL_SETTING_DEFINITIONS = defineSettingDefinitions({
         description: 'Flips true the first time the user reaches an authenticated state on this device. Never cleared on logout, so the welcome screen can greet returning users with a warmer copy variant ("Good to have you back").',
         storageScope: 'local',
     },
+    sessionListTimeFilterLastV1: {
+        schema: z.object({
+            mode: z.enum(['duration', 'date']),
+            days: z.string(),
+            hours: z.string(),
+            minutes: z.string(),
+            date: z.string(),
+        }).nullable().catch(null),
+        default: null,
+        description: 'Last applied session list time filter values, used to pre-fill the dialog',
+        storageScope: 'local',
+    },
     sessionListFolderSortModeV1: {
         schema: z.enum(SESSION_LIST_FOLDER_SORT_MODES_V1).catch(SESSION_LIST_FOLDER_SORT_MODE_DEFAULT_V1),
         default: SESSION_LIST_FOLDER_SORT_MODE_DEFAULT_V1,
