@@ -71,11 +71,16 @@ vi.mock('@/sync/api/session/apiSocket', async (importOriginal) => ({
         machineRPC: async (machineId: string, method: string, payload: unknown) => {
             expect(machineId).toBe('m1');
             expect(method).toBe(RPC_METHODS.STAT_FILE);
-            expect(payload).toEqual({ path: '/workspace/bin.zip' });
+            expect(['/workspace/bin.zip', '/workspace/doc.pdf']).toContain((payload as { path: string }).path);
             return { success: true, exists: true, kind: 'file', sizeBytes: 1, modifiedMs: 1 };
         },
     },
 }));
+
+// The preview itself is covered beside its owner; this file checks the surrounding view.
+// Platform capability: pinned to a runtime that can show PDFs.
+vi.mock('@/components/sessions/files/content/pdf/pdfPreviewSupport', () => ({ canPreviewPdf: () => true }));
+vi.mock('@/components/sessions/files/content/pdf/FilePdfPreview', () => ({ FilePdfPreview: () => null }));
 
 vi.mock('@expo/vector-icons', () => ({
   Ionicons: 'Ionicons',
@@ -334,4 +339,13 @@ it('keeps file windows focused on the file without unreachable session pane navi
   expect(tree.findAllByProps({ testID: 'file-header-reveal', accessibilityRole: 'button' })).toHaveLength(0);
   expect(tree.findAllByProps({ testID: 'file-header-open-changes', accessibilityRole: 'button' })).toHaveLength(0);
   expect(tree.findAllByProps({ testID: 'file-header-download', accessibilityRole: 'button' }).length).toBeGreaterThan(0);
+});
+
+it.each([['bin.zip', 1], ['doc.pdf', 0]])('draws %s with %i scroll-fade overlays, leaving a PDF preview unobscured', async (filePath, count) => {
+  const { SessionFileDetailsView } = await import('./SessionFileDetailsView');
+  const { tree } = await renderScreen(<SessionFileDetailsView sessionId="s1" scopeId="session:s1" filePath={filePath} />);
+  await act(async () => {});
+  expect(tree.findAllByType(FileBinaryState)).toHaveLength(1);
+  expect(tree.findAllByType('ScrollEdgeFades' as any)).toHaveLength(count);
+  expect(tree.findAllByType('ScrollEdgeIndicators' as any)).toHaveLength(count);
 });

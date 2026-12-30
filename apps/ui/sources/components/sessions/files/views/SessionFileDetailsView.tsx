@@ -46,6 +46,7 @@ import { resolveFileDetailsDisplayMode } from './sessionFileDetails/resolveFileD
 import { SlideTransitionSwitch } from '@/components/ui/motion/SlideTransitionSwitch';
 import { useScrollEdgeFades } from '@/components/ui/scroll/useScrollEdgeFades';
 import { ScrollEdgeFades } from '@/components/ui/scroll/ScrollEdgeFades';
+import { canPreviewPdf } from '@/components/sessions/files/content/pdf/pdfPreviewSupport';
 import { ScrollEdgeIndicators } from '@/components/ui/scroll/ScrollEdgeIndicators';
 import { useAppPaneScope } from '@/components/appShell/panes/hooks/useAppPaneScope';
 import { useSessionFileDownloadAvailability } from '@/components/sessions/files/useSessionFileDownloadAvailability';
@@ -716,7 +717,8 @@ export function SessionFileDetailsView(props: SessionFileDetailsViewProps) {
                     />
                 )}
 
-                {displayMode === 'file' && isEditingFile ? null : (
+                {/* A PDF preview fills the viewport, where edge fades would cover the page itself. */}
+                {displayMode === 'file' && (isEditingFile || (fileContent?.binaryMime === 'application/pdf' && canPreviewPdf())) ? null : (
                     <>
                         <ScrollEdgeFades color={theme.colors.surface.base} size={18} edges={scrollFades.visibility} />
                         <ScrollEdgeIndicators
