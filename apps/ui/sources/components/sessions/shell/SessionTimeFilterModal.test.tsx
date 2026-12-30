@@ -111,3 +111,11 @@ it('applies on Enter exactly like OK, and ignores Enter while the value is inval
     expect(saved.set).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
 });
+
+it.each(['duration', 'date'] as const)('themes the %s field text and placeholder', async mode => {
+    const initial = { mode, days: '', hours: '', minutes: '', date: '' };
+    const screen = await renderScreen(<SessionTimeFilterModal initial={initial} onApply={vi.fn()} onClose={vi.fn()} />);
+    const input = screen.findByTestId(mode === 'date' ? 'session-time-date' : 'session-time-hours');
+    expect(input?.props.placeholderTextColor).toBeTruthy();
+    expect(Object.assign({}, ...[input?.props.style].flat(Infinity)).color).toBeTruthy();
+});
