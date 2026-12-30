@@ -96,3 +96,18 @@ it.each(['cancel', 'ok'])('commits a changed duration only on OK (%s)', async ac
     if (action === 'ok') expect(onApply).toHaveBeenCalledExactlyOnceWith({ ...initial, minutes: '30' });
     else expect(onApply).not.toHaveBeenCalled();
 });
+
+it('applies on Enter exactly like OK, and ignores Enter while the value is invalid', async () => {
+    const onApply = vi.fn();
+    const onClose = vi.fn();
+    const screen = await renderScreen(<SessionTimeFilterModal initial={null} onApply={onApply} onClose={onClose} />);
+    const pressEnter = () => act(async () => screen.findByTestId('session-time-hours')?.props.onSubmitEditing());
+    await pressEnter();
+    expect(onApply).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => screen.changeTextByTestId('session-time-hours', '30'));
+    await pressEnter();
+    expect(onApply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hours: '30' }));
+    expect(saved.set).toHaveBeenCalledOnce();
+    expect(onClose).toHaveBeenCalledOnce();
+});
