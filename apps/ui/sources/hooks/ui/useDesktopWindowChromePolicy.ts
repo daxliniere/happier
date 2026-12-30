@@ -1,13 +1,14 @@
 import * as React from 'react';
 import {
     getDesktopWindowChromePolicy,
+    peekDesktopWindowChromePolicy,
     subscribeDesktopWindowChromePolicy,
     type DesktopWindowChromePolicy,
 } from '@/utils/platform/desktopWindowBridge';
 
 /** Observes the native owner; this is a projection, never a persisted UI preference. */
 export function useDesktopWindowChromePolicy(enabled = true): DesktopWindowChromePolicy {
-    const [policy, setPolicy] = React.useState<DesktopWindowChromePolicy>({ strategy: 'none' });
+    const [policy, setPolicy] = React.useState<DesktopWindowChromePolicy>(peekDesktopWindowChromePolicy);
     React.useEffect(() => {
         if (!enabled) return;
         let active = true;

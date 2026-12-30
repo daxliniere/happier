@@ -61,6 +61,15 @@ function normalizeDesktopWindowChromePolicy(value: unknown): DesktopWindowChrome
 
 const chromePolicyListeners = new Set<(policy: DesktopWindowChromePolicy) => void>();
 
+// In-memory copy of the native owner's last answer. Chrome that mounts later starts from it, instead
+// of rendering without window controls (and shifting everything below) until the read returns.
+let lastKnownChromePolicy: DesktopWindowChromePolicy | null = null;
+let chromePolicyChangeCount = 0;
+
+export function peekDesktopWindowChromePolicy(): DesktopWindowChromePolicy {
+    return lastKnownChromePolicy ?? DISABLED_DESKTOP_WINDOW_CHROME_POLICY;
+}
+
 export function subscribeDesktopWindowChromePolicy(listener: (policy: DesktopWindowChromePolicy) => void): () => void {
     chromePolicyListeners.add(listener);
     return () => { chromePolicyListeners.delete(listener); };
@@ -77,6 +86,8 @@ export async function setDesktopNativeTitleBar(useNativeTitleBar: boolean): Prom
     if (policy.canSetNativeTitleBar !== true) {
         throw new Error('Native title bar preference is unavailable');
     }
+    chromePolicyChangeCount += 1;
+    lastKnownChromePolicy = policy;
     // The main webview is the only writer. Publish the native owner's effective policy,
     // including a failed save, so settings, controls and drag regions agree immediately.
     for (const listener of chromePolicyListeners) listener(policy);
@@ -100,10 +111,14 @@ async function resolveDesktopWindowChromePolicy(): Promise<DesktopWindowChromePo
         return DISABLED_DESKTOP_WINDOW_CHROME_POLICY;
     }
 
+    const changeCountAtRead = chromePolicyChangeCount;
     try {
-        return normalizeDesktopWindowChromePolicy(
+        const policy = normalizeDesktopWindowChromePolicy(
             await invokeTauri<DesktopWindowChromePolicy>(DESKTOP_WINDOW_CHROME_POLICY_COMMAND),
         );
+        // A slow read cannot replace a newer user-initiated change.
+        if (changeCountAtRead === chromePolicyChangeCount) lastKnownChromePolicy = policy;
+        return policy;
     } catch {
         return DISABLED_DESKTOP_WINDOW_CHROME_POLICY;
     }
