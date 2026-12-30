@@ -7723,6 +7723,9 @@ export const en = {
             loadingFile: ({ fileName }: { fileName: string }) => `Loading ${fileName}...`,
             binaryFile: 'Binary File',
             videoPreview: 'Video preview',
+            pdfPreview: 'PDF preview',
+            pdfZoomIn: 'Zoom in',
+            pdfZoomOut: 'Zoom out',
             imagePreviewTooLarge: 'Image preview is too large to display',
             sessionMedia: {
                 generatedImageA11y: ({ name }: { name: string }) => `Open generated image ${name}`,

@@ -6927,6 +6927,9 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
         loadingFile: ({ fileName }: { fileName: string }) => `正在載入 ${fileName}...`,
         binaryFile: '二進位檔案',
         videoPreview: '影片預覽',
+        pdfPreview: 'PDF 預覽',
+        pdfZoomIn: '放大',
+        pdfZoomOut: '縮小',
         imagePreviewTooLarge: '圖片預覽太大，無法顯示',
         sessionMedia: {
           generatedImageA11y: ({ name }: { name: string }) => `開啟生成的圖片 ${name}`,

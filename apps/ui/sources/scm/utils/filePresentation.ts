@@ -89,6 +89,10 @@ export function getVideoMimeTypeFromPath(path: string): string | null {
     return extension ? VIDEO_MIME_BY_EXTENSION[extension] ?? null : null;
 }
 
+export function getPdfMimeTypeFromPath(path: string): string | null {
+    return getPathExtension(path) === 'pdf' ? 'application/pdf' : null;
+}
+
 export function isBinaryContent(content: string): boolean {
     if (!content) return false;
     if (content.includes('\0')) return true;

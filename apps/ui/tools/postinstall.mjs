@@ -512,3 +512,15 @@ if (wants('vendor-mermaid-webview-bundle')) {
         );
     }
 }
+
+// Bundle PDF.js for the Android PDF preview. The committed generated module is the runtime fallback.
+if (wants('vendor-pdfjs-webview-bundle')) {
+    const result = runCommandBestEffort({
+        command: process.execPath,
+        args: [path.resolve(expoAppDir, 'tools', 'pdfjs', 'buildPdfWebViewBundle.mjs')],
+        options: { cwd: expoAppDir },
+    });
+    if (!result.ok) {
+        console.warn(`[postinstall] PDF WebView bundle refresh exited with status ${result.status}; the committed bundle was retained.`);
+    }
+}

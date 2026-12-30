@@ -2,7 +2,7 @@ import { t } from '@/text';
 import { config } from '@/config';
 import { sessionReadFile, sessionStatFile } from '@/sync/ops';
 import { resolveSessionPathState } from '@/hooks/session/files/sessionPathState';
-import { getImageMimeTypeFromPath, getVideoMimeTypeFromPath, isBinaryContent, isKnownBinaryPath } from '@/scm/utils/filePresentation';
+import { getImageMimeTypeFromPath, getPdfMimeTypeFromPath, getVideoMimeTypeFromPath, isBinaryContent, isKnownBinaryPath } from '@/scm/utils/filePresentation';
 import type { ScmDiffArea } from '@happier-dev/protocol';
 import type { FileDiffMode } from '@/components/sessions/files/file/FileActionToolbar';
 import type { ScmEntryKind } from '@/sync/domains/state/storageTypes';
@@ -107,7 +107,10 @@ export async function refreshSessionFileDetails(input: Readonly<{
             try {
                 const imageMime = getImageMimeTypeFromPath(input.filePath);
                 const videoMime = getVideoMimeTypeFromPath(input.filePath);
-                const previewMime = imageMime ?? videoMime;
+                const pdfMime = getPdfMimeTypeFromPath(input.filePath);
+                // Previews that fetch their own bytes and need a revision to know when to refetch.
+                const streamedMime = videoMime ?? pdfMime;
+                const previewMime = imageMime ?? streamedMime;
                 const wantsBinaryPreview = previewMime != null;
                 const opaqueBinary = isKnownBinaryPath(input.filePath) && !wantsBinaryPreview;
 
@@ -121,9 +124,9 @@ export async function refreshSessionFileDetails(input: Readonly<{
                     typeof imageMaxPreviewBytesRaw === 'number' && Number.isFinite(imageMaxPreviewBytesRaw) && imageMaxPreviewBytesRaw > 0
                         ? Math.floor(imageMaxPreviewBytesRaw)
                         : null;
-                // Video bytes use encrypted chunk downloads; opaque binaries need only metadata.
+                // Video and PDF bytes use encrypted chunk downloads; opaque binaries need only metadata.
                 // Neither uses the inline text and image preview limits.
-                const maxPreviewBytes = videoMime || opaqueBinary ? null : imageMime && imageMaxPreviewBytes != null
+                const maxPreviewBytes = streamedMime || opaqueBinary ? null : imageMime && imageMaxPreviewBytes != null
                     ? imageMaxPreviewBytes
                     : genericMaxPreviewBytes;
 
@@ -137,8 +140,8 @@ export async function refreshSessionFileDetails(input: Readonly<{
                 if (statLimitBytes != null || wantsBinaryPreview || opaqueBinary) {
                     const stat = await sessionStatFile(input.sessionId, input.filePath);
                     // Binary classification must not conceal missing files or access failures.
-                    // Videos also require a reusable revision from valid size and modification metadata.
-                    if ((wantsBinaryPreview || opaqueBinary) && (!stat.success || !stat.exists || (videoMime && (
+                    // Videos and PDFs also require a reusable revision from valid size and modification metadata.
+                    if ((wantsBinaryPreview || opaqueBinary) && (!stat.success || !stat.exists || (streamedMime && (
                         typeof stat.sizeBytes !== 'number' || !Number.isFinite(stat.sizeBytes) || stat.sizeBytes < 0
                         || typeof stat.modifiedMs !== 'number' || !Number.isFinite(stat.modifiedMs))))) {
                         return {

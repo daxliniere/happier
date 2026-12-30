@@ -8286,6 +8286,9 @@ export const pt: TranslationStructure = {
         `Carregando ${fileName}...`,
         binaryFile: "Arquivo binário",
         videoPreview: 'Prévia do vídeo',
+        pdfPreview: 'Pré-visualização do PDF',
+        pdfZoomIn: 'Ampliar',
+        pdfZoomOut: 'Reduzir',
         imagePreviewTooLarge: "A pré-visualização da imagem é grande demais para ser exibida",
         sessionMedia: {
           generatedImageA11y: ({ name }: { name: string }) => `Abrir imagem gerada ${name}`,

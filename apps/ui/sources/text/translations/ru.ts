@@ -8152,6 +8152,9 @@ export const ru: TranslationStructure = {
         `Загрузка ${fileName}...`,
         binaryFile: "Бинарный файл",
         videoPreview: 'Предпросмотр видео',
+        pdfPreview: 'Предпросмотр PDF',
+        pdfZoomIn: 'Увеличить',
+        pdfZoomOut: 'Уменьшить',
         imagePreviewTooLarge: "Предпросмотр изображения слишком большой для отображения",
         sessionMedia: {
           generatedImageA11y: ({ name }: { name: string }) => `Открыть сгенерированное изображение ${name}`,

@@ -7691,6 +7691,9 @@ deps: {
             loadingFile: ({ fileName }: { fileName: string }) => `Carregant ${fileName}...`,
             binaryFile: 'Fitxer binari',
             videoPreview: 'Previsualització de vídeo',
+            pdfPreview: 'Vista prèvia del PDF',
+            pdfZoomIn: 'Amplia',
+            pdfZoomOut: 'Redueix',
             imagePreviewTooLarge: "La previsualització de la imatge és massa gran per mostrar-la",
             sessionMedia: {
                 generatedImageA11y: ({ name }: { name: string }) => `Obre la imatge generada ${name}`,

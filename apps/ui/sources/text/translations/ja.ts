@@ -8426,6 +8426,9 @@ localTailscale: {
         `${fileName}を読み込み中...`,
         binaryFile: "バイナリファイル",
         videoPreview: '動画プレビュー',
+        pdfPreview: 'PDFプレビュー',
+        pdfZoomIn: '拡大',
+        pdfZoomOut: '縮小',
         imagePreviewTooLarge: "画像プレビューが大きすぎて表示できません",
         sessionMedia: {
           generatedImageA11y: ({ name }: { name: string }) => `生成画像 ${name} を開く`,

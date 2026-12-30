@@ -7691,6 +7691,9 @@ export const de: TranslationStructure = {
             loadingFile: ({ fileName }: { fileName: string }) => `Lädt ${fileName}...`,
             binaryFile: 'Binärdatei',
             videoPreview: 'Videovorschau',
+            pdfPreview: 'PDF-Vorschau',
+            pdfZoomIn: 'Vergrößern',
+            pdfZoomOut: 'Verkleinern',
             imagePreviewTooLarge: 'Die Bildvorschau ist zu groß zum Anzeigen',
             sessionMedia: {
                 generatedImageA11y: ({ name }: { name: string }) => `Erzeugtes Bild öffnen: ${name}`,

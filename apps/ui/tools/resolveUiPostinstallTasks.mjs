@@ -31,6 +31,7 @@ export function resolveUiPostinstallTasks({ env }) {
             'vendor-xterm-webview-bundle',
             'vendor-tiptap-webview-bundle',
             'vendor-mermaid-webview-bundle',
+            'vendor-pdfjs-webview-bundle',
         )
     }
 

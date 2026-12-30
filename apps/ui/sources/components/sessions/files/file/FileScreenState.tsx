@@ -9,8 +9,10 @@ import { t } from '@/text';
 import { decodeBase64 } from '@/encryption/base64';
 import { SessionPaneLazyLoader } from '@/components/sessions/panes/SessionPaneLazyLoader';
 import { Modal } from '@/modal';
+import { canPreviewPdf } from '@/components/sessions/files/content/pdf/pdfPreviewSupport';
 
 const loadFileVideoPreview = async () => (await import('@/components/sessions/files/content/FileVideoPreview')).FileVideoPreview;
+const loadFilePdfPreview = async () => (await import('@/components/sessions/files/content/pdf/FilePdfPreview')).FilePdfPreview;
 
 type FileStateProps = {
     theme: any;
@@ -111,15 +113,18 @@ export function FileErrorState({ theme, filePath, error, onRetry }: FileStatePro
     );
 }
 
-export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreviewSvgXml, sessionId, videoMimeType, videoPreviewRevision, isActive = true }: FileStateProps & {
+export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreviewSvgXml, sessionId, videoMimeType, videoPreviewRevision, pdfPreview, isActive = true }: FileStateProps & {
     filePath: string;
     imagePreviewUri?: string | null;
     imagePreviewSvgXml?: string | null;
     sessionId?: string;
     videoMimeType?: string | null;
     videoPreviewRevision?: string | null;
+    /** Present for PDF files; the preview still depends on the runtime being able to show one. */
+    pdfPreview?: Readonly<{ revision?: string | null }> | null;
     isActive?: boolean;
 }) {
+    const showPdf = Boolean(sessionId && pdfPreview && canPreviewPdf());
     const svgXml = React.useMemo(() => {
         if (typeof imagePreviewSvgXml === 'string' && imagePreviewSvgXml.trim().length > 0) {
             return imagePreviewSvgXml;
@@ -157,6 +162,16 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
                     load={loadFileVideoPreview}
                     props={{ sessionId, filePath, mimeType: videoMimeType, revision: videoPreviewRevision, isActive }}
                 />
+            ) : null}
+            {showPdf && sessionId ? (
+                <View style={{ width: '100%' }}>
+                    <SessionPaneLazyLoader
+                        key={JSON.stringify([sessionId, filePath])}
+                        testID="file-pdf-module-loading"
+                        load={loadFilePdfPreview}
+                        props={{ sessionId, filePath, revision: pdfPreview?.revision, isActive }}
+                    />
+                </View>
             ) : null}
             {typeof imagePreviewUri === 'string' && imagePreviewUri.trim().length > 0 ? (
                 <Pressable
@@ -204,9 +219,9 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
                     ...Typography.default('semiBold'),
                 }}
             >
-                {sessionId && videoMimeType ? t('files.videoPreview') : t('files.binaryFile')}
+                {showPdf ? t('files.pdfPreview') : sessionId && videoMimeType ? t('files.videoPreview') : t('files.binaryFile')}
             </Text>
-            {sessionId && videoMimeType ? null : <Text
+            {showPdf || (sessionId && videoMimeType) ? null : <Text
                 style={{
                     fontSize: 16,
                     color: theme.colors.text.secondary,

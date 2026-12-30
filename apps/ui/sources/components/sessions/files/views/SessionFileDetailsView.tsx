@@ -681,6 +681,7 @@ export function SessionFileDetailsView(props: SessionFileDetailsViewProps) {
                             sessionId={sessionId}
                             videoMimeType={fileContent?.binaryMime?.startsWith('video/') ? fileContent.binaryMime : null}
                             videoPreviewRevision={fileContent?.binaryPreviewRevision}
+                            pdfPreview={fileContent?.binaryMime === 'application/pdf' ? { revision: fileContent.binaryPreviewRevision } : null}
                             isActive={isActive}
                         />
                     </ScrollView>

@@ -8505,6 +8505,9 @@ export const it: TranslationStructure = {
         `Caricamento ${fileName}...`,
         binaryFile: "File binario",
         videoPreview: 'Anteprima video',
+        pdfPreview: 'Anteprima PDF',
+        pdfZoomIn: 'Ingrandisci',
+        pdfZoomOut: 'Riduci',
         imagePreviewTooLarge: "L'anteprima dell'immagine è troppo grande per essere visualizzata",
         sessionMedia: {
           generatedImageA11y: ({ name }: { name: string }) => `Apri immagine generata ${name}`,

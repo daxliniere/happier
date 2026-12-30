@@ -7678,6 +7678,9 @@ export const fr: TranslationStructure = {
             loadingFile: ({ fileName }: { fileName: string }) => `Chargement de ${fileName}...`,
             binaryFile: 'Fichier binaire',
             videoPreview: 'Aperçu vidéo',
+            pdfPreview: 'Aperçu PDF',
+            pdfZoomIn: 'Zoom avant',
+            pdfZoomOut: 'Zoom arrière',
             imagePreviewTooLarge: 'L’aperçu de l’image est trop grand pour être affiché',
             sessionMedia: {
                 generatedImageA11y: ({ name }: { name: string }) => `Ouvrir l’image générée ${name}`,
