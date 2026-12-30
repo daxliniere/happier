@@ -8,6 +8,7 @@ import { Text, TextInput } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { Modal } from '@/modal';
 import type { CustomModalInjectedProps } from '@/modal/types';
+import { useLocalSettingMutable } from '@/sync/domains/state/storage';
 import { t } from '@/text';
 import { sessionTimeCutoff, type SessionTimeFilter } from './sessionTimeFilter';
 
@@ -37,7 +38,8 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
     onApply: (filter: SessionTimeFilter) => void;
 }>) {
     const { theme } = useUnistyles();
-    const [draft, setDraft] = React.useState<SessionTimeFilter>(props.initial ?? {
+    const [lastUsed, setLastUsed] = useLocalSettingMutable('sessionListTimeFilterLastV1');
+    const [draft, setDraft] = React.useState<SessionTimeFilter>(props.initial ?? lastUsed ?? {
         mode: 'duration', days: '', hours: '', minutes: '', date: '',
     });
     const dateMode = draft.mode === 'date';
@@ -84,6 +86,7 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
                 <RoundButton testID="session-time-cancel" display="inverted" title={t('common.cancel')} onPress={props.onClose} />
                 <RoundButton testID="session-time-ok" title={t('common.ok')} disabled={!valid} onPress={() => {
                     if (!valid) return;
+                    setLastUsed(draft);
                     props.onApply(draft);
                     props.onClose();
                 }} />
