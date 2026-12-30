@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { SessionListViewItem } from '@/sync/domains/state/storage';
 
 import { filterSessionListItemsForHeaderControls } from './sessionListFilters';
+import { resolveSessionListRowModelAdjacency } from './row/buildSessionListRowModels';
+import { projectSessionsByActivity, sessionTimeCutoff, sessionTimeWindow } from './sessionTimeFilter';
 
 function sessionItem(
     id: string,
@@ -49,6 +51,53 @@ const inactiveHeader: Extract<SessionListViewItem, { type: 'header' }> = {
     groupKey: 'inactive',
     serverId: 'server-a',
 };
+
+describe('session activity time filter', () => {
+    it('uses elapsed time or local midnight and rejects impossible ranges', () => {
+        const now = new Date(2026, 11, 28, 13).getTime();
+        const duration = { mode: 'duration', days: '1', hours: '2', minutes: '3', date: '' } as const;
+        expect(sessionTimeCutoff(duration, now)).toBe(now - 1563 * 60_000);
+        expect(sessionTimeCutoff({ ...duration, days: '', hours: '', minutes: '0' }, now)).toBeNull();
+        expect(sessionTimeCutoff({ ...duration, minutes: '-1' }, now)).toBeNull();
+        const date = { ...duration, mode: 'date', date: '2026-12-28' } as const;
+        expect(sessionTimeCutoff(date, now)).toBe(new Date(2026, 11, 28).getTime());
+        expect(sessionTimeCutoff({ ...date, date: '2026-02-29' }, now)).toBeNull();
+        expect(sessionTimeCutoff({ ...date, date: '2026-12-29' }, now)).toBeNull();
+    });
+
+    it('mixes projects and activity, ignoring headings, repeated placements and record updates', () => {
+        const row = (id: string, createdAt: number, section: 'active' | 'inactive') => {
+            const item = sessionItem(id, { path: '/' + id }, { section, groupKind: 'folder', folderDepth: 2 });
+            return { ...item, session: { ...item.session, createdAt, updatedAt: 100, active: section === 'active' } };
+        };
+        const first = row('a', 50, 'active');
+        const last = row('b', 100, 'inactive');
+        const projected = projectSessionsByActivity([
+            activeHeader, first, row('old', 49, 'active'), inactiveHeader, last,
+            { ...first, repeat: 'otherSection' }, row('future', 101, 'inactive'),
+        ]);
+        const { start, end } = sessionTimeWindow(projected, 50, 100);
+        const rows = projected.slice(start, end);
+        expect(rows.map(item => item.session.id)).toEqual(['b', 'a']);
+        expect(rows[0].folderDepth).toBeUndefined();
+        // One shared group, so rows stack with the regular spacing instead of each standing alone.
+        expect(rows.map((_, index) => resolveSessionListRowModelAdjacency(rows, index))).toMatchObject([
+            { isFirst: true, isLast: false, isSingle: false },
+            { isFirst: false, isLast: true, isSingle: false },
+        ]);
+    });
+
+    it('keeps a long-running session that was active inside the period, ordered by activity', () => {
+        const row = (id: string, createdAt: number, meaningfulActivityAt: number) => {
+            const item = sessionItem(id, { path: '/repo' });
+            return { ...item, session: { ...item.session, createdAt, meaningfulActivityAt } };
+        };
+        const projected = projectSessionsByActivity([row('new-quiet', 60, 60), row('old-busy', 1, 90), row('old-idle', 2, 40)]);
+        const { start, end } = sessionTimeWindow(projected, 50, 100);
+
+        expect(projected.slice(start, end).map(item => item.session.id)).toEqual(['old-busy', 'new-quiet']);
+    });
+});
 
 describe('filterSessionListItemsForHeaderControls', () => {
     it('does not reintroduce transcript-excluded sessions through metadata matches', () => {

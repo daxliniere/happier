@@ -10,6 +10,7 @@ import {
     type VisibleSessionListViewDataOptions,
 } from '@/hooks/session/useVisibleSessionListViewData';
 import { HiddenInactiveSessionsEmptyState } from '@/components/sessions/guidance/HiddenInactiveSessionsEmptyState';
+import { useSessionTimeFilter } from './SessionTimeFilterModal';
 import { SessionsListContent } from '@/components/sessions/shell/SessionsList';
 import { ActivitySpinner, HERO_SPINNER_SIZE } from '@/components/ui/feedback/ActivitySpinner';
 import { readSessionIdFromPathname } from '@/components/sessions/shell/readSessionIdFromPathname';
@@ -114,6 +115,7 @@ const SessionsListWrapperContent = React.memo((props: { pathname: string; surfac
     const { theme } = useUnistyles();
     const isFocused = useIsFocused();
     const { storageKind } = useSessionListStorageKind();
+    const timeFilter = useSessionTimeFilter();
     const newSessionDrafts = useNewSessionDraftProjections();
     const pathname = props.pathname;
     const surfaceRoutePathname = props.surfaceRoutePathname;
@@ -202,13 +204,14 @@ const SessionsListWrapperContent = React.memo((props: { pathname: string; surfac
             ? retainedPaneStateForActivation?.paneState.sessionListViewData ?? null
             : null;
         return {
+            ...timeFilter.listOptions,
             activeSessionId: routeActiveSessionId ?? retainedPaneStateForActivation?.activeSessionId ?? null,
             ...(retainedSessionListViewData
                 ? { retainedSessionListViewData }
                 : {}),
             sessionListSurfaceDataActive: true,
         };
-    }, [retainedPaneStateForActivation, routeActiveSessionId, shouldSeedRetainedSessionListViewData]);
+    }, [retainedPaneStateForActivation, routeActiveSessionId, shouldSeedRetainedSessionListViewData, timeFilter.listOptions]);
     const retainedDisplayPaneState = !surfaceOwnership.dataActive
         ? readRetainedSessionListPaneSnapshot({ pathname, sourceScopeKey, storageKind })?.paneState ?? null
         : null;
@@ -219,13 +222,14 @@ const SessionsListWrapperContent = React.memo((props: { pathname: string; surfac
     const sessionListContent = React.useMemo(
         () => (
             <SessionsListContent
+                timeFilter={timeFilter}
                 storageKind={storageKind}
                 data={sessionListViewData}
                 pathname={pathname}
                 surfaceOwnership={surfaceOwnership}
             />
         ),
-        [pathname, sessionListViewData, storageKind, surfaceOwnership],
+        [pathname, sessionListViewData, storageKind, surfaceOwnership, timeFilter],
     );
 
     if (!surfaceOwnership.visible) {
@@ -243,13 +247,13 @@ const SessionsListWrapperContent = React.memo((props: { pathname: string; surfac
                 </View>
             </View>
         );
-    } else if (visibleSessionCount === 0 && newSessionDrafts.length === 0) {
+    } else if (visibleSessionCount === 0 && newSessionDrafts.length === 0 && !timeFilter.value) {
         content = (
             <View style={styles.container}>
                 <View style={styles.emptyStateContainer}>
                     <View style={styles.emptyStateContentContainer}>
                         {hasHiddenInactiveSessions ? (
-                            <HiddenInactiveSessionsEmptyState />
+                            <HiddenInactiveSessionsEmptyState onFilterByTime={timeFilter.edit} />
                         ) : (
                             <SessionGettingStartedGuidance variant="phone" />
                         )}

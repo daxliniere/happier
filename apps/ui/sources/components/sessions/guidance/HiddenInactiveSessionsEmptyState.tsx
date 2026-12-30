@@ -9,7 +9,7 @@ import { CenteredInfoTile } from '@/components/ui/lists/CenteredInfoTile';
 import { t } from '@/text';
 import { Icon } from '@/components/ui/icons/Icon';
 
-export function HiddenInactiveSessionsEmptyState(): React.ReactElement {
+export function HiddenInactiveSessionsEmptyState(props: { onFilterByTime?: () => void }): React.ReactElement {
     const { theme } = useUnistyles();
     const router = useRouter();
 
@@ -32,6 +32,11 @@ export function HiddenInactiveSessionsEmptyState(): React.ReactElement {
             />
 
             <ItemGroup>
+                {props.onFilterByTime && <Item
+                    title={t('sessionsList.timeFilter.title')}
+                    icon={<Icon name="clock" size={20} color={theme.colors.text.secondary} />}
+                    onPress={props.onFilterByTime}
+                />}
                 <Item
                     testID="sessions-hidden-inactive-empty-state-open-archived"
                     title={t('sessionInfo.inactiveAndArchivedSessions')}
