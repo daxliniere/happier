@@ -30,6 +30,8 @@ export async function renderToolCallsGroupView(
     options: ToolCallsGroupHarnessOptions,
 ): Promise<RenderScreenResult> {
     const { ToolCallsGroupView } = await import('@/components/sessions/transcript/turns/toolCalls/ToolCallsGroupView');
+    // Its rows open files into a session pane, so they need the provider the app mounts at its root.
+    const { AppPaneProvider } = await import('@/components/appShell/panes/AppPaneProvider');
 
     return renderScreen(
         React.createElement(ToolCallsGroupView, {
@@ -45,6 +47,7 @@ export async function renderToolCallsGroupView(
             onToggleToolPin: options.onToggleToolPin,
             interaction: options.interaction ?? defaultTranscriptInteraction,
         }),
+        { wrapper: AppPaneProvider },
     );
 }
 
@@ -52,6 +55,8 @@ export async function renderStatefulToolCallsGroupView(
     options: ToolCallsGroupHarnessOptions,
 ): Promise<RenderScreenResult> {
     const { ToolCallsGroupView } = await import('@/components/sessions/transcript/turns/toolCalls/ToolCallsGroupView');
+    // Its rows open files into a session pane, so they need the provider the app mounts at its root.
+    const { AppPaneProvider } = await import('@/components/appShell/panes/AppPaneProvider');
 
     function Harness(): React.ReactElement {
         const [expanded, setExpanded] = React.useState(options.expanded ?? false);
@@ -71,5 +76,5 @@ export async function renderStatefulToolCallsGroupView(
         });
     }
 
-    return renderScreen(React.createElement(Harness));
+    return renderScreen(React.createElement(Harness), { wrapper: AppPaneProvider });
 }
