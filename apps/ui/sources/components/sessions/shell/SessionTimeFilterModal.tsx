@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Platform, ScrollView, View } from 'react-native';
-import { useUnistyles } from 'react-native-unistyles';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { RoundButton } from '@/components/ui/buttons/RoundButton';
 import { SegmentedTabBar } from '@/components/ui/navigation/SegmentedTabBar';
@@ -11,6 +11,17 @@ import type { CustomModalInjectedProps } from '@/modal/types';
 import { useLocalSettingMutable } from '@/sync/domains/state/storage';
 import { t } from '@/text';
 import { sessionTimeCutoff, type SessionTimeFilter } from './sessionTimeFilter';
+
+const stylesheet = StyleSheet.create((theme) => ({
+    input: {
+        color: theme.colors.input.text,
+        backgroundColor: theme.colors.input.background,
+        borderColor: theme.colors.border.default,
+        borderWidth: 1,
+        borderRadius: 12,
+        padding: 12,
+    },
+}));
 
 export function useSessionTimeFilter() {
     const [value, setValue] = React.useState<SessionTimeFilter | null>(null);
@@ -38,6 +49,7 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
     onApply: (filter: SessionTimeFilter) => void;
 }>) {
     const { theme } = useUnistyles();
+    const styles = stylesheet;
     const [lastUsed, setLastUsed] = useLocalSettingMutable('sessionListTimeFilterLastV1');
     const [draft, setDraft] = React.useState<SessionTimeFilter>(props.initial ?? lastUsed ?? {
         mode: 'duration', days: '', hours: '', minutes: '', date: '',
@@ -63,10 +75,8 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
                 onSubmitEditing={apply}
                 // Web only, so Enter works as soon as the dialog opens without popping up a phone keyboard.
                 autoFocus={Platform.OS === 'web' && (key === 'date' || key === 'days')}
-                style={{
-                    ...Typography.default(), color: theme.colors.text.primary, backgroundColor: theme.colors.input.background,
-                    borderColor: theme.colors.border.default, borderWidth: 1, borderRadius: 12, padding: 12,
-                }}
+                placeholderTextColor={theme.colors.input.placeholder}
+                style={[styles.input, Typography.default()]}
             />
         </View>
     );
