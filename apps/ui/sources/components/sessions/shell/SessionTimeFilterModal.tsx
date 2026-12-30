@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { ScrollView, View } from 'react-native';
+import { Platform, ScrollView, View } from 'react-native';
 import { useUnistyles } from 'react-native-unistyles';
 
 import { RoundButton } from '@/components/ui/buttons/RoundButton';
@@ -44,6 +44,12 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
     });
     const dateMode = draft.mode === 'date';
     const valid = sessionTimeCutoff(draft, Date.now()) !== null;
+    const apply = () => {
+        if (!valid) return;
+        setLastUsed(draft);
+        props.onApply(draft);
+        props.onClose();
+    };
     const field = (key: 'date' | 'days' | 'hours' | 'minutes', label: string) => (
         <View key={key} style={{ flexGrow: 1, flexBasis: dateMode ? '100%' : '28%', gap: 6 }}>
             <Text style={{ color: theme.colors.text.secondary }}>{label}</Text>
@@ -54,6 +60,9 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
                 placeholder={dateMode ? t('sessionsList.reminders.datePlaceholder') : '0'}
                 value={draft[key]}
                 onChangeText={value => setDraft(current => ({ ...current, [key]: value }))}
+                onSubmitEditing={apply}
+                // Web only, so Enter works as soon as the dialog opens without popping up a phone keyboard.
+                autoFocus={Platform.OS === 'web' && (key === 'date' || key === 'days')}
                 style={{
                     ...Typography.default(), color: theme.colors.text.primary, backgroundColor: theme.colors.input.background,
                     borderColor: theme.colors.border.default, borderWidth: 1, borderRadius: 12, padding: 12,
@@ -84,12 +93,7 @@ export function SessionTimeFilterModal(props: CustomModalInjectedProps & Readonl
             </Text>}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 10 }}>
                 <RoundButton testID="session-time-cancel" display="inverted" title={t('common.cancel')} onPress={props.onClose} />
-                <RoundButton testID="session-time-ok" title={t('common.ok')} disabled={!valid} onPress={() => {
-                    if (!valid) return;
-                    setLastUsed(draft);
-                    props.onApply(draft);
-                    props.onClose();
-                }} />
+                <RoundButton testID="session-time-ok" title={t('common.ok')} disabled={!valid} onPress={apply} />
             </View>
         </ScrollView>
     );
