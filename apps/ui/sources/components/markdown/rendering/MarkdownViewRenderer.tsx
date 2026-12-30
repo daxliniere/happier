@@ -8,13 +8,16 @@ import { useTemporaryCopyFeedback } from '@/components/ui/copy/useTemporaryCopyF
 import { popupOutlineStyle } from '@/components/ui/overlays/popupOutlineStyle';
 import { t } from '@/text';
 import { setClipboardStringSafe } from '@/utils/ui/clipboard';
+import type { ActionListItem } from '@/components/ui/lists/ActionListSection';
 
 import type { Option, OptionLongPressHandler } from '../MarkdownBlockView';
-import type { MarkdownSelectionAction, MarkdownSourceRange, MarkdownSourceRangeAction, MarkdownSourceRangeLayoutObserver } from '../MarkdownView';
+import type { MarkdownInlineCodeAction, MarkdownInlineCodeActionsResolver, MarkdownSelectionAction, MarkdownSourceRange, MarkdownSourceRangeAction, MarkdownSourceRangeLayoutObserver } from '../MarkdownView';
 import { usePreparedStreamingMarkdown, type MarkdownStreamingMode } from '../streaming/usePreparedStreamingMarkdown';
 import type { StreamingTextRevealPreset } from '../streaming/streamingTextRevealConfig';
 import type { MarkdownRenderingProfile } from './MarkdownRenderingProfile';
 import type { MarkdownRenderSegment } from './markdownRenderSegmentTypes';
+import { claimInlineCodeGesture, releaseInlineCodeGesture } from './inlineCodeGestureClaim';
+import { MarkdownInlineCodeMenu } from './MarkdownInlineCodeMenu';
 import { MarkdownSegmentView } from './MarkdownSegmentView';
 import { MarkdownCodeBlockWrapKeyProvider } from '../MarkdownCodeBlockWrapState';
 import {
@@ -32,6 +35,7 @@ type MarkdownViewRendererProps = Readonly<{
     onOptionPress?: (option: Option) => void;
     onOptionLongPress?: OptionLongPressHandler;
     onLinkPress?: (url: string) => boolean | void;
+    resolveInlineCodeActions?: MarkdownInlineCodeActionsResolver;
     textStyle?: StyleProp<TextStyle>;
     selectable: boolean;
     profile: MarkdownRenderingProfile;
@@ -196,23 +200,47 @@ export const MarkdownViewRenderer = React.memo((props: MarkdownViewRendererProps
                     </MarkdownCodeBlockWrapKeyProvider>
                 ))}
             </View>
-            {Platform.OS === 'web' ? <MarkdownInlineCodeCopy contentRef={contentRef} /> : null}
+            {Platform.OS === 'web' ? <MarkdownInlineCodeCopy contentRef={contentRef} resolveActions={props.resolveInlineCodeActions} /> : null}
             {staticRenderPlaceholder.visible ? <StaticMarkdownRenderPlaceholder /> : null}
         </View>
     );
 });
 
-function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.RefObject<View | null> }>) {
+// Shared across Markdown views so a lookup from an earlier message can never replace a newer gesture's result.
+let latestInlineCodeGesture = 0;
+
+function MarkdownInlineCodeCopy({ contentRef, resolveActions }: Readonly<{
+    contentRef: React.RefObject<View | null>;
+    resolveActions?: MarkdownInlineCodeActionsResolver;
+}>) {
     const { theme } = useUnistyles();
     const { copiedKey, markCopied } = useTemporaryCopyFeedback();
     const [anchor, setAnchor] = React.useState<DOMRect | null>(null);
     const [position, setPosition] = React.useState<{ left: number; top: number } | null>(null);
+    const [menu, setMenu] = React.useState<Readonly<{
+        gesture: number;
+        text: string;
+        rect: DOMRect;
+        actions: readonly MarkdownInlineCodeAction[];
+        clearOriginalSelection: () => void;
+    }> | null>(null);
     const toastRef = React.useRef<HTMLDivElement>(null);
+    const resolveActionsRef = React.useRef(resolveActions);
+    resolveActionsRef.current = resolveActions;
+
+    const copyWithFeedback = React.useCallback((text: string, rect: DOMRect, isStillMounted: () => boolean) => {
+        void setClipboardStringSafe(text).then((copied) => {
+            if (!copied || !isStillMounted()) return;
+            setAnchor(rect);
+            markCopied();
+        });
+    }, [markCopied]);
 
     React.useEffect(() => {
         const content = contentRef.current as unknown as HTMLElement | null;
         if (!content?.addEventListener) return;
 
+        let ownGesture = 0;
         // RN Web's View does not forward an onDoubleClick prop.
         const copyInlineCode = (event: MouseEvent) => {
             if (!(event.target instanceof Element)) return;
@@ -222,16 +250,78 @@ function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.Ref
             if (!text) return;
 
             event.stopPropagation();
-            void setClipboardStringSafe(text).then((copied) => {
-                if (!copied || !content.isConnected || !content.contains(code)) return;
-                setAnchor(code.getBoundingClientRect());
-                markCopied();
+            const gesture = ++latestInlineCodeGesture;
+            releaseInlineCodeGesture(ownGesture);
+            ownGesture = gesture;
+            setMenu(null);
+            const rect = code.getBoundingClientRect();
+            const isStillMounted = () => gesture === latestInlineCodeGesture && content.isConnected && content.contains(code);
+            const resolve = resolveActionsRef.current;
+            if (!resolve) {
+                copyWithFeedback(text, rect, isStillMounted);
+                return;
+            }
+            claimInlineCodeGesture(gesture);
+            const selection = content.ownerDocument.getSelection();
+            const { anchorNode, anchorOffset, focusNode, focusOffset } = selection ?? {};
+            const originalSelection = () => selection?.anchorNode === anchorNode && selection?.anchorOffset === anchorOffset
+                && selection?.focusNode === focusNode && selection?.focusOffset === focusOffset;
+            const clearOriginalSelection = () => {
+                if (anchorNode && focusNode && code.contains(anchorNode) && code.contains(focusNode) && originalSelection()) {
+                    selection?.removeAllRanges();
+                }
+            };
+            // Only spans that name something openable get a menu; everything else copies at once.
+            void resolve(text).catch(() => null).then((actions) => {
+                if (!originalSelection() && (code.isConnected || !selection?.isCollapsed)) {
+                    releaseInlineCodeGesture(gesture);
+                    return;
+                }
+                if (isStillMounted() && actions && actions.length > 0) {
+                    setMenu({ gesture, text, rect, actions, clearOriginalSelection });
+                    return;
+                }
+                releaseInlineCodeGesture(gesture);
+                if (gesture === latestInlineCodeGesture) copyWithFeedback(text, rect, isStillMounted);
             });
         };
 
         content.addEventListener('dblclick', copyInlineCode);
-        return () => content.removeEventListener('dblclick', copyInlineCode);
-    }, [contentRef, markCopied]);
+        return () => {
+            content.removeEventListener('dblclick', copyInlineCode);
+            releaseInlineCodeGesture(ownGesture);
+        };
+    }, [contentRef, copyWithFeedback]);
+
+    const closeMenu = React.useCallback(() => {
+        // Drop the double-clicked word so the Quote bubble does not appear once the menu goes away.
+        menu?.clearOriginalSelection();
+        if (menu) releaseInlineCodeGesture(menu.gesture);
+        setMenu(null);
+    }, [menu]);
+    const menuActions = React.useMemo<ActionListItem[]>(() => {
+        if (!menu) return [];
+        return [
+            {
+                id: 'copy',
+                testID: 'markdown-inline-code-menu-copy',
+                label: t('common.copy'),
+                onPress: () => {
+                    closeMenu();
+                    copyWithFeedback(menu.text, menu.rect, () => true);
+                },
+            },
+            ...menu.actions.map((action) => ({
+                id: action.id,
+                testID: `markdown-inline-code-menu-${action.id}`,
+                label: action.label,
+                onPress: () => {
+                    closeMenu();
+                    action.onPress();
+                },
+            })),
+        ];
+    }, [closeMenu, copyWithFeedback, menu]);
 
     React.useLayoutEffect(() => {
         const content = contentRef.current as unknown as HTMLElement | null;
@@ -255,7 +345,13 @@ function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.Ref
         });
     }, [anchor, contentRef, copiedKey]);
 
-    return copiedKey === null ? null : (
+    const menuNode = menu ? (
+        <MarkdownInlineCodeMenu anchorRect={menu.rect} actions={menuActions} onClose={closeMenu} />
+    ) : null;
+
+    return copiedKey === null ? menuNode : (
+        <>
+        {menuNode}
         <div
             ref={toastRef}
             style={{
@@ -275,6 +371,7 @@ function MarkdownInlineCodeCopy({ contentRef }: Readonly<{ contentRef: React.Ref
                 style={popupOutlineStyle(theme)}
             />
         </div>
+        </>
     );
 }
 

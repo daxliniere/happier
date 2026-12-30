@@ -51,6 +51,20 @@ function makeSubagent(overrides: Partial<SessionSubagent> = {}): SessionSubagent
  * narrow-tablet case appears here beside the phone one.
  */
 describe('resolveSessionOpenPlacement', () => {
+    it('keeps a file line anchor whether the file opens in a pane or on its own screen', () => {
+        const anchor = { kind: 'fileLine', filePath: 'src/api.ts', startLine: 42 } as const;
+        const target = { kind: 'file', path: 'src/api.ts', anchor } as const;
+
+        expect(resolveSessionOpenPlacement({ sessionId: 's1', target, layout: DESKTOP })).toEqual({
+            kind: 'detailsTab',
+            tab: expect.objectContaining({ resource: { kind: 'file', path: 'src/api.ts', deepLinkAnchor: anchor } }),
+        });
+        expect(resolveSessionOpenPlacement({ sessionId: 's1', target, layout: PHONE })).toEqual({
+            kind: 'route',
+            href: '/session/s1/file?path=src%2Fapi.ts&source=file&anchor=fileLine&startLine=42',
+        });
+    });
+
     it('opens a details tab where a details pane fits, and a full screen where it does not', () => {
         expect(resolveSessionOpenPlacement({
             sessionId: 's1',

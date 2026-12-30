@@ -7319,6 +7319,8 @@ export const fr: TranslationStructure = {
     },
 
         files: {
+            openFile: "Ouvrir le fichier",
+            openFolder: "Ouvrir le dossier",
             revealInFiles: "Afficher dans Fichiers",
             openChanges: "Ouvrir les modifications",
             searchPlaceholder: 'Rechercher des fichiers…',

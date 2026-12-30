@@ -222,7 +222,11 @@ export function appPaneReduce(state: AppPaneState, action: AppPaneAction): AppPa
                     const existing = prev.details.tabs[existingIndex]!;
                     const pinned = action.openAs === 'pinned' ? true : existing.isPinned;
                     const preview = pinned ? false : existing.isPreview;
-                    const nextTabs = prev.details.tabs.map((t, index) => (index === existingIndex ? { ...t, isPinned: pinned, isPreview: preview } : t));
+                    // A request that names a line replaces the open tab's resource, so it jumps there.
+                    const resource = (action.tab.resource as { deepLinkAnchor?: unknown } | undefined)?.deepLinkAnchor
+                        ? action.tab.resource
+                        : existing.resource;
+                    const nextTabs = prev.details.tabs.map((t, index) => (index === existingIndex ? { ...t, resource, isPinned: pinned, isPreview: preview } : t));
                     return {
                         ...prev,
                         details: { ...prev.details, isOpen: true, tabs: nextTabs, activeTabKey: action.tab.key },

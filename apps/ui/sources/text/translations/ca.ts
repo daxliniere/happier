@@ -7330,6 +7330,8 @@ deps: {
     },
 
       files: {
+            openFile: "Obre el fitxer",
+            openFolder: "Obre la carpeta",
             revealInFiles: "Mostra a Fitxers",
             openChanges: "Obre els canvis",
           searchPlaceholder: 'Cerca fitxers...',

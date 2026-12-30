@@ -22,9 +22,11 @@ import { renderStructuredMessage, StructuredMessageBlock } from '@/components/se
 import type { StructuredMessageRendererParams } from '@/components/sessions/transcript/structured/structuredMessageRegistry';
 import { useRouter } from 'expo-router';
 import { useNavigateToSession } from '@/hooks/session/useNavigateToSession';
-import { buildSessionFileDeepLink } from '@/utils/url/sessionFileDeepLink';
 import { useOpenSessionTarget } from '@/components/sessions/panes/open/useOpenSessionTarget';
 import { sessionStatFile } from '@/sync/ops/sessionFileSystem/pathMetadataMutations';
+import { resolveSessionFileSuggestionScope } from '@/sync/ops/resolveSessionFileSuggestionScope';
+import type { MarkdownInlineCodeActionsResolver } from '@/components/markdown/MarkdownView';
+import { resolveTranscriptInlineCodeActions } from './resolveTranscriptInlineCodeActions';
 import { isSafeWorkspaceRelativePath } from '@/utils/path/isSafeWorkspaceRelativePath';
 import { fireAndForget } from '@/utils/system/fireAndForget';
 import { Text } from '@/components/ui/text/Text';
@@ -54,7 +56,7 @@ import { normalizeVoiceAgentTurnTranscriptText } from '@happier-dev/agents';
 import { MessageSelectionCheckbox } from '@/components/sessions/transcript/messageSelection/MessageSelectionCheckbox';
 import { SelectMessageButton } from '@/components/sessions/transcript/messageSelection/SelectMessageButton';
 import { useOptionalTranscriptSelectionRow } from '@/components/sessions/transcript/messageSelection/TranscriptMessageSelectionContext';
-import { useTranscriptQuoteMarkdownProps } from '@/components/sessions/transcript/quote/TranscriptQuoteContext';
+import { useTranscriptQuote, useTranscriptQuoteMarkdownProps } from '@/components/sessions/transcript/quote/TranscriptQuoteContext';
 import {
   resolveSelectableMessageText,
   stripLegacyAttachmentsBlock,
@@ -106,26 +108,14 @@ const FAIL_CLOSED_TRANSCRIPT_INTERACTION = deriveTranscriptInteraction({ kind: '
 const TRANSCRIPT_SELECTION_CHECKBOX_ANCHOR_TOP = 0;
 const TRANSCRIPT_SELECTION_CHECKBOX_ANCHOR_RIGHT = 0;
 const TRANSCRIPT_SELECTION_CHECKBOX_ANCHOR_Z_INDEX = 2;
-type SessionFileDeepLinkParams = Parameters<typeof buildSessionFileDeepLink>[0];
-type SessionFileDeepLinkRouter = Pick<ReturnType<typeof useRouter>, 'push'>;
-
-function pushSessionFileDeepLink(
-  router: SessionFileDeepLinkRouter,
-  params: SessionFileDeepLinkParams,
-): void {
-  const href = buildSessionFileDeepLink(params);
-  router.push(href as never);
-}
-
 function useTranscriptMarkdownLinkPress(params: Readonly<{
   canOpenFiles: boolean;
   sessionId: string;
   workspacePath: string | null | undefined;
-  router: SessionFileDeepLinkRouter;
 }>) {
   const navigateToSession = useNavigateToSession();
   const openTarget = useOpenSessionTarget({ sessionId: params.sessionId });
-  const { canOpenFiles, sessionId, workspacePath, router } = params;
+  const { canOpenFiles, sessionId, workspacePath } = params;
   return React.useCallback((url: string) => {
     // Explicit session routes are navigation, even when the viewer cannot open workspace files.
     // Native peer names are display aliases and must never be guessed into session identities.
@@ -138,11 +128,13 @@ function useTranscriptMarkdownLinkPress(params: Readonly<{
     if (!canOpenFiles) return false;
     const resolved = resolveTranscriptMarkdownFileLink({ url, workspacePath });
     if (!resolved) return false;
-    const openFile = () => pushSessionFileDeepLink(router, {
-      sessionId,
-      filePath: resolved.filePath,
-      ...(resolved.anchor ? { source: 'file' as const, anchor: resolved.anchor } : {}),
-    });
+    // Opened straight into the pane: going through the `/file` route let the restored pane state
+    // put the previously open file back on top.
+    const openFile = () => openTarget({
+      kind: 'file',
+      path: resolved.filePath,
+      ...(resolved.anchor ? { anchor: resolved.anchor } : {}),
+    }, { intent: 'preview' });
     // A link names a path, not its kind. A line anchor can only mean a file; anything else is asked of
     // the machine, because a folder belongs in the file browser and the file viewer cannot show it.
     // When the path cannot be inspected the link opens as a file, exactly as it did before.
@@ -161,27 +153,63 @@ function useTranscriptMarkdownLinkPress(params: Readonly<{
       openFile,
     );
     return true;
-  }, [canOpenFiles, navigateToSession, openTarget, router, sessionId, workspacePath]);
+  }, [canOpenFiles, navigateToSession, openTarget, sessionId, workspacePath]);
+}
+
+function useTranscriptInlineCodeActions(params: Readonly<{
+  canOpenFiles: boolean;
+  sessionId: string;
+  workspacePath: string | null | undefined;
+  quoteEligible: boolean;
+}>): MarkdownInlineCodeActionsResolver | undefined {
+  const openTarget = useOpenSessionTarget({ sessionId: params.sessionId });
+  const { canOpenFiles, sessionId, workspacePath } = params;
+  const quote = useTranscriptQuote(params.quoteEligible);
+  return React.useMemo(() => {
+    if (!canOpenFiles || Platform.OS !== 'web') return undefined;
+    return async (text) => {
+      const actions = await resolveTranscriptInlineCodeActions({
+        text,
+        canOpenFiles,
+        sessionId,
+        workspacePath,
+        statFile: sessionStatFile,
+        resolveFileSuggestionScope: () => resolveSessionFileSuggestionScope(sessionId),
+        openFile: (target) => openTarget({
+          kind: 'file',
+          path: target.filePath,
+          ...(target.anchor ? { anchor: target.anchor } : {}),
+        }, { intent: 'preview' }),
+        openFolder: (path) => openTarget({ kind: 'fileBrowser', revealPath: path, revealDirectory: true }),
+      });
+      // No actions means copy immediately; Quote alone does not earn a menu (the Quote bubble covers that).
+      if (!actions || actions.length === 0) return null;
+      const openActions = actions.map((action) => ({
+        id: action.id,
+        label: action.id === 'open-folder' ? t('files.openFolder') : t('files.openFile'),
+        onPress: action.onPress,
+      }));
+      return quote
+        ? [...openActions, { id: 'quote', label: t('transcript.quote.action'), onPress: () => quote(text) }]
+        : openActions;
+    };
+  }, [canOpenFiles, openTarget, quote, sessionId, workspacePath]);
 }
 
 function useStructuredMessageJumpHandler(
   sessionId: string,
   enabled: boolean,
 ): StructuredMessageRendererParams['onJumpToAnchor'] {
-  const router = useRouter();
-  const routerRef = React.useRef<SessionFileDeepLinkRouter>(router);
-  React.useLayoutEffect(() => {
-    routerRef.current = router;
-  }, [router]);
+  const openTarget = useOpenSessionTarget({ sessionId });
 
   const handler = React.useCallback((target: Parameters<NonNullable<StructuredMessageRendererParams['onJumpToAnchor']>>[0]) => {
-    pushSessionFileDeepLink(routerRef.current, {
-      sessionId,
-      filePath: target.filePath,
+    openTarget({
+      kind: 'file',
+      path: target.filePath,
       source: target.source,
       anchor: target.anchor,
-    });
-  }, [sessionId]);
+    }, { intent: 'preview' });
+  }, [openTarget]);
   return enabled ? handler : undefined;
 }
 
@@ -610,7 +638,12 @@ function UserTextBlock(props: {
     sessionId: props.sessionId,
     canOpenFiles: props.canOpenFiles,
     workspacePath: props.messageDisplayCommon.workspacePath,
-    router,
+  });
+  const resolveInlineCodeActions = useTranscriptInlineCodeActions({
+    sessionId: props.sessionId,
+    quoteEligible: !isDiscarded && props.historical !== true,
+    canOpenFiles: props.canOpenFiles,
+    workspacePath: props.messageDisplayCommon.workspacePath,
   });
   const provenance = readSessionMessageProvenanceV1(props.message.meta);
   const quoteMarkdownProps = useTranscriptQuoteMarkdownProps(props.sessionId, !isDiscarded && props.historical !== true);
@@ -904,7 +937,7 @@ function UserTextBlock(props: {
                 interaction={props.interaction}
                 onJumpToAnchor={handleJumpToAnchor}
               />
-              <MarkdownView {...quoteMarkdownProps} codeBlockStateKey={JSON.stringify([props.sessionId, props.message.id])} markdown={renderedMarkdownText} onOptionPress={handleOptionPress} onOptionLongPress={handleOptionLongPress} onLinkPress={handleMarkdownLinkPress} selectable={true} profile="transcript" textStyle={styles.transcriptMarkdownText} />
+              <MarkdownView {...quoteMarkdownProps} codeBlockStateKey={JSON.stringify([props.sessionId, props.message.id])} markdown={renderedMarkdownText} onOptionPress={handleOptionPress} onOptionLongPress={handleOptionLongPress} onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions} selectable={true} profile="transcript" textStyle={styles.transcriptMarkdownText} />
               <SessionMessageMedia
                 sessionId={props.sessionId}
                 media={parsedSessionMediaMeta}
@@ -1044,7 +1077,12 @@ function AgentTextBlock(props: {
     sessionId: props.sessionId,
     canOpenFiles: props.canOpenFiles,
     workspacePath: props.messageDisplayCommon.workspacePath,
-    router,
+  });
+  const resolveInlineCodeActions = useTranscriptInlineCodeActions({
+    sessionId: props.sessionId,
+    quoteEligible: props.historical !== true && !props.message.isThinking,
+    canOpenFiles: props.canOpenFiles,
+    workspacePath: props.messageDisplayCommon.workspacePath,
   });
   const handleJumpToAnchor = useStructuredMessageJumpHandler(props.sessionId, props.canOpenFiles);
   const isVoiceAgentTurn = React.useMemo(() => {
@@ -1351,7 +1389,7 @@ function AgentTextBlock(props: {
                     agentTexMath
                     onOptionPress={handleOptionPress}
                     onOptionLongPress={handleOptionLongPress}
-                    onLinkPress={handleMarkdownLinkPress}
+                    onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                     selectable={true}
                     profile="thinking"
                     textStyle={thinkingMarkdownTextStyle}
@@ -1373,7 +1411,7 @@ function AgentTextBlock(props: {
                   agentTexMath
                   onOptionPress={handleOptionPress}
                   onOptionLongPress={handleOptionLongPress}
-                  onLinkPress={handleMarkdownLinkPress}
+                  onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                   selectable={true}
                   profile="transcript"
                   textStyle={styles.transcriptMarkdownText}
@@ -1403,7 +1441,7 @@ function AgentTextBlock(props: {
                     agentTexMath
                     onOptionPress={handleOptionPress}
                     onOptionLongPress={handleOptionLongPress}
-                    onLinkPress={handleMarkdownLinkPress}
+                    onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                     selectable={true}
                     profile="transcript"
                     textStyle={styles.transcriptMarkdownText}
@@ -1417,7 +1455,7 @@ function AgentTextBlock(props: {
                   agentTexMath
                   onOptionPress={handleOptionPress}
                   onOptionLongPress={handleOptionLongPress}
-                  onLinkPress={handleMarkdownLinkPress}
+                  onLinkPress={handleMarkdownLinkPress} resolveInlineCodeActions={resolveInlineCodeActions}
                   selectable={true}
                   profile={props.message.isThinking ? 'thinking' : 'transcript'}
                   textStyle={props.message.isThinking ? styles.thinkingMarkdownText : styles.transcriptMarkdownText}

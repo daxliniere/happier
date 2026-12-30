@@ -7546,6 +7546,8 @@ export const zhHans: TranslationStructure = {
   },
 
   files: {
+            openFile: "打开文件",
+            openFolder: "打开文件夹",
             revealInFiles: "在文件中显示",
             openChanges: "打开更改",
     searchPlaceholder: "搜索文件...",
