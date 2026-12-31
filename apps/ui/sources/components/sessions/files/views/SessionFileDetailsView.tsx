@@ -486,6 +486,10 @@ export function SessionFileDetailsView(props: SessionFileDetailsViewProps) {
     const showDownloadAction = downloadActionsAvailable && (!isWorkspaceFile || previewTooLarge || isBinaryFile);
     const imagePreviewUri = binaryImagePreview.status === 'loaded' ? binaryImagePreview.uri : null;
     const imagePreviewSvgXml = binaryImagePreview.status === 'loaded' ? binaryImagePreview.svgXml : null;
+    // `disabled` covers the render before the preview hook's effect has started the fetch.
+    const imagePreviewLoading = fileContent?.isBinary === true
+        && fileContent.binaryMime?.startsWith('image/') === true
+        && (binaryImagePreview.status === 'loading' || binaryImagePreview.status === 'disabled');
     const fileHeaderRightElement =
         (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 20 }}>
@@ -679,6 +683,7 @@ export function SessionFileDetailsView(props: SessionFileDetailsViewProps) {
                             filePath={filePath}
                             imagePreviewUri={imagePreviewUri}
                             imagePreviewSvgXml={imagePreviewSvgXml}
+                            imagePreviewLoading={imagePreviewLoading}
                             sessionId={sessionId}
                             videoMimeType={fileContent?.binaryMime?.startsWith('video/') ? fileContent.binaryMime : null}
                             videoPreviewRevision={fileContent?.binaryPreviewRevision}
