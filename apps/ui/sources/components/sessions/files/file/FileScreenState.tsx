@@ -113,10 +113,12 @@ export function FileErrorState({ theme, filePath, error, onRetry }: FileStatePro
     );
 }
 
-export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreviewSvgXml, sessionId, videoMimeType, videoPreviewRevision, pdfPreview, isActive = true }: FileStateProps & {
+export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreviewSvgXml, imagePreviewLoading = false, sessionId, videoMimeType, videoPreviewRevision, pdfPreview, isActive = true }: FileStateProps & {
     filePath: string;
     imagePreviewUri?: string | null;
     imagePreviewSvgXml?: string | null;
+    /** True while a supported image is still being fetched. */
+    imagePreviewLoading?: boolean;
     sessionId?: string;
     videoMimeType?: string | null;
     videoPreviewRevision?: string | null;
@@ -144,6 +146,24 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
             return null;
         }
     }, [imagePreviewSvgXml, imagePreviewUri]);
+
+    const [undecodableImageUri, setUndecodableImageUri] = React.useState<string | null>(null);
+    const showImage = typeof imagePreviewUri === 'string'
+        && imagePreviewUri.trim().length > 0
+        && imagePreviewUri !== undecodableImageUri;
+    const showImageLoading = !showImage && imagePreviewLoading;
+    const showVideo = Boolean(sessionId && videoMimeType);
+    const imageFrameStyle = {
+        width: '100%',
+        maxWidth: 720,
+        height: 320,
+        borderRadius: 12,
+        overflow: 'hidden',
+        borderWidth: 1,
+        borderColor: theme.colors.border.default,
+        backgroundColor: theme.colors.surface.inset ?? theme.colors.surface.base,
+        marginBottom: 14,
+    } as const;
 
     return (
         <View
@@ -173,7 +193,18 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
                     />
                 </View>
             ) : null}
-            {typeof imagePreviewUri === 'string' && imagePreviewUri.trim().length > 0 ? (
+            {showImageLoading ? (
+                <View
+                    testID="file-image-preview-loading"
+                    style={[imageFrameStyle, { justifyContent: 'center', alignItems: 'center', gap: 10 }]}
+                >
+                    <ActivitySpinner size="small" color={theme.colors.text.secondary} />
+                    <Text style={{ fontSize: 14, color: theme.colors.text.secondary, ...Typography.default() }}>
+                        {t('common.loading')}
+                    </Text>
+                </View>
+            ) : null}
+            {showImage ? (
                 <Pressable
                     testID="file-image-preview"
                     accessibilityRole="imagebutton"
@@ -187,17 +218,7 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
                             props: { images: [{ kind: 'session-image', sessionId, filePath, title: getBasename(filePath) }] },
                         });
                     }}
-                    style={{
-                        width: '100%',
-                        maxWidth: 720,
-                        height: 320,
-                        borderRadius: 12,
-                        overflow: 'hidden',
-                        borderWidth: 1,
-                        borderColor: theme.colors.border.default,
-                        backgroundColor: theme.colors.surface.inset ?? theme.colors.surface.base,
-                        marginBottom: 14,
-                    }}
+                    style={imageFrameStyle}
                 >
                     {svgXml ? (
                         <SafeNativeSvgXml xml={svgXml} width="100%" height="100%" />
@@ -207,11 +228,12 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
                             resizeMode="contain"
                             style={{ width: '100%', height: '100%' }}
                             accessibilityLabel={t('files.binaryFile')}
+                            onError={() => setUndecodableImageUri(imagePreviewUri)}
                         />
                     )}
                 </Pressable>
             ) : null}
-            <Text
+            {showImage || showImageLoading ? null : <Text
                 style={{
                     fontSize: 18,
                     color: theme.colors.text.secondary,
@@ -219,9 +241,9 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
                     ...Typography.default('semiBold'),
                 }}
             >
-                {showPdf ? t('files.pdfPreview') : sessionId && videoMimeType ? t('files.videoPreview') : t('files.binaryFile')}
-            </Text>
-            {showPdf || (sessionId && videoMimeType) ? null : <Text
+                {showPdf ? t('files.pdfPreview') : showVideo ? t('files.videoPreview') : t('files.binaryFile')}
+            </Text>}
+            {showImage || showImageLoading || showPdf || showVideo ? null : <Text
                 style={{
                     fontSize: 16,
                     color: theme.colors.text.secondary,
