@@ -202,6 +202,7 @@ export type SessionHistoryMessage = Readonly<{
   content: SessionStoredMessageContent;
   localId: string;
   messageRole?: SessionMessageRole;
+  createdAt?: number;
 }>;
 
 export async function patchSessionMetadata(params: Readonly<{

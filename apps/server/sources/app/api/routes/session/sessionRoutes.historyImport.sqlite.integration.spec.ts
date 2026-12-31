@@ -60,7 +60,7 @@ describe("atomic direct history import", () => {
             payload: { historyImport: {
                 expectedVersion: 0, ciphertext: "converted",
                 messages: [
-                    { localId: "direct-import:v1:first", content: { t: "encrypted", c: "first" } },
+                    { localId: "direct-import:v1:first", content: { t: "encrypted", c: "first" }, createdAt: 1_700_000_000_000 },
                     { localId: "direct-import:v1:second", content: state === "invalid" ? { t: "plain", v: {} } : { t: "encrypted", c: "second" } },
                 ],
             } },
@@ -71,6 +71,7 @@ describe("atomic direct history import", () => {
             expect(response.json()).toMatchObject({ success: true, metadata: { version: 1 } });
             expect(stored).toMatchObject({ seq: 2, metadata: "converted" });
             expect(rows.map(row => row.localId)).toEqual(["direct-import:v1:first", "direct-import:v1:second"]);
+            expect(rows[0]!.createdAt.getTime()).toBe(1_700_000_000_000);
         } else {
             expect(response.json().success).not.toBe(true);
             expect(stored).toMatchObject({ seq: 0, metadata: "original" });
