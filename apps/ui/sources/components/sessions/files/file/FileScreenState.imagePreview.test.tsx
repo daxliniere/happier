@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderScreen, standardCleanup } from '@/dev/testkit';
+import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
 import { FileBinaryState } from './FileScreenState';
 
 vi.mock('react-native', async () => {
@@ -39,5 +40,16 @@ describe('session image file preview', () => {
         await act(async () => { image!.props.onError(); });
         expect(screen.getTextContent()).toContain('files.cannotDisplayBinary');
         expect(screen.findByTestId('file-image-preview')).toBeFalsy();
+    });
+
+    it('keeps the binary warning when an SVG cannot be rendered', async () => {
+        const screen = await renderScreen(<FileBinaryState theme={theme} filePath="a.svg" sessionId="s1" imagePreviewUri="blob:svg" imagePreviewSvgXml="<svg><path></svg>" />);
+        expect(screen.getTextContent()).toContain('files.cannotDisplayBinary');
+        expect(screen.findByTestId('file-image-preview')).toBeFalsy();
+    });
+
+    it('holds the loading spinner still while the view is inactive', async () => {
+        const screen = await renderScreen(<FileBinaryState theme={theme} filePath="a.png" sessionId="s1" imagePreviewLoading isActive={false} />);
+        expect(screen.tree.findByType(ActivitySpinner).props.animationEnabled).toBe(false);
     });
 });
