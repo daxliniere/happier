@@ -6477,7 +6477,7 @@ export const en = {
         workspaceIconUploadFailed: 'Upload failed',
         workspaceIconNotFound: 'That image could not be read inside this workspace.',
         stopAllSessions: 'Stop all',
-        importHistory: 'Import session history',
+        importHistory: 'Import all history',
         importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Import available history from up to ${count} direct ${plural({ count, singular: 'session', plural: 'sessions' })} in ${project}? Happier will store the history without starting any agents.`,
         stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Stop ${count} active ${plural({ count, singular: 'session', plural: 'sessions' })} in ${project}?`,
         deleteWorkspace: "Delete workspace",

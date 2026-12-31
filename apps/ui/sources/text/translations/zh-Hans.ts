@@ -6614,7 +6614,7 @@ export const zhHans: TranslationStructure = {
     workspaceIconUploadFailed: '上传失败',
     workspaceIconNotFound: '无法在此工作区内读取该图像。',
     stopAllSessions: '全部停止',
-    importHistory: '导入会话历史记录',
+    importHistory: '导入全部历史记录',
     importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `要导入 ${project} 中最多 ${count} 个直接会话的可用历史记录吗？会话将保存到 Happier，不会启动代理。`,
     stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `要停止 ${project} 中的 ${count} 个活动会话吗？`,
     deleteWorkspace: "删除工作区",

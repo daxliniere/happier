@@ -7087,7 +7087,7 @@ localTailscale: {
     workspaceIconUploadFailed: 'アップロードに失敗しました',
     workspaceIconNotFound: 'このワークスペース内でその画像を読み取れませんでした。',
     stopAllSessions: 'すべて停止',
-    importHistory: 'セッション履歴をインポート',
+    importHistory: 'すべての履歴をインポート',
     importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `${project} のダイレクトセッション（最大 ${count} 件）の利用可能な履歴をインポートしますか？セッションは Happier に保存されます。エージェントは起動しません。`,
     stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `${project} のアクティブなセッション ${count} 件を停止しますか？`,
     deleteWorkspace: "ワークスペースを削除",

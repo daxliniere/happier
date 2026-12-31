@@ -6451,7 +6451,7 @@ export const de: TranslationStructure = {
         workspaceIconUploadFailed: 'Upload fehlgeschlagen',
         workspaceIconNotFound: 'Dieses Bild konnte in diesem Workspace nicht gelesen werden.',
         stopAllSessions: 'Alle stoppen',
-        importHistory: 'Sitzungsverlauf importieren',
+        importHistory: 'Gesamten Verlauf importieren',
         importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Verlauf von bis zu ${count} ${plural({ count, singular: 'direkter Sitzung', plural: 'direkten Sitzungen' })} in ${project} importieren? Happier speichert den Verlauf, ohne Agenten zu starten.`,
         stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `${count} ${plural({ count, singular: 'aktive Session', plural: 'aktive Sessions' })} in ${project} stoppen?`,
         deleteWorkspace: "Workspace löschen",

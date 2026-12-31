@@ -26,6 +26,7 @@ const setSessionTagsV1 = vi.fn();
 const setSessionListFocusedFolderV1 = vi.fn();
 const modalPromptSpy = vi.hoisted(() => vi.fn(async () => null as string | null));
 const modalConfirmSpy = vi.hoisted(() => vi.fn(async () => false));
+const modalAlertSpy = vi.hoisted(() => vi.fn());
 const modalShowSpy = vi.hoisted(() => vi.fn((_config: unknown) => 'move-sheet-modal'));
 const modalHideSpy = vi.hoisted(() => vi.fn());
 const getCredentialsForServerUrlSpy = vi.hoisted(() => vi.fn(async () => ({ accessToken: 'token-a' })));
@@ -89,6 +90,7 @@ installSessionShellCommonModuleMocks({
                 hide: modalHideSpy as any,
                 prompt: modalPromptSpy as any,
                 confirm: modalConfirmSpy as any,
+                alert: modalAlertSpy as any,
             },
         }).module;
     },
@@ -454,6 +456,7 @@ describe('SessionsList session folders shell', () => {
         modalPromptSpy.mockReset();
         modalPromptSpy.mockResolvedValue(null);
         modalConfirmSpy.mockReset();
+        modalAlertSpy.mockReset();
         modalConfirmSpy.mockResolvedValue(false);
         modalShowSpy.mockReset();
         modalShowSpy.mockReturnValue('move-sheet-modal');
@@ -528,6 +531,9 @@ describe('SessionsList session folders shell', () => {
             ['daemon.directSessions.importHistory', 'server_a', 'history', true],
             ['daemon.directSessions.importHistory', 'server_a', 'history', false],
         ]);
+        expect(modalAlertSpy).toHaveBeenCalledWith(
+            'sessionsList.importHistory', `${project.title}\n\nsessionsList.selectionResult`,
+        );
     });
 
     it('stops every active session under a collapsed project header, and nothing outside it', async () => {
