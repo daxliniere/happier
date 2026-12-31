@@ -107,4 +107,22 @@ describe('JumpToBottomButton compact layout', () => {
         expect(busy.findByTestId('jump-top')?.props.accessibilityLabel).toBe('settingsSession.transcript.jumpToTopButtonLoadingLabel');
         expect(busy.findByTestId('jump-top')?.props.disabled).not.toBe(true);
     });
+
+    it('hides the label on a large screen when the pane asks for compact', async () => {
+        const { JumpToBottomButton } = await import('./JumpToBottomButton');
+        const screen = await renderScreen(
+            <JumpToBottomButton count={0} onPress={() => {}} compact testID="jump" />,
+        );
+
+        expect(screen.getTextContent()).not.toContain('settingsSession.transcript.jumpToBottomButtonLabel');
+        expect(screen.findByType('Icon')).toBeTruthy();
+    });
+
+    it('goes compact for a message pane narrower than the threshold, not at or above it', async () => {
+        const { shouldUseCompactJumpButtons, JUMP_BUTTONS_COMPACT_BELOW_PANE_WIDTH_PX } = await import('./compactJumpButtons');
+
+        expect(JUMP_BUTTONS_COMPACT_BELOW_PANE_WIDTH_PX).toBe(1145);
+        expect(shouldUseCompactJumpButtons(1144)).toBe(true);
+        expect(shouldUseCompactJumpButtons(1145)).toBe(false);
+    });
 });

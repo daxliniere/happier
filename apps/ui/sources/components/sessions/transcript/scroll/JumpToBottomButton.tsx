@@ -17,6 +17,8 @@ export const JumpToBottomButton = React.memo(function JumpToBottomButton(props: 
     busy?: boolean;
     direction?: 'top' | 'bottom' | 'message';
     presentation?: 'standard' | 'activity';
+    /** Arrows only, whatever the screen size: set by the host when the message pane is narrow. */
+    compact?: boolean;
     tooltip?: string;
     testID?: string;
 }) {
@@ -32,7 +34,7 @@ export const JumpToBottomButton = React.memo(function JumpToBottomButton(props: 
     const accessibilityLabel = isBottom && props.count > 0
         ? t('settingsSession.transcript.jumpToBottomButtonNewActivityLabel', { count: props.count })
         : label;
-    const compact = props.presentation === 'activity' || rt.breakpoint === 'xs' || rt.breakpoint === 'sm' || rt.breakpoint === 'md';
+    const compact = props.compact === true || props.presentation === 'activity' || rt.breakpoint === 'xs' || rt.breakpoint === 'sm' || rt.breakpoint === 'md';
     const body = (
         <>
             {isBottom && props.count > 0 ? (

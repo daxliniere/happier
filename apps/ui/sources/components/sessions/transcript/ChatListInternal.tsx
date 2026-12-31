@@ -171,6 +171,7 @@ import {
 import { waitForNextTranscriptVisualUpdate } from '@/components/sessions/transcript/pagination/waitForNextTranscriptVisualUpdate';
 import { TranscriptFirstPaintPlaceholder } from '@/components/sessions/transcript/TranscriptFirstPaintPlaceholder';
 import { JumpToBottomButton } from '@/components/sessions/transcript/scroll/JumpToBottomButton';
+import { shouldUseCompactJumpButtons } from '@/components/sessions/transcript/scroll/compactJumpButtons';
 import { t } from '@/text';
 import { ComposerKeyboardFloatingInset } from '@/components/sessions/keyboardAvoidance';
 import { TranscriptNavigationRail } from '@/components/sessions/transcript/navigation/TranscriptNavigationRail';
@@ -2565,10 +2566,12 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
     ]);
     // Native message action rows sit under the bottom-right corner; lift the pill clear of them.
     const jumpControlBaseBottom = Platform.OS === 'web' ? 12 : 24;
+    const compactJumpButtons = shouldUseCompactJumpButtons(listLayoutWidthPx);
     const jumpToTopButton = (
         <JumpToBottomButton
             testID="transcript-jump-to-top"
             count={0}
+            compact={compactJumpButtons}
             busy={jumpToTopLoading}
             direction="top"
             onPress={() => { fireAndForget(jumpToTop(), { tag: 'ChatListInternal.jumpToTop' }); }}
@@ -2579,6 +2582,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
         <JumpToBottomButton
             testID="transcript-jump-to-message"
             count={0}
+            compact={compactJumpButtons}
             direction="message"
             busy={jumpToMessageLoading}
             tooltip={t('settingsSession.transcript.jumpToMessageButtonTooltip')}
@@ -2700,6 +2704,7 @@ export const ChatListInternal = React.memo((props: ChatListInternalProps) => {
                     >
                         <JumpToBottomButton
                             testID="transcript-jump-to-bottom"
+                            compact={compactJumpButtons}
                             count={jumpToBottomAffordance.count}
                             onPress={jumpToBottom}
                             presentation={jumpToBottomAffordance.presentation}
