@@ -662,8 +662,11 @@ export async function runStandardAcpProvider(
     if (explicitAbortPromise) return explicitAbortPromise;
     const operation = (async () => {
       logger.debug(`${config.uiLogPrefix} Abort requested`);
+      // Stopping an idle session must not add transcript activity: it would look freshly finished and
+      // unread. Read this before cancelling permissions, which can settle the turn.
+      const idle = !thinking && runtimeForInFlightSteer?.isTurnInFlight?.() === false;
       await permissionHandler.abortPendingRequestsAndFlush('Aborted by user');
-      session.sendAgentMessage(config.agentMessageType, { type: 'turn_aborted', id: randomUUID() });
+      if (!idle) session.sendAgentMessage(config.agentMessageType, { type: 'turn_aborted', id: randomUUID() });
       abortController.abort();
       try {
         await runtime.cancel();
