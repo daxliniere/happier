@@ -32,6 +32,8 @@ export async function renderToolCallsGroupView(
     const { ToolCallsGroupView } = await import('@/components/sessions/transcript/turns/toolCalls/ToolCallsGroupView');
     // Its rows open files into a session pane, so they need the provider the app mounts at its root.
     const { AppPaneProvider } = await import('@/components/appShell/panes/AppPaneProvider');
+    // `wrapper` takes a ComponentType with optional children, which the memoized provider is not.
+    const PaneWrapper = (props: { children?: React.ReactNode }) => React.createElement(AppPaneProvider, { children: props.children });
 
     return renderScreen(
         React.createElement(ToolCallsGroupView, {
@@ -47,7 +49,7 @@ export async function renderToolCallsGroupView(
             onToggleToolPin: options.onToggleToolPin,
             interaction: options.interaction ?? defaultTranscriptInteraction,
         }),
-        { wrapper: AppPaneProvider },
+        { wrapper: PaneWrapper },
     );
 }
 
@@ -57,6 +59,8 @@ export async function renderStatefulToolCallsGroupView(
     const { ToolCallsGroupView } = await import('@/components/sessions/transcript/turns/toolCalls/ToolCallsGroupView');
     // Its rows open files into a session pane, so they need the provider the app mounts at its root.
     const { AppPaneProvider } = await import('@/components/appShell/panes/AppPaneProvider');
+    // `wrapper` takes a ComponentType with optional children, which the memoized provider is not.
+    const PaneWrapper = (props: { children?: React.ReactNode }) => React.createElement(AppPaneProvider, { children: props.children });
 
     function Harness(): React.ReactElement {
         const [expanded, setExpanded] = React.useState(options.expanded ?? false);
@@ -76,5 +80,5 @@ export async function renderStatefulToolCallsGroupView(
         });
     }
 
-    return renderScreen(React.createElement(Harness), { wrapper: AppPaneProvider });
+    return renderScreen(React.createElement(Harness), { wrapper: PaneWrapper });
 }
