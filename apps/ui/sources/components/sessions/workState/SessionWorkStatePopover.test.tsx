@@ -148,6 +148,37 @@ describe('SessionWorkStatePopover', () => {
         act(() => tree?.unmount());
     });
 
+    it('does not highlight a finished item even when it is the primary one', async () => {
+        const anchorRef = { current: null } as React.RefObject<any>;
+
+        let tree: renderer.ReactTestRenderer | undefined;
+        await act(async () => {
+            tree = renderer.create(<SessionWorkStatePopover
+                    sessionId="sess_1"
+                open
+                anchorRef={anchorRef}
+                snapshot={{
+                    v: 1,
+                    backendId: 'opencode',
+                    updatedAt: 10,
+                    primaryItemId: 'todo:done',
+                    items: [
+                        { id: 'todo:pending', kind: 'todo', origin: 'vendor', status: 'complete', title: 'Draft implementation', updatedAt: 8 },
+                        { id: 'todo:done', kind: 'todo', origin: 'vendor', status: 'complete', title: 'Read plan', updatedAt: 7 },
+                    ],
+                }}
+                editableGoal={false}
+                onRequestClose={vi.fn()}
+            />);
+        });
+
+        const primaryRow = tree?.root.findByProps({ testID: 'session-work-state-item-todo-done' });
+
+        expect(primaryRow?.props.accessibilityState?.selected).not.toBe(true);
+
+        act(() => tree?.unmount());
+    });
+
     it('renders work-state todos with the same checklist semantics as transcript todos', async () => {
         const anchorRef = { current: null } as React.RefObject<any>;
 

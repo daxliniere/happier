@@ -5068,6 +5068,7 @@ const zhHantOverrides: DeepPartial<TranslationStructure> = {
               goalBlocked: '目標已阻塞',
               goalBudgetLimited: '目標受預算限制',
               goalComplete: '目標已完成',
+              checklistComplete: '清單已完成',
               item: ({ title }: { title: string }) => title,
             },
             group: {

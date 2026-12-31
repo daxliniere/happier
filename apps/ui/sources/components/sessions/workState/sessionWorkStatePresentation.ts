@@ -25,6 +25,7 @@ type WorkStateBadgeTranslationKey =
     | 'session.workState.badge.goalBlocked'
     | 'session.workState.badge.goalBudgetLimited'
     | 'session.workState.badge.goalComplete'
+    | 'session.workState.badge.checklistComplete'
     | 'session.workState.badge.item'
     | 'session.workState.goal.title';
 

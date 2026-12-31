@@ -5368,6 +5368,7 @@ export const fr: TranslationStructure = {
                 goalBlocked: 'Objectif bloqué',
                 goalBudgetLimited: 'Objectif limité par le budget',
                 goalComplete: 'Objectif atteint',
+                checklistComplete: 'Liste terminée',
                 item: ({ title }: { title: string }) => title,
             },
             group: {

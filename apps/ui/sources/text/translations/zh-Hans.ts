@@ -5538,6 +5538,7 @@ export const zhHans: TranslationStructure = {
         goalBlocked: "目标已阻塞",
         goalBudgetLimited: "目标受预算限制",
         goalComplete: "目标已完成",
+        checklistComplete: '清单已完成',
         item: ({ title }: { title: string }) => title,
       },
       group: {

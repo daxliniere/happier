@@ -5384,6 +5384,7 @@ deps: {
                 goalBlocked: 'Objectiu bloquejat',
                 goalBudgetLimited: 'Objectiu limitat pel pressupost',
                 goalComplete: 'Objectiu completat',
+                checklistComplete: 'Llista completada',
                 item: ({ title }: { title: string }) => title,
             },
             group: {
