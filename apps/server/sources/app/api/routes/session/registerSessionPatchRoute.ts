@@ -19,6 +19,7 @@ export function registerSessionPatchRoute(app: Fastify) {
                         localId: z.string().startsWith("direct-import:v1:"),
                         content: SessionStoredMessageContentSchema,
                         messageRole: SessionMessageRoleSchema.optional(),
+                        createdAt: z.number().int().positive().optional(),
                     })).min(1),
                 }).optional(),
                 metadata: z.object({

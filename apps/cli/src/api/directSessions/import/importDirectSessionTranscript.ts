@@ -156,7 +156,8 @@ export async function importDirectSessionTranscript(params: Readonly<{
   try {
     for (const item of items) {
       const message = await prepareMessage(item);
-      if (params.conversion) messages.push(message);
+      // Bulk history keeps its own dates, so old sessions do not look freshly active.
+      if (params.conversion) messages.push({ ...message, ...(item.createdAtMs > 0 ? { createdAt: item.createdAtMs } : {}) });
       else await commitSessionStoredMessage({ ...address, ...message });
       importedCount += 1;
       params.onProgress?.({ importedCount, totalCount: items.length });

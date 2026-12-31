@@ -444,8 +444,8 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
       expect(await importHistory!(input)).toMatchObject({ ok: false });
       expect(await importHistory!({ ...input, preview: false })).toMatchObject({ ok: false });
       await writeFile(sessionFile, [
-        jsonlLine({ type: 'user', uuid: 'u1', message: { content: 'hello' } }),
-        jsonlLine({ type: 'assistant', uuid: 'a1', message: { model: 'm', content: [] } }),
+        jsonlLine({ type: 'user', uuid: 'u1', timestamp: '2026-09-01T10:00:00.000Z', message: { content: 'hello' } }),
+        jsonlLine({ type: 'assistant', uuid: 'a1', timestamp: '2026-09-01T10:00:05.000Z', message: { model: 'm', content: [] } }),
         jsonlLine({ type: 'file-history-snapshot', messageId: 'a1' }),
       ].join(''), 'utf8');
       readCredentialsMock.mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials);
@@ -469,6 +469,9 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
       const patch = patchSessionMetadataMock.mock.calls[0]![0];
       expect(patch.expectedVersion).toBe(1);
       expect(patch.historyMessages).toHaveLength(2);
+      expect(patch.historyMessages.map((message: { createdAt?: number }) => message.createdAt)).toEqual([
+        Date.parse('2026-09-01T10:00:00.000Z'), Date.parse('2026-09-01T10:00:05.000Z'),
+      ]);
       expect(spawnSession).not.toHaveBeenCalled();
       expect(stopSession).not.toHaveBeenCalled();
       const converted = JSON.parse(patch.ciphertext);

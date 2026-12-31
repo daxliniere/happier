@@ -2141,7 +2141,7 @@ export type PatchSessionResult =
 type HistoryImport = Readonly<{
     ciphertext: string;
     expectedVersion: number;
-    messages: ReadonlyArray<{ localId: string; content: PrismaJson.SessionMessageContent; messageRole?: SessionMessageRole }>;
+    messages: ReadonlyArray<{ localId: string; content: PrismaJson.SessionMessageContent; messageRole?: SessionMessageRole; createdAt?: number }>;
 }>;
 
 // Historical rows are not new activity. Publish the entire transcript with the
@@ -2170,7 +2170,10 @@ async function commitHistoryImport(tx: Tx, actorUserId: string, sessionId: strin
             content, suppliedRole: item.messageRole,
             telemetry: { sessionId, storageMode: access.sessionEncryptionMode, source: "session-message" },
         });
-        rows.push({ sessionId, seq: session.seq + rows.length + 1, content, localId: item.localId, messageRole });
+        rows.push({
+            sessionId, seq: session.seq + rows.length + 1, content, localId: item.localId, messageRole,
+            ...(item.createdAt ? { createdAt: new Date(Math.min(item.createdAt, Date.now())) } : {}),
+        });
     }
     const seq = session.seq + rows.length;
     const cas = await applySessionMetadataVersionCasInTx({
