@@ -131,21 +131,6 @@ const stylesheet = StyleSheet.create((theme) => ({
         color: theme.colors.permissionButton.allow.text,
         fontWeight: '500',
     },
-    loadingIndicatorAllow: {
-        color: theme.colors.permissionButton.allow.text,
-    },
-    loadingIndicatorDeny: {
-        color: theme.colors.permissionButton.deny.text,
-    },
-    loadingIndicatorAllowAll: {
-        color: theme.colors.permissionButton.allowAll.text,
-    },
-    loadingIndicatorForSession: {
-        color: theme.colors.permissionButton.allowAll.text,
-    },
-    loadingIndicatorAllowRule: {
-        color: theme.colors.permissionButton.allow.text,
-    },
     iconApproved: {
         color: theme.colors.permissionButton.allow.text,
     },
@@ -665,7 +650,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingButton === 'allow' && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorAllow.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allow.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -697,7 +682,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                         >
                             {loadingExecPolicy && isPending ? (
                                 <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                    <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorForSession.color} />
+                                    <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allowAll.text} />
                                 </View>
                             ) : (
                                 <View style={styles.buttonContent}>
@@ -729,7 +714,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingForSession && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorAllowRule.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allow.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -759,7 +744,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingButton === 'deny' && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorDeny.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.deny.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -794,7 +779,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingButton === 'abort' && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorDeny.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.deny.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -844,7 +829,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                 >
                     {loadingButton === 'allow' && isPending ? (
                         <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                            <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorAllow.color} />
+                            <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allow.text} />
                         </View>
                     ) : (
                         <View style={styles.buttonContent}>
@@ -875,7 +860,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingAllEdits && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorAllowAll.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allowAll.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -907,7 +892,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingForSession && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorAllowRule.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allow.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -939,7 +924,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingForSessionPrefix && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorAllowRule.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allow.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -976,7 +961,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                     >
                         {loadingForSessionCommandName && isPending ? (
                             <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorAllowRule.color} />
+                                <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.allow.text} />
                             </View>
                         ) : (
                             <View style={styles.buttonContent}>
@@ -1007,7 +992,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                 >
                     {loadingButton === 'deny' && isPending ? (
                         <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                            <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorDeny.color} />
+                            <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.deny.text} />
                         </View>
                     ) : (
                         <View style={styles.buttonContent}>
@@ -1041,7 +1026,7 @@ export const PermissionFooter: React.FC<PermissionFooterProps> = ({
                 >
                     {loadingButton === 'abort' && isPending ? (
                         <View style={[styles.buttonContent, { width: 40, height: 20, justifyContent: 'center' }]}>
-                            <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={styles.loadingIndicatorDeny.color} />
+                            <ActivitySpinner size={Platform.OS === 'ios' ? "small" : 14} color={theme.colors.permissionButton.deny.text} />
                         </View>
                     ) : (
                         <View style={styles.buttonContent}>
