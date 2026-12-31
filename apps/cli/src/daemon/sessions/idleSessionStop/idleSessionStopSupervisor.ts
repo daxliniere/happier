@@ -15,6 +15,8 @@ export type IdleSessionStopSupervisorDeps = Readonly<{
   confirmIdle: (sessionId: string) => Promise<boolean>;
   stopSession: (sessionId: string) => Promise<StopSessionResult>;
   onError?: (sessionId: string, error: unknown) => void;
+  /** Told once when a single open turn has held a session past the idle period. */
+  onHeldByTurn?: (sessionId: string) => void;
 }>;
 
 export type IdleSessionStopSupervisor = Readonly<{
@@ -36,6 +38,8 @@ export function createIdleSessionStopSupervisor(deps: IdleSessionStopSupervisorD
   // A failed signal leaves the Stop ownership marker set. Retry only stops started here.
   const retryingStop = new Set<string>();
   const inFlight = new Set<string>();
+  // The open turn currently holding each session, so a turn that never ends becomes visible.
+  const heldByTurn = new Map<string, { turnId: string; sinceMs: number; reported: boolean }>();
 
   const recordActivity = (sessionId: string): void => {
     lastActivityAtMs.set(sessionId, deps.nowMs());
@@ -72,7 +76,19 @@ export function createIdleSessionStopSupervisor(deps: IdleSessionStopSupervisorD
       if (!sessionId) continue;
       seen.add(sessionId);
       const last = lastActivityAtMs.get(sessionId);
-      if (last === undefined || tracked.activeTurnId) {
+      const turnId = tracked.activeTurnId;
+      if (!turnId) {
+        heldByTurn.delete(sessionId);
+      } else {
+        const held = heldByTurn.get(sessionId);
+        if (held?.turnId !== turnId) {
+          heldByTurn.set(sessionId, { turnId, sinceMs: now, reported: false });
+        } else if (minutes && !held.reported && now - held.sinceMs >= minutes * 60_000) {
+          held.reported = true;
+          deps.onHeldByTurn?.(sessionId);
+        }
+      }
+      if (last === undefined || turnId) {
         recordActivity(sessionId);
         continue;
       }
@@ -85,6 +101,7 @@ export function createIdleSessionStopSupervisor(deps: IdleSessionStopSupervisorD
         lastActivityAtMs.delete(sessionId);
         activityVersion.delete(sessionId);
         retryingStop.delete(sessionId);
+        heldByTurn.delete(sessionId);
       }
     }
     // Reserve every due session before the first await, so an overlapping tick skips it.

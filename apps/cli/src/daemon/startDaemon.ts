@@ -487,7 +487,7 @@ import { refreshAccountSettingsForMinimumVersion } from '@/settings/accountSetti
 import { warmActiveAccountSettingsSnapshotBestEffort } from '@/settings/accountSettings/warmActiveAccountSettingsSnapshot';
 import { resetAccountSettingsRefreshBackoff } from '@/settings/accountSettings/bootstrapAccountSettingsContext';
 import { getActiveAccountSettingsSnapshot } from '@/settings/accountSettings/activeAccountSettingsSnapshot';
-import { confirmSessionIdleForStop } from './sessions/idleSessionStop/confirmSessionIdleForStop';
+import { confirmSessionIdleForStop, hasPendingDaemonRecovery } from './sessions/idleSessionStop/confirmSessionIdleForStop';
 import { createIdleSessionStopSupervisor } from './sessions/idleSessionStop/idleSessionStopSupervisor';
 import { resolveAccountSettingsScopeKey } from '@/settings/accountSettings/accountSettingsScopeKey';
 import { createProviderAccountSettingsController } from './lifecycle/providerAccountSettings';
@@ -6060,11 +6060,18 @@ export async function startDaemon(options: Readonly<{ takeover?: boolean }> = {}
               ...(tracked.activeTurnId ? { activeTurnId: tracked.activeTurnId } : {}),
               stopRequested: shutdownInitiated || typeof tracked.stopRequestedAtMs === 'number',
             })),
+          onHeldByTurn: (sessionId) => logger.infoFile('[DAEMON IDLE STOP] Keeping idle session running', {
+            sessionId,
+            reason: 'open_turn',
+          }),
           confirmIdle: async (sessionId) => await confirmSessionIdleForStop({
             credentials,
             sessionId,
-            hasPendingDaemonRecovery: (id) => temporaryThrottleRecoveryScheduler.read(id) !== null
-              || (runtimeAuthRecoveryScheduler?.readForSession(id).length ?? 0) > 0,
+            hasPendingDaemonRecovery: (id) => hasPendingDaemonRecovery(id, {
+              temporaryThrottle: temporaryThrottleRecoveryScheduler,
+              runtimeAuth: runtimeAuthRecoveryScheduler,
+            }),
+            onKept: (reason) => logger.infoFile('[DAEMON IDLE STOP] Keeping idle session running', { sessionId, reason }),
           }),
           stopSession: async (sessionId) => {
             logger.infoFile('[DAEMON IDLE STOP] Stopping idle session', { sessionId });
