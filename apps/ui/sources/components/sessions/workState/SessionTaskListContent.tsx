@@ -25,7 +25,8 @@ function WorkStateGroup(props: Readonly<{
                     id: item.id,
                     title: item.title,
                     status: item.status,
-                    selected: item.id === props.primaryItemId,
+                    // A finished row is never "current", so it keeps the same styling as the other finished rows.
+                    selected: item.id === props.primaryItemId && item.status !== 'complete' && item.status !== 'cancelled',
                     testID: `session-work-state-item-${item.id.replace(/[^a-zA-Z0-9_-]+/g, '-')}`,
                 }))}
                 surface="plain"

@@ -16,6 +16,7 @@ const translateWorkState = ((key: string, params?: { title: string }) => {
     if (key === 'session.workState.badge.goalBlocked') return 'Goal blocked';
     if (key === 'session.workState.badge.goalBudgetLimited') return 'Goal limited';
     if (key === 'session.workState.badge.goalComplete') return 'Goal complete';
+    if (key === 'session.workState.badge.checklistComplete') return 'Checklist complete';
     return key;
 }) as Parameters<typeof resolveSessionActivityStatusBadgePresentation>[0]['translateWorkState'];
 
@@ -75,6 +76,28 @@ function resolve(input: Partial<Parameters<typeof resolveSessionActivityStatusBa
 }
 
 describe('resolveSessionActivityStatusBadgePresentation', () => {
+    it('says the checklist is complete instead of naming the last finished line', () => {
+        const presentation = resolve({
+            workStateSnapshot: workState([
+                workStateItem({ id: 'a', kind: 'todo', status: 'complete', title: 'Trace the button' }),
+                workStateItem({ id: 'b', kind: 'todo', status: 'complete', title: 'Bump and build' }),
+            ], 'b'),
+        });
+
+        expect(presentation?.label).toBe('Checklist complete');
+        expect(presentation?.tone).toBe('complete');
+    });
+
+    it('keeps the item name when nothing in the checklist was completed', () => {
+        const presentation = resolve({
+            workStateSnapshot: workState([
+                workStateItem({ id: 'a', kind: 'todo', status: 'cancelled', title: 'Dropped step' }),
+            ]),
+        });
+
+        expect(presentation?.label).toBe('Dropped step');
+    });
+
     it('returns null when there is nothing to show', () => {
         expect(resolve({})).toBeNull();
     });

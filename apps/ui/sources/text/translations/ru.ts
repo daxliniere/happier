@@ -6316,6 +6316,7 @@ export const ru: TranslationStructure = {
         goalBlocked: "Цель заблокирована",
         goalBudgetLimited: "Цель ограничена бюджетом",
         goalComplete: "Цель выполнена",
+        checklistComplete: 'Список выполнен',
         item: ({ title }: { title: string }) => title,
       },
       group: {

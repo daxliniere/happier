@@ -173,6 +173,16 @@ function resolvePrimaryWorkStateItem(snapshot: SessionWorkStateSnapshot | null):
 }
 
 /**
+ * A checklist is complete when every task/todo is finished and at least one was actually done.
+ * The primary item is then only the last finished line, which reads as work still to do.
+ */
+function isChecklistComplete(snapshot: SessionWorkStateSnapshot | null): boolean {
+    const items = snapshot?.items.filter((item) => item.kind !== 'goal') ?? [];
+    return items.some((item) => item.status === 'complete')
+        && items.every((item) => item.status === 'complete' || item.status === 'cancelled');
+}
+
+/**
  * Name the live work, or `null` when there is nothing honest to say about it.
  *
  * One segment per population the model can actually distinguish, joined in place of a single
@@ -262,7 +272,9 @@ export function resolveSessionActivityStatusBadgePresentation(
 
     // 2. Canonical work-state primary item (active goal alone, tasks, todos, blocked, etc).
     if (primaryItem) {
-        const label = formatSessionWorkStateBadgeLabel(primaryItem, input.translateWorkState);
+        const label = primaryItem.kind !== 'goal' && isChecklistComplete(input.workStateSnapshot)
+            ? input.translateWorkState('session.workState.badge.checklistComplete')
+            : formatSessionWorkStateBadgeLabel(primaryItem, input.translateWorkState);
         if (label) {
             return {
                 key: SESSION_WORK_STATE_STATUS_BADGE_KEY,

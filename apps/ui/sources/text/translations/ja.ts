@@ -5999,6 +5999,7 @@ localTailscale: {
         goalBlocked: "目標はブロック中",
         goalBudgetLimited: "目標は予算制限中",
         goalComplete: "目標は完了",
+        checklistComplete: 'チェックリスト完了',
         item: ({ title }: { title: string }) => title,
       },
       group: {

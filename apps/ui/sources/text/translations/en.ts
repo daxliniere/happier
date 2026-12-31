@@ -5389,6 +5389,7 @@ export const en = {
                 goalBlocked: 'Goal blocked',
                 goalBudgetLimited: 'Goal limited by budget',
                 goalComplete: 'Goal complete',
+                checklistComplete: 'Checklist complete',
                 item: ({ title }: { title: string }) => title,
             },
             group: {
