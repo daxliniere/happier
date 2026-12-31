@@ -163,6 +163,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     onAddFolder?: () => void | Promise<void>;
     /** Offered only on the project's header in the Active section. */
     onStopAllSessions?: (item: Extract<SessionListViewItem, { type: 'header' }>) => void | Promise<void>;
+    hasHistory?: (item: Extract<SessionListViewItem, { type: 'header' }>, signal: AbortSignal) => Promise<boolean>;
+    onImportHistory?: (item: Extract<SessionListViewItem, { type: 'header' }>) => Promise<void>;
     onDeleteWorkspace?: (item: Extract<SessionListViewItem, { type: 'header' }>) => void | Promise<void>;
     collapsed: boolean;
     onToggleCollapse: () => void;
@@ -192,6 +194,18 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
     const [isRowHovered, setIsRowHovered] = React.useState(false);
     const [isActionsHovered, setIsActionsHovered] = React.useState(false);
     const [menuOpen, setMenuOpen] = React.useState(false);
+    const [historyGroup, setHistoryGroup] = React.useState<string | null>(null);
+    const { hasHistory, onImportHistory } = props;
+    React.useEffect(() => {
+        setHistoryGroup(null);
+        if (!menuOpen || !hasHistory || !onImportHistory || !item.groupKey) return;
+        const controller = new AbortController();
+        void hasHistory(item, controller.signal).then(available => {
+            if (available && !controller.signal.aborted) setHistoryGroup(item.groupKey ?? null);
+        }).catch(() => { /* No readable history on this machine. */ });
+        return () => controller.abort();
+    }, [menuOpen, item, hasHistory, onImportHistory]);
+    const canImportHistory = menuOpen && !!historyGroup && historyGroup === item.groupKey;
     const isWeb = Platform.OS === 'web';
     const showHoverActions = !isWeb || isRowHovered || isActionsHovered || menuOpen;
     const showChevron = !isWeb || collapsed || showHoverActions;
@@ -270,6 +284,13 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
                 icon: <Icon name="arrow-clockwise" size={16} color={actionIconColor} />,
             });
         }
+        if (canImportHistory) {
+            items.push({
+                id: 'import-history',
+                title: t('sessionsList.importHistory'),
+                icon: <Icon name="download" size={16} color={actionIconColor} />,
+            });
+        }
         if (canStopAll) {
             items.push({
                 id: 'stop-all',
@@ -291,6 +312,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         canSetColor,
         canSetIcon,
         canStopAll,
+        canImportHistory,
         customColorPickerLoading,
         customColors,
         props.onMoveUp,
@@ -349,6 +371,8 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
             props.onMoveDown?.();
         } else if (itemId === 'reset') {
             onResetWorkspaceName(workspaceKey);
+        } else if (itemId === 'import-history') {
+            await onImportHistory?.(item);
         } else if (itemId === 'stop-all') {
             await props.onStopAllSessions?.(item);
         } else if (itemId === 'delete-workspace') {
@@ -372,6 +396,7 @@ export const ProjectGroupHeader = React.memo(function ProjectGroupHeader(props: 
         props.onMoveUp,
         props.onMoveDown,
         props.onStopAllSessions,
+        onImportHistory,
         props.onDeleteWorkspace,
     ]);
 

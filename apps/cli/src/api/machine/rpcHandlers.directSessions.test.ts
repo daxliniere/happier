@@ -13,6 +13,7 @@ import type { RpcHandlerRegistrar } from '@/api/rpc/types';
 const readCredentialsMock = vi.fn();
 const fetchSessionByIdMock = vi.fn();
 const commitSessionStoredMessageMock = vi.fn();
+const patchSessionMetadataMock = vi.fn();
 const updateSessionMetadataWithRetryMock = vi.fn();
 
 vi.mock('@/configuration', () => ({
@@ -35,6 +36,7 @@ vi.mock('@/session/transport/http/sessionsHttp', async () => {
     ...actual,
     fetchSessionById: (...args: unknown[]) => fetchSessionByIdMock(...args),
     commitSessionStoredMessage: (...args: unknown[]) => commitSessionStoredMessageMock(...args),
+    patchSessionMetadata: (...args: unknown[]) => patchSessionMetadataMock(...args),
   };
 });
 
@@ -339,7 +341,7 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     }
   });
 
-  it('converts a direct session to persisted mode by importing transcript, then respawning before flipping persisted metadata', async () => {
+  it.each(['takeover', 'history'] as const)('persists a direct transcript in %s mode', async (mode) => {
     const root = await mkdtemp(join(tmpdir(), 'happier-directSessions-rpc-persist-'));
     const configDir = join(root, '.claude');
     const sessionFile = join(configDir, 'projects', 'proj-persist', 'sess-claude-persist.jsonl');
@@ -375,7 +377,7 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
     vi.stubEnv('HAPPIER_CLAUDE_CONFIG_DIR', configDir);
 
     const metadata = {
-      path: '',
+      path: mode === 'history' ? '/project' : '',
       machineId: 'm1',
       flavor: 'claude',
       claudeSessionId: 'sess-claude-persist',
@@ -424,6 +426,60 @@ describe('registerMachineDirectSessionsRpcHandlers', () => {
 
     registerWithActionOperations({ rpcHandlerManager, spawnSession, stopSession });
 
+    if (mode === 'history') {
+      const importHistory = registered.get('daemon.directSessions.importHistory');
+      expect(importHistory).toBeDefined();
+      const input = { sessionId: 'sess_happy_persist', machineId: 'm1', path: '/project', preview: true };
+      const credentials = { token: 'token-direct', encryption: { type: 'legacy', secret: new Uint8Array([1, 2, 3]) } };
+      const record = { id: input.sessionId, metadataVersion: 1, encryptionMode: 'plain', metadata: JSON.stringify(metadata) };
+      readCredentialsMock.mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials);
+      fetchSessionByIdMock.mockResolvedValueOnce({ ...record, share: { accessLevel: 'view' } })
+        .mockResolvedValueOnce({ ...record, active: true });
+      expect(await importHistory!(input)).toMatchObject({ ok: true });
+      expect(await importHistory!(input)).toMatchObject({ ok: false });
+      expect(await importHistory!({ ...input, preview: false })).toMatchObject({ ok: false });
+      await writeFile(sessionFile, '', 'utf8');
+      readCredentialsMock.mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials);
+      fetchSessionByIdMock.mockResolvedValueOnce(record).mockResolvedValueOnce(record);
+      expect(await importHistory!(input)).toMatchObject({ ok: false });
+      expect(await importHistory!({ ...input, preview: false })).toMatchObject({ ok: false });
+      await writeFile(sessionFile, [
+        jsonlLine({ type: 'user', uuid: 'u1', timestamp: '2026-09-01T10:00:00.000Z', message: { content: 'hello' } }),
+        jsonlLine({ type: 'assistant', uuid: 'a1', timestamp: '2026-09-01T10:00:05.000Z', message: { model: 'm', content: [] } }),
+        jsonlLine({ type: 'file-history-snapshot', messageId: 'a1' }),
+      ].join(''), 'utf8');
+      readCredentialsMock.mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials).mockResolvedValueOnce(credentials);
+      fetchSessionByIdMock.mockResolvedValueOnce(record).mockResolvedValueOnce(record).mockResolvedValueOnce(record);
+      expect(await importHistory!({ ...input, preview: false, path: '/other' })).toMatchObject({ ok: false });
+      expect(await importHistory!(input)).toMatchObject({ ok: true, converted: false });
+      expect(commitSessionStoredMessageMock).not.toHaveBeenCalled();
+      expect(updateSessionMetadataWithRetryMock).not.toHaveBeenCalled();
+      patchSessionMetadataMock.mockImplementationOnce(async ({ ciphertext }) => {
+        fetchSessionByIdMock.mockResolvedValueOnce({ ...record, metadataVersion: 2, metadata: ciphertext });
+        throw new Error('lost acknowledgement');
+      });
+      const [first, conflicting] = await Promise.all([
+        importHistory!({ ...input, preview: false, requestId: 'first' }),
+        importHistory!({ ...input, preview: false, requestId: 'second', path: '/other' }),
+      ]);
+      expect(first).toEqual({ ok: true, converted: true });
+      expect(conflicting).toMatchObject({ ok: false });
+      expect(commitSessionStoredMessageMock).not.toHaveBeenCalled();
+      expect(patchSessionMetadataMock).toHaveBeenCalledTimes(1);
+      const patch = patchSessionMetadataMock.mock.calls[0]![0];
+      expect(patch.expectedVersion).toBe(1);
+      expect(patch.historyMessages).toHaveLength(2);
+      expect(patch.historyMessages.map((message: { createdAt?: number }) => message.createdAt)).toEqual([
+        Date.parse('2026-09-01T10:00:00.000Z'), Date.parse('2026-09-01T10:00:05.000Z'),
+      ]);
+      expect(spawnSession).not.toHaveBeenCalled();
+      expect(stopSession).not.toHaveBeenCalled();
+      const converted = JSON.parse(patch.ciphertext);
+      expect(converted.directSessionV1).toBeUndefined();
+      expect(converted.path).toBe('/project');
+      expect(converted.externalHistoryImportV1.remoteSessionId).toBe('sess-claude-persist');
+      return;
+    }
     const handler = registered.get(RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER_PERSIST);
     expect(handler).toBeDefined();
 

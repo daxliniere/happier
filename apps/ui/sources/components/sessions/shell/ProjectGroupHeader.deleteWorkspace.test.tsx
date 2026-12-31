@@ -50,6 +50,30 @@ describe('ProjectGroupHeader delete workspace action', () => {
         standardCleanup();
     });
 
+    it.each(['active', 'inactive'] as const)('shows history import only after finding readable history in %s', async (section) => {
+        const { ProjectGroupHeader } = await import('./ProjectGroupHeader');
+        const item = { ...createProjectHeader(), section };
+        const onImportHistory = vi.fn();
+        const hasHistory = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+        const screen = await renderScreen(
+            <ProjectGroupHeader item={item} hasMultipleMachines={false}
+                onRenameWorkspace={vi.fn()} onResetWorkspaceName={vi.fn()} onCreateSession={vi.fn()}
+                hasHistory={hasHistory} onImportHistory={onImportHistory}
+                collapsed onToggleCollapse={vi.fn()} headerTestId="project-header" />,
+        );
+        const menu = () => screen.root.find((node) => String(node.type) === 'DropdownMenu').props;
+        const visible = () => menu().items.some((entry: { id: string }) => entry.id === 'import-history');
+        expect(hasHistory).not.toHaveBeenCalled();
+        await act(async () => { menu().onOpenChange(true); });
+        expect(visible()).toBe(false);
+        await act(async () => { menu().onOpenChange(false); });
+        await act(async () => { menu().onOpenChange(true); });
+        expect(visible()).toBe(true);
+        await act(async () => { await menu().onSelect('import-history'); });
+        expect(onImportHistory).toHaveBeenCalledWith(item);
+        await screen.unmount();
+    });
+
     it('exposes Delete workspace in the workspace menu and forwards the header', async () => {
         const { ProjectGroupHeader } = await import('./ProjectGroupHeader');
         const item = createProjectHeader();

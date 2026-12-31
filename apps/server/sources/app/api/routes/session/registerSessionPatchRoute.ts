@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SessionMessageRoleSchema, SessionStoredMessageContentSchema } from "@happier-dev/protocol";
 
 import { buildUpdateSessionUpdate, eventRouter } from "@/app/events/eventRouter";
 import { patchSession } from "@/app/session/sessionWriteService";
@@ -11,6 +12,16 @@ export function registerSessionPatchRoute(app: Fastify) {
         schema: {
             params: z.object({ sessionId: z.string() }),
             body: z.object({
+                historyImport: z.object({
+                    ciphertext: z.string().min(1),
+                    expectedVersion: z.number().int().nonnegative(),
+                    messages: z.array(z.object({
+                        localId: z.string().startsWith("direct-import:v1:"),
+                        content: SessionStoredMessageContentSchema,
+                        messageRole: SessionMessageRoleSchema.optional(),
+                        createdAt: z.number().int().positive().optional(),
+                    })).min(1),
+                }).optional(),
                 metadata: z.object({
                     ciphertext: z.string(),
                     expectedVersion: z.number().int().min(0),
@@ -43,11 +54,13 @@ export function registerSessionPatchRoute(app: Fastify) {
     }, async (request, reply) => {
         const userId = request.userId;
         const { sessionId } = request.params;
-        const { metadata, agentState } = request.body;
+        const { metadata, agentState, historyImport } = request.body;
+        if (historyImport && (metadata || agentState)) return reply.code(400).send({ error: "Invalid parameters" });
 
         const result = await patchSession({
             actorUserId: userId,
             sessionId,
+            ...(historyImport ? { historyImport } : {}),
             metadata: metadata ? { ciphertext: metadata.ciphertext, expectedVersion: metadata.expectedVersion } : undefined,
             agentState: agentState ? { ciphertext: agentState.ciphertext, expectedVersion: agentState.expectedVersion } : undefined,
         });

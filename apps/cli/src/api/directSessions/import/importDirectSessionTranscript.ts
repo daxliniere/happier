@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
 
-import type { SessionStoredMessageContent } from '@happier-dev/protocol';
+import { projectSessionMetadataForWire, type SessionStoredMessageContent } from '@happier-dev/protocol';
 
 import type { Credentials } from '@/persistence';
 import type { RawSessionRecord } from '@/session/transport/http/sessionsHttp';
-import { commitSessionStoredMessage } from '@/session/transport/http/sessionsHttp';
+import { commitSessionStoredMessage, fetchSessionById, patchSessionMetadata, type SessionHistoryMessage } from '@/session/transport/http/sessionsHttp';
+import { isPermanentRequestStatus, readHttpStatus } from '@/api/client/httpStatusError';
 import {
   encryptStoredSessionPayload,
   resolveSessionEncryptionContextFromCredentials,
@@ -110,6 +111,7 @@ export async function importDirectSessionTranscript(params: Readonly<{
   credentials: Credentials;
   sessionId: string;
   workingDirectory?: string;
+  conversion?: Readonly<{ metadata: Record<string, unknown>; onCommit: () => void }>;
   signal?: AbortSignal;
   onProgress?: (progress: Readonly<{ importedCount: number; totalCount: number }>) => void;
 }>): Promise<Readonly<{ importedCount: number }>> {
@@ -120,13 +122,16 @@ export async function importDirectSessionTranscript(params: Readonly<{
     ? params.workingDirectory.trim()
     : params.linked.sessionPath;
 
-  for (const item of items) {
+  const messages: SessionHistoryMessage[] = [];
+  const rollback: Array<() => Promise<void>> = [];
+  const prepareMessage = async (item: DirectTranscriptRawMessageV1): Promise<SessionHistoryMessage> => {
     params.signal?.throwIfAborted();
     const raw = await adoptDirectSessionMediaForImport({
       raw: item.raw,
       sessionId: params.sessionId,
       messageLocalId: item.localId ?? item.id,
       workingDirectory,
+      onAdopt: params.conversion ? cleanup => rollback.push(cleanup) : undefined,
     });
     params.signal?.throwIfAborted();
     const content = buildStoredMessageContent({
@@ -135,9 +140,7 @@ export async function importDirectSessionTranscript(params: Readonly<{
       raw,
     });
 
-    await commitSessionStoredMessage({
-      token: params.credentials.token,
-      sessionId: params.sessionId,
+    return {
       content,
       messageRole: item.messageRole ?? undefined,
       localId: makeImportLocalId({
@@ -145,11 +148,51 @@ export async function importDirectSessionTranscript(params: Readonly<{
         remoteSessionId: params.linked.remoteSessionId,
         directItemId: item.id,
       }),
-    });
-    importedCount += 1;
-    params.onProgress?.({ importedCount, totalCount: items.length });
-  }
+    };
+  };
 
-  params.signal?.throwIfAborted();
-  return { importedCount };
+  const address = { token: params.credentials.token, sessionId: params.sessionId };
+  let safeToRollback = true;
+  try {
+    for (const item of items) {
+      const message = await prepareMessage(item);
+      // Bulk history keeps its own dates, so old sessions do not look freshly active.
+      if (params.conversion) messages.push({ ...message, ...(item.createdAtMs > 0 ? { createdAt: item.createdAtMs } : {}) });
+      else await commitSessionStoredMessage({ ...address, ...message });
+      importedCount += 1;
+      params.onProgress?.({ importedCount, totalCount: items.length });
+    }
+    params.signal?.throwIfAborted();
+    if (params.conversion && messages.length) {
+      const rawSession = params.linked.rawSession;
+      const ciphertext = encryptStoredSessionPayload({
+        mode: resolveSessionStoredContentEncryptionMode(rawSession),
+        ctx: resolveSessionEncryptionContextFromCredentials(params.credentials, rawSession),
+        payload: projectSessionMetadataForWire(params.conversion.metadata),
+      });
+      params.conversion.onCommit();
+      const expectedVersion = rawSession.metadataVersion;
+      safeToRollback = false;
+      const result = await patchSessionMetadata({ ...address, ciphertext, expectedVersion, historyMessages: messages })
+        .catch(async error => {
+          if (isPermanentRequestStatus(readHttpStatus(error))) {
+            safeToRollback = true;
+            throw error;
+          }
+          // A missing acknowledgement is not proof of a rollback. Never remove
+          // attachments that may already be referenced by committed messages.
+          const current = await fetchSessionById(address).catch(() => null);
+          if (current?.metadataVersion === expectedVersion + 1 && current.metadata === ciphertext) return { success: true as const };
+          throw error;
+        });
+      if (!result.success) {
+        safeToRollback = true;
+        throw new Error('direct_session_link_changed');
+      }
+    }
+    return { importedCount };
+  } catch (error) {
+    if (safeToRollback) await Promise.allSettled(rollback.map(cleanup => cleanup()));
+    throw error;
+  }
 }

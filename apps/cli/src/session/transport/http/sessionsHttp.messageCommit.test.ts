@@ -13,6 +13,20 @@ describe('sessionControl.sessionsHttp message commits', () => {
     vi.resetModules();
   });
 
+  it('never sends separately applicable metadata when a server rejects the history batch', async () => {
+    process.env.HAPPIER_SERVER_URL = 'http://server.example.test';
+    const { patchSessionMetadata } = await import('./sessionsHttp');
+    const patch = vi.spyOn(axios, 'patch').mockResolvedValueOnce({ status: 400, data: { error: 'Invalid parameters' } });
+    const historyMessages = [{ localId: 'direct-import:v1:a', content: { t: 'encrypted' as const, c: 'message' } }];
+    await expect(patchSessionMetadata({
+      token: 'token', sessionId: 'session', ciphertext: 'converted', expectedVersion: 1, historyMessages,
+    })).rejects.toThrow();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0]?.[1]).toEqual({
+      historyImport: { ciphertext: 'converted', expectedVersion: 1, messages: historyMessages },
+    });
+  });
+
   it('posts plaintext stored content for commitSessionStoredMessage', async () => {
     process.env.HAPPIER_SERVER_URL = 'http://server.example.test';
     vi.resetModules();

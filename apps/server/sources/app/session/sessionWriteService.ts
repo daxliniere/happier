@@ -2138,9 +2138,64 @@ export type PatchSessionResult =
         };
       };
 
+type HistoryImport = Readonly<{
+    ciphertext: string;
+    expectedVersion: number;
+    messages: ReadonlyArray<{ localId: string; content: PrismaJson.SessionMessageContent; messageRole?: SessionMessageRole; createdAt?: number }>;
+}>;
+
+// Historical rows are not new activity. Publish the entire transcript with the
+// new storage mode, preserving the previous read state and activity timestamp.
+async function commitHistoryImport(tx: Tx, actorUserId: string, sessionId: string, history: HistoryImport): Promise<PatchSessionResult> {
+    const access = await ensureSessionOwnerAccessInTx(tx, { actorUserId, sessionId });
+    if (!access.ok) return { ok: false, error: access.error };
+    const session = await tx.session.findUnique({
+        where: { id: sessionId }, select: { seq: true, lastViewedSessionSeq: true },
+    });
+    if (!session) return { ok: false, error: "session-not-found" };
+    const existing = await tx.sessionMessage.findMany({
+        where: { sessionId, localId: { startsWith: "direct-import:v1:" } }, select: { localId: true },
+    });
+    const seen = new Set(existing.map(row => row.localId));
+    const rows: Prisma.SessionMessageCreateManyInput[] = [];
+    const policy = readEncryptionFeatureEnv(process.env).storagePolicy;
+    for (const item of history.messages) {
+        const content = normalizeSessionMessageContentForStorage(item.content);
+        if (!content || !isStoredContentKindAllowedForSessionByStoragePolicy(policy, access.sessionEncryptionMode, content.t)) {
+            return { ok: false, error: "invalid-params" };
+        }
+        if (seen.has(item.localId)) continue;
+        seen.add(item.localId);
+        const { messageRole } = resolveSessionMessageRole({
+            content, suppliedRole: item.messageRole,
+            telemetry: { sessionId, storageMode: access.sessionEncryptionMode, source: "session-message" },
+        });
+        rows.push({
+            sessionId, seq: session.seq + rows.length + 1, content, localId: item.localId, messageRole,
+            ...(item.createdAt ? { createdAt: new Date(Math.min(item.createdAt, Date.now())) } : {}),
+        });
+    }
+    const seq = session.seq + rows.length;
+    const cas = await applySessionMetadataVersionCasInTx({
+        tx, sessionId, expectedVersion: history.expectedVersion, metadataCiphertext: history.ciphertext,
+        additionalWhere: { accountId: actorUserId, active: false, thinking: false, archivedAt: null, seq: session.seq },
+        additionalData: { seq, ...((session.lastViewedSessionSeq ?? 0) >= session.seq ? { lastViewedSessionSeq: seq } : {}) },
+    });
+    if (!cas.ok) {
+        if (cas.error === "version-mismatch" && cas.current) {
+            return { ok: false, error: "version-mismatch", current: { metadata: { version: cas.current.version, value: cas.current.metadata } } };
+        }
+        return { ok: false, error: cas.error === "session-not-found" ? "session-not-found" : "forbidden" };
+    }
+    if (rows.length) await tx.sessionMessage.createMany({ data: rows });
+    const participantCursors = await markSessionParticipantsChanged({ tx, sessionId, hint: { lastMessageSeq: seq } });
+    return { ok: true, participantCursors, metadata: { version: cas.version, value: cas.metadata } };
+}
+
 export async function patchSession(params: {
     actorUserId: string;
     sessionId: string;
+    historyImport?: HistoryImport;
     metadata?: { ciphertext: string; expectedVersion: number };
     agentState?: { ciphertext: string | null; expectedVersion: number };
 }): Promise<PatchSessionResult> {
@@ -2151,6 +2206,15 @@ export async function patchSession(params: {
 
     if (!sessionId || !actorUserId) {
         return { ok: false, error: "invalid-params" };
+    }
+    if (params.historyImport) {
+        const history = params.historyImport;
+        if (metadata || agentState || !history.messages.length) return { ok: false, error: "invalid-params" };
+        try {
+            return await inTx(tx => commitHistoryImport(tx, actorUserId, sessionId, history));
+        } catch {
+            return { ok: false, error: "internal" };
+        }
     }
     if (!metadata && !agentState) {
         return { ok: false, error: "invalid-params" };

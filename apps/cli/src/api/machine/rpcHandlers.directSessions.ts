@@ -2,6 +2,7 @@ import type { DirectSessionTakeoverRequest, DirectSessionTakeoverPersistRequest 
 import { RPC_METHODS } from '@happier-dev/protocol/rpc';
 import {
   DIRECT_SESSION_TAKEOVER_ACTION_IDS,
+  DirectSessionHistoryImportRequestSchema,
   DirectSessionAttachRequestSchema,
   DirectSessionCandidateDeleteRequestSchema,
   DirectSessionDetachRequestSchema,
@@ -39,6 +40,7 @@ import type { ActionOperationRunner } from '@/daemon/actionOperations/actionOper
 import type { ActionOperationAccessScope } from '@/daemon/actionOperations/actionOperationTypes';
 
 import { importDirectSessionTranscript } from '@/api/directSessions/import/importDirectSessionTranscript';
+import { loadDirectSessionTranscriptItems } from '@/api/directSessions/import/loadDirectSessionTranscriptItems';
 import { createManagedDirectSessionFollowLease } from '@/api/directSessions/backgroundFollow/createManagedDirectSessionFollowLease';
 import { updateSessionMetadataWithDirectSessionFollowPolicy } from '@/api/directSessions/backgroundFollow/directSessionBackgroundFollowMetadata';
 import { createDirectSessionFollowLeaseManager } from '@/api/directSessions/leases/createDirectSessionFollowLeaseManager';
@@ -605,10 +607,7 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
     }
   });
 
-  // Direct and persisted takeover share admission, source/auth resolution and writer ownership.
-  const prepareTakeover = async (request: DirectSessionTakeoverRequest, transcriptStorage: 'direct' | 'persisted', control: DirectSessionImportControl) => {
-    control.signal.throwIfAborted();
-    if (!params.spawnSession || !params.stopSession) return err('provider_unavailable', 'takeover_not_supported');
+  const loadSource = async (request: DirectSessionTakeoverRequest) => {
     const credentials = await readCredentials().catch(() => null);
     if (!credentials) return err('provider_unavailable', 'not_authenticated');
     const loaded = await loadLinkedDirectSession({ credentials, sessionId: request.sessionId, machineId: request.machineId });
@@ -616,6 +615,44 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
     const source = validateDirectMachineSource({ providerId: loaded.session.providerId, source: loaded.session.source, env: process.env });
     if (!source.ok) return err('invalid_request', source.error);
     const linked = { ...loaded.session, source: source.source };
+    return { ok: true as const, linked, credentials };
+  };
+
+  const prepareHistory = async (request: DirectSessionTakeoverRequest, path: string) => {
+    const loaded = await loadSource(request);
+    if (!loaded.ok) return loaded;
+    const { linked } = loaded;
+    if (linked.rawSession.share || linked.rawSession.active || linked.rawSession.thinking) {
+      return err('invalid_request', 'direct_session_shared_or_running');
+    }
+    if (linked.sessionPath !== path || linked.source.kind === 'acpSessionList' || linked.rawSession.archivedAt != null) {
+      return err('invalid_request', 'direct_session_project_changed');
+    }
+    const markers = await listSessionMarkers();
+    if (markers.some(m => m.happySessionId === request.sessionId && m.pid > 0 && isPidAlive(m.pid))
+        || findTrustedDirectSessionOwner({ markers, providerId: linked.providerId, remoteSessionId: linked.remoteSessionId, isPidAlive })) {
+      return err('invalid_request', 'direct_session_running');
+    }
+    const provider = await getDirectSessionProviderOps(linked.providerId);
+    const input = { source: linked.source, remoteSessionId: linked.remoteSessionId };
+    const readPage = provider.pageTranscript;
+    if (!readPage || (await provider.getActivity?.(input))?.isRunning) {
+      return err('provider_unavailable', 'direct_session_not_idle_or_readable');
+    }
+    return { ...loaded, alreadyRunning: false as const, spawnOptions: null, readPreview: () =>
+      loadDirectSessionTranscriptItems({
+        preview: true,
+        readPage: cursor => readPage({ ...input, cursor, direction: 'older', maxBytes: resolveDefaultMaxBytes(), maxItems: resolveDefaultMaxItems() }),
+      }) };
+  };
+
+  // Direct and persisted takeover share admission, source/auth resolution and writer ownership.
+  const prepareTakeover = async (request: DirectSessionTakeoverRequest, transcriptStorage: 'direct' | 'persisted', control: DirectSessionImportControl) => {
+    control.signal.throwIfAborted();
+    if (!params.spawnSession || !params.stopSession) return err('provider_unavailable', 'takeover_not_supported');
+    const loaded = await loadSource(request);
+    if (!loaded.ok) return loaded;
+    const { linked, credentials } = loaded;
     const trustedOwner = findTrustedDirectSessionOwner({
       markers: await listSessionMarkers().catch(() => []),
       providerId: linked.providerId, remoteSessionId: linked.remoteSessionId, isPidAlive,
@@ -644,38 +681,54 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
     const result = await params.spawnSession!(prepared.spawnOptions);
     return result.type === 'success' ? { ok: true } : err('internal_error', result.type === 'error' ? result.errorMessage : 'directory_approval_required');
   };
-  const executePersistedTakeover = async (request: DirectSessionTakeoverPersistRequest, control: DirectSessionImportControl): Promise<DirectSessionTakeoverPersistResponse> => {
-    const prepared = await prepareTakeover(request, 'persisted', control);
+  const executePersistedTakeover = async (request: DirectSessionTakeoverPersistRequest, control: DirectSessionImportControl, historyPath?: string): Promise<DirectSessionTakeoverPersistResponse> => {
+    const prepared = historyPath
+      ? await prepareHistory(request, historyPath)
+      : await prepareTakeover(request, 'persisted', control);
     if (!prepared.ok) return prepared;
     if (prepared.alreadyRunning) return { ok: true };
     const { linked, credentials, spawnOptions: directSpawnOptions } = prepared;
+    const convertedMetadata = (current: Record<string, unknown>) => {
+      const next = { ...current };
+      delete next.directSessionV1;
+      if (directSpawnOptions && (typeof next.path !== 'string' || !next.path.trim())) {
+        next.path = directSpawnOptions.directory;
+      }
+      next.externalHistoryImportV1 = {
+        v: 1, providerId: linked.providerId, remoteSessionId: linked.remoteSessionId,
+        importedAtMs: Date.now(), source: linked.source,
+      };
+      return next;
+    };
     control.signal.throwIfAborted();
     control.update({ phase: 'reading' });
     try {
-      await importDirectSessionTranscript({
+      const result = await importDirectSessionTranscript({
         linked,
         credentials,
         sessionId: request.sessionId,
-        workingDirectory: directSpawnOptions.directory,
+        workingDirectory: directSpawnOptions?.directory ?? historyPath,
+        conversion: historyPath ? {
+          metadata: convertedMetadata(linked.metadata),
+          onCommit: () => control.update({ phase: 'converting' }),
+        } : undefined,
         signal: control.signal,
         onProgress: (progress) => control.update({ phase: 'importing', ...progress }),
       });
+      if (historyPath) return result.importedCount === 0
+        ? err('invalid_request', 'direct_session_empty')
+        : { ok: true, converted: true };
     } catch (error) {
       if (control.signal.aborted && error instanceof Error && error.name === 'AbortError') throw error;
       return err('internal_error', 'direct_session_import_failed') satisfies DirectSessionTakeoverPersistResponse;
     }
 
-    control.update({ phase: 'starting' });
-    const persistedSpawnOptions: SpawnSessionOptions = {
-      ...directSpawnOptions,
-      transcriptStorage: 'persisted',
-    };
-    const spawnResult = await params.spawnSession!(persistedSpawnOptions);
-    if (spawnResult.type !== 'success') {
-      return err(
-        'internal_error',
-        spawnResult.type === 'error' ? spawnResult.errorMessage : 'directory_approval_required',
-      ) satisfies DirectSessionTakeoverPersistResponse;
+    if (directSpawnOptions) {
+      control.update({ phase: 'starting' });
+      const spawnResult = await params.spawnSession!({ ...directSpawnOptions, transcriptStorage: 'persisted' });
+      if (spawnResult.type !== 'success') {
+        return err('internal_error', spawnResult.type === 'error' ? spawnResult.errorMessage : 'directory_approval_required');
+      }
     }
 
     control.update({ phase: 'converting' });
@@ -684,27 +737,13 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
       credentials,
       sessionId: request.sessionId,
       rawSession: linked.rawSession,
-      updater: (current) => {
-        const next: Record<string, unknown> = { ...current };
-        delete next.directSessionV1;
-        if (typeof next.path !== 'string' || !next.path.trim()) {
-          next.path = directSpawnOptions.directory;
-        }
-        next.externalHistoryImportV1 = {
-          v: 1,
-          providerId: linked.providerId,
-          remoteSessionId: linked.remoteSessionId,
-          importedAtMs: Date.now(),
-          source: linked.source,
-        };
-        return next;
-      },
+      updater: convertedMetadata,
     });
 
     return { ok: true, converted: true } satisfies DirectSessionTakeoverPersistResponse;
   };
 
-  const startTakeover = async (raw: unknown, mode: 'direct' | 'persisted') => {
+  const startTakeover = async (raw: unknown, mode: 'direct' | 'persisted', historyPath?: string) => {
     const parsed = (mode === 'persisted' ? DirectSessionTakeoverPersistRequestSchema : DirectSessionTakeoverRequestSchema).safeParse(raw);
     if (!parsed.success) return err('invalid_request');
     const runtime = params.actionOperations;
@@ -714,11 +753,12 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
     if (scope.machineId !== request.machineId) return err('invalid_request', 'direct_session_machine_mismatch');
     const started = runtime.runner.startHistorical<DirectSessionTakeoverPersistResponse>({
       request: {
-        actionId: DIRECT_SESSION_TAKEOVER_ACTION_IDS[mode],
+        actionId: historyPath ? 'session.direct.import_history' : DIRECT_SESSION_TAKEOVER_ACTION_IDS[mode],
         input: request, requestId: request.requestId, scope: { sessionId: request.sessionId },
       },
       scope, scopeSessionId: request.sessionId,
       exclusiveKey: JSON.stringify(['direct-session-takeover', request.sessionId]),
+      requireMatchingInputForJoin: Boolean(historyPath),
       title: mode === 'persisted' ? 'Import session history' : 'Take over session',
       cancellation: mode === 'persisted' ? 'supported' : 'unsupported',
       execute: async ({ signal, update }) => {
@@ -738,7 +778,7 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
           },
         };
         control.update({ phase: 'preparing' });
-        return await (mode === 'persisted' ? executePersistedTakeover(request, control) : executeDirectTakeover(request, control));
+        return await (mode === 'persisted' ? executePersistedTakeover(request, control, historyPath) : executeDirectTakeover(request, control));
       },
       projectResult: (result) => result.ok
         ? { ok: true, result }
@@ -746,8 +786,8 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
     });
     return started.kind === 'started' ? { ok: true as const, started } : err('invalid_request', mode === 'persisted' ? 'direct_session_takeover_in_progress' : 'direct_session_import_in_progress');
   };
-  const completeTakeover = async (raw: unknown, mode: 'direct' | 'persisted') => {
-    const admission = await startTakeover(raw, mode);
+  const completeTakeover = async (raw: unknown, mode: 'direct' | 'persisted', historyPath?: string) => {
+    const admission = await startTakeover(raw, mode, historyPath);
     if (!admission.ok) return admission;
     try {
       return await admission.started.completion;
@@ -755,6 +795,23 @@ export function registerMachineDirectSessionsRpcHandlers(params: Readonly<{
       return err('internal_error', error instanceof Error && error.name === 'AbortError' ? 'direct_session_import_cancelled' : 'direct_session_takeover_failed');
     }
   };
+  rpcHandlerManager.registerHandler(RPC_METHODS.DAEMON_DIRECT_SESSION_IMPORT_HISTORY, async (raw: unknown) => {
+    const parsed = DirectSessionHistoryImportRequestSchema.safeParse(raw);
+    if (!parsed.success) return err('invalid_request');
+    const request = parsed.data;
+    if (!request.preview) return completeTakeover(request, 'persisted', request.path);
+    if (!params.actionOperations || (await params.actionOperations.getScope()).machineId !== request.machineId) {
+      return err('invalid_request', 'direct_session_machine_mismatch');
+    }
+    try {
+      const prepared = await prepareHistory(request, request.path);
+      if (!prepared.ok) return prepared;
+      const items = await prepared.readPreview();
+      return items.length ? { ok: true, converted: false } : err('invalid_request', 'direct_session_empty');
+    } catch {
+      return err('provider_unavailable', 'direct_session_unreadable');
+    }
+  });
   // Released synchronous methods wait on the same owner used by asynchronous start.
   rpcHandlerManager.registerHandler(RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER, async (raw: unknown) => completeTakeover(raw, 'direct'));
   rpcHandlerManager.registerHandler(RPC_METHODS.DAEMON_DIRECT_SESSION_TAKEOVER_PERSIST, async (raw: unknown) => completeTakeover(raw, 'persisted'));

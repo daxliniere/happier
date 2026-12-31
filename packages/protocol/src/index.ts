@@ -2668,6 +2668,8 @@ export {
   DirectTranscriptTruncationReasonSchema,
   resolveDirectTranscriptContinuation,
   DIRECT_SESSION_TAKEOVER_ACTION_IDS,
+  DirectSessionHistoryImportRequestSchema,
+  type DirectSessionHistoryImportRequest,
   DirectSessionTakeoverRequestSchema,
   DirectSessionTakeoverResponseSchema,
   DirectSessionTakeoverPersistRequestSchema,

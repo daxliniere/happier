@@ -15,6 +15,7 @@ export type DirectTranscriptImportPage = Readonly<{
 export async function loadDirectSessionTranscriptItems(params: Readonly<{
   readPage: (cursor: string | undefined) => Promise<DirectTranscriptImportPage>;
   maxPages?: number;
+  preview?: boolean;
   signal?: AbortSignal;
 }>): Promise<DirectTranscriptRawMessageV1[]> {
   const pages: DirectTranscriptRawMessageV1[][] = [];
@@ -34,6 +35,7 @@ export async function loadDirectSessionTranscriptItems(params: Readonly<{
     }
 
     if (page.items.length > 0) {
+      if (params.preview) return page.items.slice(-1);
       pages.push(page.items.slice());
     }
     if (!page.hasMore) {

@@ -143,6 +143,7 @@ export function createActionOperationRunner(params: Readonly<{
     cancellation: 'unsupported' | 'supported';
     scopeSessionId?: string | null;
     exclusiveKey?: string;
+    requireMatchingInputForJoin?: boolean;
     domainRef?: ActionOperationDomainRefV1;
     execute: (context: Readonly<{
       signal: AbortSignal;
@@ -171,7 +172,7 @@ export function createActionOperationRunner(params: Readonly<{
       const sameResource = active && input.exclusiveKey !== undefined && task.exclusiveKey === input.exclusiveKey;
       if (existingId !== correlatedOperationId && !sameResource) continue;
       if (task.actionId !== input.request.actionId) return { kind: 'conflict' };
-      if (existingId === correlatedOperationId && (!isDeepStrictEqual(task.request.input, input.request.input)
+      if ((existingId === correlatedOperationId || input.requireMatchingInputForJoin) && (!isDeepStrictEqual(task.request.input, input.request.input)
         || !isDeepStrictEqual(task.request.scope, input.request.scope))) return { kind: 'conflict' };
       // A scoped action owns its receipt and completion contracts; admission
       // only joins that same action, so those private result types are unchanged.

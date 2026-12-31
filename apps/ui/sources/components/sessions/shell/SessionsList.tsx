@@ -57,6 +57,9 @@ import {
 import { SessionFolderScopeBreadcrumb } from './sessionFolderScopeBreadcrumb';
 import { DraggableSessionFolderHeaderFrame } from './DraggableSessionFolderHeaderFrame';
 import { ProjectGroupHeader } from './ProjectGroupHeader';
+import { importProjectHistory, listProjectHistoryTargets } from './projectHistoryImport';
+import { machineDirectSessionImportHistory } from '@/sync/ops/machineDirectSessions';
+import { randomUUID } from '@/platform/randomUUID';
 import { isProjectGroupCollapsed, resolveProjectCollapseKey } from './sessionListCollapsedItems';
 import { SessionListHeaderFrame } from './SessionListHeaderFrame';
 import { normalizeUpdatedSessionAnimation } from './row/updatedSessionAnimation';
@@ -1237,6 +1240,54 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
     // callback, and so a rebuilt menu, on each list refresh.
     const workspaceMembershipRef = React.useRef(props.workspaceMembershipData ?? data);
     workspaceMembershipRef.current = props.workspaceMembershipData ?? data;
+    const importingProjects = React.useRef(new Set<string>());
+    const getHistoryTargets = React.useCallback((item: Extract<SessionListViewItem, { type: 'header' }>) => {
+        if (props.storageKind === 'persisted') return [];
+        // The retained pane supplies visible rows only. Read its full server list at menu time
+        // so hiding the inactive section does not silently exclude those project sessions.
+        const serverId = item.workspaceScopeHint?.serverId ?? item.serverId;
+        const state = storage.getState();
+        const source = serverId && (serverId === selection.activeServerId
+            ? state.sessionListViewData : state.sessionListViewDataByServerId[serverId]);
+        return listProjectHistoryTargets(source || workspaceMembershipRef.current, item, state.settings.sessionListGroupGitWorktreesV1);
+    }, [props.storageKind, selection.activeServerId]);
+    const hasProjectHistory = React.useCallback(async (item: Extract<SessionListViewItem, { type: 'header' }>, signal: AbortSignal) => {
+        if (!item.groupKey || importingProjects.current.has(item.groupKey)) return false;
+        for (const { serverId, ...target } of getHistoryTargets(item)) {
+            if (signal.aborted) return false;
+            const result = await machineDirectSessionImportHistory({ ...target, preview: true }, { serverId }).catch(() => null);
+            if (result?.ok) return true;
+        }
+        return false;
+    }, [getHistoryTargets]);
+    const handleImportProjectHistory = React.useCallback(async (item: Extract<SessionListViewItem, { type: 'header' }>) => {
+        const key = item.groupKey;
+        if (!key || importingProjects.current.has(key)) return;
+        importingProjects.current.add(key);
+        const title = t('sessionsList.importHistory');
+        const project = item.workspaceLabel || item.title;
+        try {
+            const result = await importProjectHistory(
+                () => getHistoryTargets(item),
+                count => Modal.confirm(title, t('sessionsList.importHistoryConfirm', { count, project }),
+                    { confirmText: title, cancelText: t('common.cancel') }),
+                async ({ serverId, ...target }) => {
+                    const response = await machineDirectSessionImportHistory(
+                        { ...target, preview: false, requestId: randomUUID() }, { serverId },
+                    );
+                    if (!response.ok && response.errorCode !== 'invalid_request') throw new Error(response.error);
+                    return response.ok && response.converted === true;
+                },
+            );
+            if (!result) return;
+            if (result.succeeded) await sync.refreshSessions();
+            Modal.alert(title, `${project}\n\n${t('sessionsList.selectionResult', result)}`);
+        } catch {
+            Modal.alert(title, `${project}\n\n${t('errors.unknownError')}`);
+        } finally {
+            importingProjects.current.delete(key);
+        }
+    }, [getHistoryTargets]);
     const deleteWorkspaceOrganizationRef = React.useRef(deleteWorkspaceOrganization);
     deleteWorkspaceOrganizationRef.current = deleteWorkspaceOrganization;
     const handleDeleteWorkspace = React.useCallback(async (item: Extract<SessionListViewItem, { type: 'header' }>) => {
@@ -2069,6 +2120,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
                         onSetWorkspaceColor={setWorkspaceColor}
                         onSetWorkspaceIcon={setWorkspaceIcon}
                         onStopAllSessions={handleStopAllProjectSessions}
+                        hasHistory={hasProjectHistory}
+                        onImportHistory={handleImportProjectHistory}
                         onDeleteWorkspace={handleDeleteWorkspace}
                         onCreateSession={() => handleCreateSessionFromProject(item)}
                         onAddFolder={folderActionsEnabled && resolveDurableWorkspaceRefForSessionListHeader(item)
@@ -2124,6 +2177,8 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         handleDeleteSessionFolder,
         handleDeleteWorkspace,
         handleStopAllProjectSessions,
+        hasProjectHistory,
+        handleImportProjectHistory,
         handleA11yDragStart,
         handleA11yFolderHeaderTreeDropResult,
         handleFocusSessionFolder,

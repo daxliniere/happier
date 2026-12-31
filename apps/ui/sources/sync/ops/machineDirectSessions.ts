@@ -1,5 +1,9 @@
 import {
     DirectSessionLinkEnsureRequestSchema,
+    DirectSessionHistoryImportRequestSchema,
+    DirectSessionTakeoverPersistResponseSchema,
+    type DirectSessionHistoryImportRequest,
+    type DirectSessionTakeoverPersistResponse,
     DirectSessionLinkEnsureResponseSchema,
     DirectSessionCandidateDeleteRequestSchema,
     DirectSessionCandidateDeleteResponseSchema,
@@ -42,6 +46,8 @@ import { isRpcMethodNotAvailableError, isRpcMethodNotFoundError } from '@/sync/r
 import { storage } from '@/sync/domains/state/storage';
 import { resolveTerminalSpawnOptions } from '@/sync/domains/settings/terminalSettings';
 import { readReplacementAwareMachineRpcTarget } from './machineRpcTarget';
+import { getActionOperation, listActionOperations } from './actionOperations';
+import { delay } from '@/utils/timing/time';
 
 type MachineDirectSessionsOpts = Readonly<{
     serverId?: string | null;
@@ -190,6 +196,40 @@ function withTakeoverTerminalSettings(input: DirectSessionTakeoverRequest): Dire
         machineId: readReplacementAwareMachineRpcTarget(input.machineId)?.machineId ?? input.machineId,
     });
     return terminal ? { ...input, terminal } : input;
+}
+
+export async function machineDirectSessionImportHistory(
+    input: DirectSessionHistoryImportRequest,
+    opts?: MachineDirectSessionsOpts,
+): Promise<DirectSessionTakeoverPersistResponse> {
+    try {
+        return await callDirectSessionMachineRpc({
+            machineId: input.machineId,
+            method: RPC_METHODS.DAEMON_DIRECT_SESSION_IMPORT_HISTORY,
+            input,
+            requestSchema: DirectSessionHistoryImportRequestSchema,
+            responseSchema: DirectSessionTakeoverPersistResponseSchema,
+            opts,
+        });
+    } catch (error) {
+        if (input.preview || !input.requestId) throw error;
+        // A lost completion response does not stop the daemon. Recover only this
+        // request, never start a second conversion or join another user's retry.
+        const address = { machineId: input.machineId, serverId: opts?.serverId };
+        const page = await listActionOperations({ ...address, request: { sessionId: input.sessionId } });
+        const summary = page.items.find(item => item.actionId === 'session.direct.import_history'
+            && item.scope.sessionId === input.sessionId && item.requestId === input.requestId);
+        if (!summary) throw error;
+        // Even a settled list entry omits the result.
+        for (;;) {
+            const current = await getActionOperation({ ...address, operationId: summary.operationId });
+            if (current.kind !== 'found') throw error;
+            const operation = current.operation;
+            if (operation.state === 'succeeded') return DirectSessionTakeoverPersistResponseSchema.parse(operation.result);
+            if (operation.state !== 'accepted' && operation.state !== 'running') throw error;
+            await delay(2000);
+        }
+    }
 }
 
 export async function machineDirectSessionTakeover(

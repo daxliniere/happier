@@ -22,6 +22,27 @@ describe('machine direct sessions ops server-scoped routing', () => {
         storage.setState({ machines: {}, settings: { ...settingsDefaults } });
     });
 
+    it.each(['running', 'succeeded'] as const)('fetches the full result after a lost response when the summary is %s', async state => {
+        const { machineDirectSessionImportHistory } = await import('./machineDirectSessions');
+        const operation = createActionOperationFixture({
+            actionId: 'session.direct.import_history', requestId: 'request-1', state: 'succeeded',
+            settledAt: 102, cancellation: 'unsupported', result: { ok: true, converted: true },
+        });
+        const summary = createActionOperationFixture({
+            actionId: operation.actionId, requestId: operation.requestId, state,
+            ...(state === 'succeeded' ? { settledAt: 102 } : {}),
+        });
+        machineRpcWithServerScopeMock.mockRejectedValueOnce(new Error('timeout'))
+            .mockResolvedValueOnce({ items: [summary], nextCursor: null })
+            .mockResolvedValueOnce({ kind: 'found', operation });
+        await expect(machineDirectSessionImportHistory({
+            machineId: 'machine-1', sessionId: 's1', path: '/project', preview: false, requestId: 'request-1',
+        }, { serverId: 'server-a' })).resolves.toEqual({ ok: true, converted: true });
+        expect(machineRpcWithServerScopeMock).toHaveBeenLastCalledWith(expect.objectContaining({
+            serverId: 'server-a', method: 'actionOperation.get.v1', payload: { operationId: operation.operationId },
+        }));
+    });
+
     it('routes direct session candidate listing through server-scoped machine rpc', async () => {
         machineRpcWithServerScopeMock.mockResolvedValueOnce({
             ok: true,
