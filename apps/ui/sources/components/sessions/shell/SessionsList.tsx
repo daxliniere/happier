@@ -1265,10 +1265,11 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
         if (!key || importingProjects.current.has(key)) return;
         importingProjects.current.add(key);
         const title = t('sessionsList.importHistory');
+        const project = item.workspaceLabel || item.title;
         try {
             const result = await importProjectHistory(
                 () => getHistoryTargets(item),
-                count => Modal.confirm(title, t('sessionsList.importHistoryConfirm', { count, project: item.workspaceLabel || item.title }),
+                count => Modal.confirm(title, t('sessionsList.importHistoryConfirm', { count, project }),
                     { confirmText: title, cancelText: t('common.cancel') }),
                 async ({ serverId, ...target }) => {
                     const response = await machineDirectSessionImportHistory(
@@ -1280,9 +1281,9 @@ export const SessionsListContent = React.memo(function SessionsListContent(props
             );
             if (!result) return;
             if (result.succeeded) await sync.refreshSessions();
-            Modal.alert(title, t('sessionsList.selectionResult', result));
+            Modal.alert(title, `${project}\n\n${t('sessionsList.selectionResult', result)}`);
         } catch {
-            Modal.alert(title, t('errors.unknownError'));
+            Modal.alert(title, `${project}\n\n${t('errors.unknownError')}`);
         } finally {
             importingProjects.current.delete(key);
         }

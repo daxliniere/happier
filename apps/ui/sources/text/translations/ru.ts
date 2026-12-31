@@ -5733,7 +5733,7 @@ export const ru: TranslationStructure = {
     workspaceIconUploadFailed: 'Не удалось загрузить',
     workspaceIconNotFound: 'Не удалось прочитать это изображение внутри рабочего пространства.',
     stopAllSessions: 'Остановить все',
-    importHistory: 'Импортировать историю сеансов',
+    importHistory: 'Импортировать всю историю',
     importHistoryConfirm: ({ count, project }: { count: number; project: string }) => `Импортировать доступную историю прямых сеансов проекта ${project} (до ${count})? Happier сохранит сеансы без запуска агентов.`,
     stopAllSessionsConfirm: ({ count, project }: { count: number; project: string }) => `Остановить ${count} ${plural({ count, one: 'активную сессию', few: 'активные сессии', many: 'активных сессий' })} в ${project}?`,
     deleteWorkspace: "Удалить рабочую область",
