@@ -2,7 +2,7 @@ import * as React from 'react';
 import { Image, Platform, Pressable, View } from 'react-native';
 import { ActivitySpinner } from '@/components/ui/feedback/ActivitySpinner';
 
-import { SafeNativeSvgXml } from '@/components/ui/media/SafeNativeSvgXml';
+import { parseSafeNativeSvgXml, SafeNativeSvgXml } from '@/components/ui/media/SafeNativeSvgXml';
 import { Text } from '@/components/ui/text/Text';
 import { Typography } from '@/constants/Typography';
 import { t } from '@/text';
@@ -148,9 +148,12 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
     }, [imagePreviewSvgXml, imagePreviewUri]);
 
     const [undecodableImageUri, setUndecodableImageUri] = React.useState<string | null>(null);
+    // An SVG that fails validation renders as nothing, so it counts as not displayable.
+    const svgRejected = React.useMemo(() => svgXml !== null && parseSafeNativeSvgXml(svgXml) === null, [svgXml]);
     const showImage = typeof imagePreviewUri === 'string'
         && imagePreviewUri.trim().length > 0
-        && imagePreviewUri !== undecodableImageUri;
+        && imagePreviewUri !== undecodableImageUri
+        && !svgRejected;
     const showImageLoading = !showImage && imagePreviewLoading;
     const showVideo = Boolean(sessionId && videoMimeType);
     const imageFrameStyle = {
@@ -198,7 +201,7 @@ export function FileBinaryState({ theme, filePath, imagePreviewUri, imagePreview
                     testID="file-image-preview-loading"
                     style={[imageFrameStyle, { justifyContent: 'center', alignItems: 'center', gap: 10 }]}
                 >
-                    <ActivitySpinner size="small" color={theme.colors.text.secondary} />
+                    <ActivitySpinner size="small" color={theme.colors.text.secondary} animationEnabled={isActive} />
                     <Text style={{ fontSize: 14, color: theme.colors.text.secondary, ...Typography.default() }}>
                         {t('common.loading')}
                     </Text>
