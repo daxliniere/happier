@@ -1234,6 +1234,22 @@ describe('runStandardAcpProvider', () => {
     expect(sessionWasArchived(harness.session)).toBe(false);
   });
 
+  it.each([
+    { turnInFlight: false, markers: 0 },
+    { turnInFlight: true, markers: 1 },
+  ])('records an aborted turn only when one is running: $turnInFlight', async ({ turnInFlight, markers }) => {
+    const harness = createHarness();
+    harness.runtime.isTurnInFlight = () => turnInFlight;
+    harness.deps.runPermissionModePromptLoopFn = async () => {
+      await harness.handlers.get('abort')?.();
+    };
+
+    await runStandardAcpProvider(harness.opts, harness.config, harness.deps);
+
+    const aborted = harness.session.sendAgentMessage.mock.calls.filter(([, body]: any[]) => body.type === 'turn_aborted');
+    expect(aborted).toHaveLength(markers);
+  });
+
   it('keeps final cleanup idempotent after abort cancels pending permissions', async () => {
     const harness = createHarness();
     harness.deps.runPermissionModePromptLoopFn = async () => {
