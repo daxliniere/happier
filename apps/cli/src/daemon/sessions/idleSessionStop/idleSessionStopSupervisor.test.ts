@@ -10,11 +10,13 @@ function harness(input: {
   sessions: IdleStopTrackedSession[];
   confirmIdle?: (sessionId: string) => Promise<boolean>;
   stopSession?: (sessionId: string) => Promise<StopSessionResult>;
+  onHeldByTurn?: (sessionId: string) => void;
 }) {
   let now = 0;
   const confirmed: string[] = [];
   const stopped: string[] = [];
   const supervisor = createIdleSessionStopSupervisor({
+    onHeldByTurn: input.onHeldByTurn,
     nowMs: () => now,
     readIdleStopMinutes: () => input.minutes,
     listTrackedSessions: () => input.sessions,
@@ -55,6 +57,27 @@ describe('idle session stop supervisor', () => {
     h.advance(24 * 60 * MINUTE);
     await h.supervisor.tick();
     expect(h.confirmed).toEqual([]);
+    expect(h.stopped).toEqual([]);
+  });
+
+  it('reports once when one open turn has held a session past the idle period', async () => {
+    const session: IdleStopTrackedSession = { sessionId: 's1', activeTurnId: 't1' };
+    const held: string[] = [];
+    const h = harness({ minutes: 30, sessions: [session], onHeldByTurn: (id) => held.push(id) });
+    await h.supervisor.tick();
+    h.advance(29 * MINUTE);
+    await h.supervisor.tick();
+    expect(held).toEqual([]);
+    h.advance(1 * MINUTE);
+    await h.supervisor.tick();
+    h.advance(60 * MINUTE);
+    await h.supervisor.tick();
+    expect(held).toEqual(['s1']);
+    session.activeTurnId = 't2';
+    await h.supervisor.tick();
+    h.advance(30 * MINUTE);
+    await h.supervisor.tick();
+    expect(held).toEqual(['s1', 's1']);
     expect(h.stopped).toEqual([]);
   });
 

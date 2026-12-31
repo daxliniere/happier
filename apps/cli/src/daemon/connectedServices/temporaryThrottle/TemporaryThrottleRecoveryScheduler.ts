@@ -378,6 +378,12 @@ export class TemporaryThrottleRecoveryScheduler {
     this.scheduler.dispose();
   }
 
+  /** True while a retry is scheduled or running. Finished records stay readable but no longer count. */
+  hasPendingRecovery(sessionId: string): boolean {
+    const status = this.read(sessionId)?.status;
+    return status === 'waiting' || status === 'checking';
+  }
+
   async wake(input: { sessionId: string; reason: 'timer' | 'retry_now' }): Promise<{ status: string }> {
     let intent = this.read(input.sessionId);
     if (input.reason === 'retry_now' && intent?.continuation?.recoveryKind === 'capacity'

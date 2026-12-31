@@ -1864,6 +1864,11 @@ export class RuntimeAuthRecoveryScheduler {
     return this.scheduler.readForSession(sessionId);
   }
 
+  /** True while recovery work is still due. Finished records stay readable but no longer count. */
+  hasPendingRecovery(sessionId: string): boolean {
+    return this.readForSession(sessionId).some((intent) => isPendingRuntimeAuthRecoveryStatus(intent.status));
+  }
+
   /**
    * Daemon-shutdown lifecycle: stop firing live-daemon recovery timers so recovery
    * work cannot switch/restart sessions while this daemon instance is tearing down.
