@@ -75,6 +75,28 @@ describe('deepIndexDb', () => {
       db.close();
     }
   });
+  it('returns only chunks with every unquoted word when any exist, exact text first', () => {
+    const db = openDeepIndexDb({ dbPath: ':memory:' });
+    try {
+      const texts = [
+        'mounted /dev/mapper/backup4tb today',
+        'backup4tb is the mapper name under dev',
+        'the dev server restarted',
+        'a mapper for dev builds',
+      ];
+      texts.forEach((text, index) => db.insertChunk({
+        sessionId: `s${index}`, seqFrom: 1, seqTo: 1, createdAtFromMs: index, createdAtToMs: index,
+        text,
+      }));
+      const search = (query: string) => db.search({ query, scope: { type: 'global' }, maxResults: 10 })
+        .map((hit) => hit.sessionId);
+      expect(search('/dev/mapper/backup4tb')).toEqual(['s0', 's1']);
+      // No chunk holds every word, so partial matches are still offered.
+      expect(search('dev mapper nonexistent')).toEqual(['s3', 's1', 's0', 's2']);
+    } finally {
+      db.close();
+    }
+  });
   it('indexes chunks and can search by term (global scope)', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'happier-deep-index-'));
     try {

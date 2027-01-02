@@ -389,6 +389,8 @@ export function openDeepIndexDb(args: Readonly<{ dbPath: string }>): DeepIndexDb
             AND (instr(memory_search_lower(excluded.text), ?) > 0)
         )
       `);
+      // Among equal word counts, prefer text containing the query exactly as typed.
+      const literal = phrases.length === 0 && terms.length > 0 ? parsed.terms.join(' ').toLowerCase() : '';
       const placeholders = terms.map(() => '?').join(',');
       const sql = `
         SELECT
@@ -407,7 +409,7 @@ export function openDeepIndexDb(args: Readonly<{ dbPath: string }>): DeepIndexDb
           ${scope.type === 'session' ? 'AND c.sessionId = ?' : ''}
         GROUP BY c.chunkId
         ${phrases.length > 0 && terms.length > 0 ? 'HAVING COUNT(*) = ?' : ''}
-        ORDER BY hitCount DESC, c.createdAtToMs DESC
+        ORDER BY hitCount DESC, ${literal ? '(instr(memory_search_lower(c.text), ?) > 0) DESC,' : ''} c.createdAtToMs DESC
         LIMIT ?;
       `;
       const stmt = db.prepare(sql);
@@ -416,8 +418,12 @@ export function openDeepIndexDb(args: Readonly<{ dbPath: string }>): DeepIndexDb
       for (const term of excludedTerms) params.push(term);
       if (scope.type === 'session') params.push(String(scope.sessionId ?? '').trim());
       if (phrases.length > 0 && terms.length > 0) params.push(terms.length);
+      if (literal) params.push(literal);
       params.push(limit);
-      const rows = stmt.all(...params) as any[];
+      const matches = stmt.all(...params) as any[];
+      // Partial matches are only useful when nothing holds every word.
+      const complete = matches.filter((row) => Number(row.hitCount) === terms.length);
+      const rows = terms.length > 0 && complete.length > 0 ? complete : matches;
 
       return rows.map((row) => {
         const hitCount = Number(row.hitCount ?? 0);
