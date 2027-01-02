@@ -781,4 +781,59 @@ describe('memoryWorker', () => {
       vi.useRealTimers();
     }
   });
+
+  it('reaches every listed session across inventory refreshes when backfill policy is new_only', async () => {
+    // setImmediate stays real so each tick's disk I/O can finish between clock steps.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'] });
+    const argvBackup = process.argv.slice();
+    try {
+      const sessionIds = Array.from({ length: 30 }, (_, index) => `sess-${index + 1}`);
+      vi.doMock('@/session/transport/http/sessionsHttp', () => ({
+        fetchSessionsPage: vi.fn(async () => ({
+          sessions: sessionIds.map((id) => ({ id, createdAt: 1_000, updatedAt: 9_000, activeAt: 0 })),
+          nextCursor: null,
+          hasNext: false,
+        })),
+        fetchSessionById: vi.fn(async () => ({})),
+      }));
+
+      const { writeMemorySettingsToDisk } = await import('@/settings/memorySettings');
+      await writeMemorySettingsToDisk({
+        v: 1,
+        enabled: true,
+        indexMode: 'deep',
+        backfillPolicy: 'new_only',
+        worker: { tickIntervalMs: 500, inventoryRefreshIntervalMs: 5_000, maxSessionsPerTick: 1, sessionListPageLimit: 50 },
+      });
+
+      process.argv = ['node', 'happier', 'daemon', 'start-sync'];
+      vi.doMock('@/configuration', async () => {
+        const actual = await vi.importActual<typeof import('@/configuration')>('@/configuration');
+        return { ...actual, configuration: { ...actual.configuration, isDaemonProcess: true } };
+      });
+      const visited = new Set<string>();
+      const { startMemoryWorker } = await import('./memoryWorker');
+      const worker = await startMemoryWorker({
+        credentials: { token: 't', encryption: { type: 'legacy', secret: new Uint8Array(32).fill(1) } },
+        machineId: 'machine_1',
+        deps: {
+          fetchDecryptedTranscriptPageAfterSeq: async ({ sessionId }) => {
+            visited.add(sessionId);
+            return [];
+          },
+        },
+      });
+
+      for (let step = 0; step < 200 && visited.size < sessionIds.length; step += 1) {
+        await vi.advanceTimersByTimeAsync(500);
+        for (let turn = 0; turn < 20; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      worker.stop();
+
+      expect([...visited].sort()).toEqual([...sessionIds].sort());
+    } finally {
+      process.argv = argvBackup;
+      vi.useRealTimers();
+    }
+  });
 });

@@ -659,7 +659,8 @@ export async function startMemoryWorker(params: Readonly<{
                   return id;
                 })
                 .filter((id): id is string => Boolean(id));
-              candidateCursor = 0;
+              // Keep the work loop's rotation position: a refresh can happen long before the list
+              // has been worked through, and restarting would never reach the later sessions.
               inventoryCursor = null;
               inventoryHasNext = true;
               inventorySeenSessionIds.clear();
